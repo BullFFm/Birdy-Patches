@@ -87,19 +87,24 @@
     function isHideMembersOnlyEnabled() {
         try {
             var raw = localStorage.getItem("yt.leanback.default::YOUTV_MEMBERS_ONLY");
-            if (!raw) return false;
-            return raw === "true" || raw.indexOf('"data":true') !== -1 || raw.indexOf('"data": true') !== -1;
+            if (!raw || (raw !== "true" && raw.indexOf('"data":true') === -1 && raw.indexOf('"data": true') === -1)) {
+                return false;
+            }
+            var h = String(location.hash || "").toLowerCase();
+            if (h.indexOf("history") !== -1 || h.indexOf("library") !== -1 ||
+                h.indexOf("playlist") !== -1 || h.indexOf("channel") !== -1) {
+                return false;
+            }
+            return true;
         } catch (e) {
             return false;
         }
     }
 
     function hasMembersOnlyBadge(node, depth) {
-        if (!node || typeof node !== "object" || depth > 8) return false;
+        if (!node || typeof node !== "object" || depth > 7) return false;
         if (node.style === "BADGE_STYLE_TYPE_MEMBERS_ONLY" ||
-            node.badgeStyle === "BADGE_STYLE_TYPE_MEMBERS_ONLY" ||
-            node.iconType === "MEMBERSHIP" ||
-            node.iconType === "SPONSORSHIPS") {
+            node.badgeStyle === "BADGE_STYLE_TYPE_MEMBERS_ONLY") {
             return true;
         }
         if (Array.isArray(node)) {
@@ -110,9 +115,29 @@
         }
         for (var k in node) {
             if (!Object.prototype.hasOwnProperty.call(node, k)) continue;
-            if (k === "trackingParams" || k === "loggingDirectives" || k === "thumbnails") continue;
+            if (k === "trackingParams" || k === "loggingDirectives" || k === "thumbnails" || k === "menu" || k === "onLongPressCommand") continue;
             var child = node[k];
             if (child && typeof child === "object" && hasMembersOnlyBadge(child, depth + 1)) return true;
+        }
+        return false;
+    }
+
+    function isMembersOnlyVideoCard(item) {
+        var target = (item.richItemRenderer && item.richItemRenderer.content) ? item.richItemRenderer.content : item;
+        if (!target || typeof target !== "object") return false;
+
+        var vidObj = target.tileRenderer || target.gridVideoRenderer || target.videoRenderer || target.compactVideoRenderer;
+        if (vidObj && typeof vidObj === "object") {
+            var hasVid = !!(vidObj.videoId ||
+                (vidObj.onSelectCommand && vidObj.onSelectCommand.watchEndpoint && vidObj.onSelectCommand.watchEndpoint.videoId) ||
+                (vidObj.navigationEndpoint && vidObj.navigationEndpoint.watchEndpoint && vidObj.navigationEndpoint.watchEndpoint.videoId));
+            return hasVid && hasMembersOnlyBadge(vidObj, 0);
+        }
+
+        var lvm = target.lockupViewModel;
+        if (lvm && typeof lvm === "object" && typeof lvm.contentId === "string" && lvm.contentId.length === 11) {
+            if (lvm.contentType && lvm.contentType !== "LOCKUP_CONTENT_TYPE_VIDEO") return false;
+            return hasMembersOnlyBadge(lvm, 0);
         }
         return false;
     }
@@ -127,12 +152,7 @@
         if (ep && (ep.adParams || ep.adBreakParams || ep.adPlaybackContext || ep.adClientParams)) return true;
         var overlay = item.reelPlayerOverlayRenderer;
         if (overlay && (overlay.style === "REEL_PLAYER_OVERLAY_STYLE_AD" || overlay.adRenderer || overlay.adInfo || overlay.adBadgeRenderer)) return true;
-        if (isHideMembersOnlyEnabled() &&
-            (item.tileRenderer || item.gridVideoRenderer || item.videoRenderer ||
-             item.compactVideoRenderer || item.lockupViewModel || item.richItemRenderer) &&
-            hasMembersOnlyBadge(item, 0)) {
-            return true;
-        }
+        if (isHideMembersOnlyEnabled() && isMembersOnlyVideoCard(item)) return true;
         return false;
     }
 
