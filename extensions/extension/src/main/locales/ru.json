@@ -296,5 +296,7 @@
   "player.btn.sleep": "Сон",
   "player.btn.dim": "Затемнение",
   "player.speed.title": "Скорость воспроизведения",
-  "player.speed.normal": "Обычная"
+  "player.speed.normal": "Обычная",
+  "ads.members_only.title": "Скрывать видео только для спонсоров",
+  "ads.members_only.summary": "Убирает ролики, доступные только платным спонсорам канала, с Главной и из рекомендаций"
 }
