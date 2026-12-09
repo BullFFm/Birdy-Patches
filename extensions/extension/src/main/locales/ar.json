@@ -290,5 +290,9 @@
   "appearance.color_picker.hue": "درجة اللون",
   "appearance.color_picker.sat": "التشبع",
   "appearance.color_picker.light": "الحدة",
-  "appearance.color_picker.apply": "تطبيق اللون"
+  "appearance.color_picker.apply": "تطبيق اللون",
+  "player.quick_nav.search": "بحث",
+  "player.btn.boost": "تضخيم",
+  "player.btn.sleep": "مؤقت",
+  "player.btn.dim": "تعتيم"
 }
