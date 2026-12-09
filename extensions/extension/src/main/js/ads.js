@@ -8,7 +8,6 @@
 
     var AD_KEYS = ["adPlacements", "adSlots", "playerAds", "adBreakHeartbeatParams", "adSafetyReason"];
 
-    // Feed & overlay items that are ads (including TV QR code / companion / pause ads).
     var AD_ITEM_KEYS = ["adSlotRenderer", "inFeedAdLayoutRenderer", "promotedVideoRenderer",
         "compactPromotedVideoRenderer", "promotedSparklesWebRenderer", "promotedSparklesTextSearchRenderer",
         "reelAdRenderer", "shortsAdRenderer", "shortsAdsRenderer", "adParams", "adBreakParams",
@@ -65,7 +64,8 @@
                 "[class*='reel-player'] [class*='qr-code'], [class*='reel-player'] [class*='qrcode'], " +
                 "[class*='reel-player'] ytlr-qr-code-renderer, " +
                 "[class*='shorts-player'] [class*='qr-code'], [class*='shorts-player'] [class*='qrcode'], " +
-                "[class*='shorts-player'] ytlr-qr-code-renderer { display: none !important; }"
+                "[class*='shorts-player'] ytlr-qr-code-renderer { display: none !important; } " +
+                "ytlr-tile-renderer, ytlr-grid-video-renderer, ytlr-video-renderer { display: flex !important; }"
             ) : "";
             lastQrAdCssState = enabled;
         } catch (e) {}
@@ -83,19 +83,11 @@
         if (nested && typeof nested === "object") hit = stripAds(nested) || hit;
         return hit;
     }
-
     function isHideMembersOnlyEnabled() {
         try {
             var raw = localStorage.getItem("yt.leanback.default::YOUTV_MEMBERS_ONLY");
-            if (!raw || (raw !== "true" && raw.indexOf('"data":true') === -1 && raw.indexOf('"data": true') === -1)) {
-                return false;
-            }
-            var h = String(location.hash || "").toLowerCase();
-            if (h.indexOf("history") !== -1 || h.indexOf("library") !== -1 ||
-                h.indexOf("playlist") !== -1 || h.indexOf("channel") !== -1) {
-                return false;
-            }
-            return true;
+            if (!raw) return false;
+            return raw === "true" || raw.indexOf('"data":true') !== -1 || raw.indexOf('"data": true') !== -1;
         } catch (e) {
             return false;
         }
@@ -142,6 +134,47 @@
         return false;
     }
 
+    function isEmptyShelfWrapper(entry) {
+        if (!entry || typeof entry !== "object") return false;
+        var shelf = entry.shelfRenderer || (entry.itemSectionRenderer && Array.isArray(entry.itemSectionRenderer.contents) &&
+            entry.itemSectionRenderer.contents.length === 1 && entry.itemSectionRenderer.contents[0] &&
+            entry.itemSectionRenderer.contents[0].shelfRenderer);
+        if (shelf && shelf.content && typeof shelf.content === "object") {
+            var list = shelf.content.horizontalListRenderer || shelf.content.gridRenderer || shelf.content.expandedShelfContentsRenderer;
+            if (list && Array.isArray(list.items) && list.items.length === 0) return true;
+        }
+        if (entry.itemSectionRenderer && Array.isArray(entry.itemSectionRenderer.contents) && entry.itemSectionRenderer.contents.length === 0) {
+            return true;
+        }
+        if (entry.richSectionRenderer && entry.richSectionRenderer.content && entry.richSectionRenderer.content.richShelfRenderer) {
+            var rShelf = entry.richSectionRenderer.content.richShelfRenderer;
+            if (Array.isArray(rShelf.contents) && rShelf.contents.length === 0) return true;
+        }
+        return false;
+    }
+
+    function pruneEmptyShelves(node, depth) {
+        if (!node || typeof node !== "object" || depth > 14) return;
+        if (Array.isArray(node)) {
+            var w = 0;
+            for (var r = 0; r < node.length; r++) {
+                var el = node[r];
+                if (el && typeof el === "object") pruneEmptyShelves(el, depth + 1);
+                if (isEmptyShelfWrapper(el)) continue;
+                if (w !== r) node[w] = el;
+                w++;
+            }
+            if (w !== node.length) node.length = w;
+            return;
+        }
+        for (var k in node) {
+            if (!Object.prototype.hasOwnProperty.call(node, k)) continue;
+            if (k === "trackingParams" || k === "loggingDirectives" || k === "thumbnails") continue;
+            var child = node[k];
+            if (child && typeof child === "object") pruneEmptyShelves(child, depth + 1);
+        }
+    }
+
     function isAdItem(item) {
         if (!item || typeof item !== "object" || Array.isArray(item)) return false;
         if (item.isAd === true) return true;
@@ -165,6 +198,11 @@
             syncQrAdCss(true);
             if (stripAds(response)) youtv.report("ads: removed ad schedule");
         },
+        afterTree: function (response, removed) {
+            if (removed > 0 && isHideMembersOnlyEnabled()) {
+                pruneEmptyShelves(response, 0);
+            }
+        },
         treeFilter: {
             markers: AD_ITEM_KEYS.concat(["BADGE_STYLE_TYPE_MEMBERS_ONLY"]),
             eligible: function (response) {
@@ -176,8 +214,6 @@
             report: function (removed) { youtv.report("ads: removed " + removed + " sponsored item(s)"); }
         }
     });
-
-    // Fallback DOM skip for any Shorts ad that bypasses JSON filtering
     if (typeof document !== "undefined" && typeof setInterval === "function") {
         var SPONSORED_RE = /^(Sponsored|Ad|Anuncio|Patrocinado|إعلان|ممول|مُموَّل|Реклама|Спонсор|Спонсировано)$/i;
         var lastSkipAt = 0;
@@ -232,7 +268,6 @@
                     var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
                     if (!r || r.width < 80 || r.height < 80 || r.right > maxLeftRight || r.left < -10) continue;
                     if (r.width > maxCardW || r.height > maxCardH) continue;
-                    // Walk up to the left-side QR card wrapper (includes the caption underneath)
                     var card = el;
                     var parent = el.parentElement;
                     var steps = 0;
@@ -250,7 +285,7 @@
         }
 
         var QR_URL_RE = /qr[_-]?code|qrcode|chart\.googleapis|shopping|pause[_-]?ad|companion[_-]?ad/i;
-        var QR_TEXT_RE = /↗|scan|qr/i;
+        var QR_TEXT_RE = /\u2197|\bscan\b|\bqr\b/i;
 
         function hideWatchQrCards() {
             try {
@@ -285,7 +320,6 @@
                     var explicitQr = tag.indexOf("qr") !== -1 || QR_URL_RE.test(cls + " " + idom + " " + src);
 
                     if (!explicitQr) {
-                        // Match square white QR boxes or cards with a QR/Scan/↗ label
                         var isSquare = Math.abs(r.width - r.height) <= 28 && r.width >= 90 && r.width <= 380;
                         if (!isSquare) continue;
                         var cs = window.getComputedStyle ? window.getComputedStyle(el) : null;
