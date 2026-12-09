@@ -294,5 +294,7 @@
   "player.quick_nav.search": "Rechercher",
   "player.btn.boost": "Amplifier",
   "player.btn.sleep": "Minuteur",
-  "player.btn.dim": "Assombrir"
+  "player.btn.dim": "Assombrir",
+  "player.speed.title": "Vitesse de lecture",
+  "player.speed.normal": "Normale"
 }
