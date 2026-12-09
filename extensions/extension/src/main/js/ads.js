@@ -120,7 +120,7 @@
 
     // Fallback DOM skip for any Shorts ad that bypasses JSON filtering
     if (typeof document !== "undefined" && typeof setInterval === "function") {
-        var SPONSORED_RE = /^(Sponsored|Ad|Anuncio|Patrocinado|إعلان|ممول|مُموَّل)$/i;
+        var SPONSORED_RE = /^(Sponsored|Ad|Anuncio|Patrocinado|إعلان|ممول|مُموَّل|Реклама|Спонсор|Спонсировано)$/i;
         var lastSkipAt = 0;
 
         function hasShortsAdBadge(root) {
