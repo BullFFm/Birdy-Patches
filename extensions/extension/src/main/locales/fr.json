@@ -296,5 +296,7 @@
   "player.btn.sleep": "Minuteur",
   "player.btn.dim": "Assombrir",
   "player.speed.title": "Vitesse de lecture",
-  "player.speed.normal": "Normale"
+  "player.speed.normal": "Normale",
+  "ads.members_only.title": "Masquer les vidéos réservées aux membres",
+  "ads.members_only.summary": "Supprime les vidéos réservées aux membres de la chaîne de l’accueil et des recommandations"
 }
