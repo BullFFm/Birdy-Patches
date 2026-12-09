@@ -84,6 +84,39 @@
         return hit;
     }
 
+    function isHideMembersOnlyEnabled() {
+        try {
+            var raw = localStorage.getItem("yt.leanback.default::YOUTV_MEMBERS_ONLY");
+            if (!raw) return false;
+            return raw === "true" || raw.indexOf('"data":true') !== -1 || raw.indexOf('"data": true') !== -1;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function hasMembersOnlyBadge(node, depth) {
+        if (!node || typeof node !== "object" || depth > 8) return false;
+        if (node.style === "BADGE_STYLE_TYPE_MEMBERS_ONLY" ||
+            node.badgeStyle === "BADGE_STYLE_TYPE_MEMBERS_ONLY" ||
+            node.iconType === "MEMBERSHIP" ||
+            node.iconType === "SPONSORSHIPS") {
+            return true;
+        }
+        if (Array.isArray(node)) {
+            for (var i = 0; i < node.length; i++) {
+                if (hasMembersOnlyBadge(node[i], depth + 1)) return true;
+            }
+            return false;
+        }
+        for (var k in node) {
+            if (!Object.prototype.hasOwnProperty.call(node, k)) continue;
+            if (k === "trackingParams" || k === "loggingDirectives" || k === "thumbnails") continue;
+            var child = node[k];
+            if (child && typeof child === "object" && hasMembersOnlyBadge(child, depth + 1)) return true;
+        }
+        return false;
+    }
+
     function isAdItem(item) {
         if (!item || typeof item !== "object" || Array.isArray(item)) return false;
         if (item.isAd === true) return true;
@@ -94,6 +127,12 @@
         if (ep && (ep.adParams || ep.adBreakParams || ep.adPlaybackContext || ep.adClientParams)) return true;
         var overlay = item.reelPlayerOverlayRenderer;
         if (overlay && (overlay.style === "REEL_PLAYER_OVERLAY_STYLE_AD" || overlay.adRenderer || overlay.adInfo || overlay.adBadgeRenderer)) return true;
+        if (isHideMembersOnlyEnabled() &&
+            (item.tileRenderer || item.gridVideoRenderer || item.videoRenderer ||
+             item.compactVideoRenderer || item.lockupViewModel || item.richItemRenderer) &&
+            hasMembersOnlyBadge(item, 0)) {
+            return true;
+        }
         return false;
     }
 
@@ -107,7 +146,7 @@
             if (stripAds(response)) youtv.report("ads: removed ad schedule");
         },
         treeFilter: {
-            markers: AD_ITEM_KEYS,
+            markers: AD_ITEM_KEYS.concat(["BADGE_STYLE_TYPE_MEMBERS_ONLY"]),
             eligible: function (response) {
                 return !!(response.contents || response.onResponseReceivedActions || response.onResponseReceivedEndpoints ||
                     response.continuationContents || response.entries || response.replacementEntries || response.sequenceEntries ||
@@ -191,7 +230,7 @@
         }
 
         var QR_URL_RE = /qr[_-]?code|qrcode|chart\.googleapis|shopping|pause[_-]?ad|companion[_-]?ad/i;
-        var QR_TEXT_RE = /\u2197|\bscan\b|\bqr\b/i;
+        var QR_TEXT_RE = /↗|scan|qr/i;
 
         function hideWatchQrCards() {
             try {
@@ -283,52 +322,4 @@
             }
         }, 450);
     }
-
-    function hasMembersOnlyBadge(node, depth) {
-        if (!node || typeof node !== "object" || depth > 8) return false;
-        if (node.style === "BADGE_STYLE_TYPE_MEMBERS_ONLY" ||
-            node.badgeStyle === "BADGE_STYLE_TYPE_MEMBERS_ONLY" ||
-            node.iconType === "MEMBERSHIP" ||
-            node.iconType === "SPONSORSHIPS") {
-            return true;
-        }
-        if (Array.isArray(node)) {
-            for (var i = 0; i < node.length; i++) {
-                if (hasMembersOnlyBadge(node[i], depth + 1)) return true;
-            }
-            return false;
-        }
-        for (var k in node) {
-            if (!Object.prototype.hasOwnProperty.call(node, k)) continue;
-            if (k === "trackingParams" || k === "loggingDirectives" || k === "thumbnails") continue;
-            var child = node[k];
-            if (child && typeof child === "object" && hasMembersOnlyBadge(child, depth + 1)) return true;
-        }
-        return false;
-    }
-
-    youtv.feature({
-        id: "members-only",
-        nameKey: "ads.members_only.title",
-        summaryKey: "ads.members_only.summary",
-        defaultEnabled: false,
-        treeFilter: {
-            markers: ["BADGE_STYLE_TYPE_MEMBERS_ONLY"],
-            eligible: function (response) {
-                return !!(response.contents || response.onResponseReceivedActions ||
-                    response.continuationContents || response.entries);
-            },
-            item: function (item) {
-                if (!item || typeof item !== "object" || Array.isArray(item)) return false;
-                if (!(item.tileRenderer || item.gridVideoRenderer || item.videoRenderer ||
-                      item.compactVideoRenderer || item.lockupViewModel || item.richItemRenderer)) {
-                    return false;
-                }
-                return hasMembersOnlyBadge(item, 0);
-            },
-            report: function (removed) {
-                youtv.report("ads: removed " + removed + " members-only video(s)");
-            }
-        }
-    });
 })();
