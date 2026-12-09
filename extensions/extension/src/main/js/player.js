@@ -189,7 +189,7 @@
                 buttonRenderer: {
                     itemId: "BIRDY_BOOST_BUTTON",
                     icon: { iconType: "HISTORY" },
-                    text: { runs: [{ text: "Boost" }] },
+                    text: { runs: [{ text: youtv.t("player.btn.boost") || "Boost" }] },
                     tooltip: "Volume Boost",
                     accessibility: { label: "Volume Boost" },
                     accessibilityData: { accessibilityData: { label: "Volume Boost" } }
@@ -266,7 +266,8 @@
             var br = targetList[i] && targetList[i].button && targetList[i].button.buttonRenderer;
             if (br && br.itemId === "BIRDY_SLEEP_BUTTON") return;
         }
-        var labelText = (sleepPresetMins > 0 && sleepDeadline > Date.now()) ? ("Sleep " + sleepPresetMins + "m") : "Sleep";
+        var sleepWord = youtv.t("player.btn.sleep") || "Sleep";
+        var labelText = (sleepPresetMins > 0 && sleepDeadline > Date.now()) ? (sleepWord + " " + sleepPresetMins + "m") : sleepWord;
         targetList.push({
             type: "TRANSPORT_CONTROLS_BUTTON_TYPE_UNKNOWN",
             button: {
@@ -557,7 +558,7 @@
                 buttonRenderer: {
                     itemId: "BIRDY_DIM_BUTTON",
                     icon: { iconType: "HISTORY" },
-                    text: { runs: [{ text: "Dim" }] },
+                    text: { runs: [{ text: youtv.t("player.btn.dim") || "Dim" }] },
                     tooltip: "Screen Dimming Toggle",
                     accessibility: { label: "Screen Dimming Toggle" },
                     accessibilityData: { accessibilityData: { label: "Screen Dimming Toggle" } }
@@ -743,7 +744,7 @@
                 buttonRenderer: {
                     itemId: "BIRDY_QUEUE_BUTTON",
                     icon: { iconType: "HISTORY" },
-                    text: { runs: [{ text: "Queue" }] },
+                    text: { runs: [{ text: youtv.t("queue.drawer.title") || "Queue" }] },
                     tooltip: "Video Queue",
                     accessibility: { label: "Video Queue" },
                     accessibilityData: { accessibilityData: { label: "Video Queue" } }
@@ -1147,9 +1148,10 @@
             "font-family:Roboto,'YouTube Sans',Arial,sans-serif;";
 
         var defs = [
-            { kind: "search", label: "Search" },
-            { kind: "home", label: "Home" }
+            { kind: "search", label: youtv.t("player.quick_nav.search") || "Search" },
+            { kind: "home", label: youtv.t("browse.tab.home") || "Home" }
         ];
+        
         quickNavBtns = [];
         for (var i = 0; i < defs.length; i++) {
             (function (def) {
@@ -1340,33 +1342,37 @@
     }
 
     function syncPlayerButtonStates() {
-        updateControlButtonDom("Volume Boost", "boost", volumeBoostActive, "Boost", "Boost", "");
+        var boostTxt = youtv.t("player.btn.boost") || "Boost";
+        updateControlButtonDom("Volume Boost", "boost", volumeBoostActive, boostTxt, boostTxt, "");
         var rem = sleepDeadline - Date.now();
         var sleepOn = sleepPresetMins > 0 && rem > 0;
         var remStr = sleepOn ? formatRemaining(rem) : "";
+        var sleepTxt = youtv.t("player.btn.sleep") || "Sleep";
         updateControlButtonDom(
             "Sleep Timer",
             "sleep",
             sleepOn,
-            "Sleep " + remStr,
-            "Sleep",
+            sleepTxt + " " + remStr,
+            sleepTxt,
             remStr
         );
+        var dimTxt = youtv.t("player.btn.dim") || "Dim";
         updateControlButtonDom(
             "Screen Dimming Toggle",
             "dim",
             dimActive,
-            "Dim",
-            "Dim",
+            dimTxt,
+            dimTxt,
             ""
         );
         var qCount = (window.birdyQueue && typeof window.birdyQueue.count === "function") ? window.birdyQueue.count() : 0;
+        var queueTxt = youtv.t("queue.drawer.title") || "Queue";
         updateControlButtonDom(
             "Video Queue",
             "queue",
             qCount > 0,
-            qCount > 0 ? ("Queue (" + qCount + ")") : "Queue",
-            "Queue",
+            qCount > 0 ? (queueTxt + " (" + qCount + ")") : queueTxt,
+            queueTxt,
             qCount > 0 ? String(qCount) : ""
         );
         syncDimInsideSettingsMenu();
