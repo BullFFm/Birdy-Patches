@@ -1257,7 +1257,7 @@
             if (!it || (it.closest && it.closest("#birdy-custom-speed-drawer, .birdy-speed-drawer, #birdytv-settings-hub, #birdy-dim-drawer, ytlr-transport-controls"))) continue;
             var text = (it.textContent || "").trim();
             if (!text || text.length > 60) continue;
-            if (/(Speed|Vitesse|سرعة|Velocidad|Скорость)/i.test(text) && !/Video speed/i.test(text)) {
+            if (/^(Speed|Playback speed|Vitesse|Vitesse de lecture|سرعة|سرعة التشغيل|Velocidad|Velocidad de reproducción|Скорость|Скорость воспроизведения)/i.test(text) && !/^(Video speed|Скорость воспроизведения)$/i.test(text)) {
                 var subs = it.querySelectorAll("ytlr-formatted-string, yt-formatted-string, span, div, p");
                 for (var s = 0; s < subs.length; s++) {
                     var el = subs[s];
