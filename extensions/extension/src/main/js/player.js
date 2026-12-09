@@ -576,11 +576,11 @@
         var txt = panel.textContent;
         if (txt.length > 2500) return false;
         var hits = 0;
-        if (/(Quality|Calidad|Qualit[eé]|الجودة)/i.test(txt)) hits++;
-        if (/(Captions|Subtitles|Subt[ií]tulos|Sous-titres|الترجمة)/i.test(txt)) hits++;
-        if (/(Speed|Playback speed|Velocidad|Vitesse|السرعة)/i.test(txt)) hits++;
-        if (/(Audio|Pista de audio|Piste audio|الصوت)/i.test(txt)) hits++;
-        if (/(Stats for nerds|Estad[ií]sticas|Statistiques|إحصاءات)/i.test(txt)) hits++;
+        if (/(Quality|Calidad|Qualit[eé]|الجودة|Качество)/i.test(txt)) hits++;
+        if (/(Captions|Subtitles|Subt[ií]tulos|Sous-titres|الترجمة|Субтитры)/i.test(txt)) hits++;
+        if (/(Speed|Playback speed|Velocidad|Vitesse|السرعة|Скорость)/i.test(txt)) hits++;
+        if (/(Audio|Pista de audio|Piste audio|الصوت|Аудио|Звук)/i.test(txt)) hits++;
+        if (/(Stats for nerds|Estad[ií]sticas|Statistiques|إحصاءات|Статистика для сисадминов)/i.test(txt)) hits++;
         return hits >= 2;
     }
 
@@ -942,8 +942,8 @@
     function findPivotNativeQuickNavBtn(kind) {
         if (typeof document === "undefined") return null;
         var re = kind === "search"
-            ? /^(Search|Buscar|Rechercher|بحث)$/i
-            : /^(Home|Inicio|Accueil|الصفحة الرئيسية)$/i;
+            ? /^(Search|Buscar|Rechercher|بحث|Поиск)$/i
+            : /^(Home|Inicio|Accueil|الصفحة الرئيسية|Главная)$/i;
         var btns = document.querySelectorAll("ytlr-pivot ytlr-button, ytlr-pivot [role='button']");
         for (var i = 0; i < btns.length; i++) {
             var b = btns[i];
