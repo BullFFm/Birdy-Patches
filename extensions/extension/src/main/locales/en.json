@@ -290,5 +290,9 @@
   "appearance.color_picker.hue": "Hue",
   "appearance.color_picker.sat": "Saturation",
   "appearance.color_picker.light": "Intensity",
-  "appearance.color_picker.apply": "Apply color"
+  "appearance.color_picker.apply": "Apply color",
+  "player.quick_nav.search": "Search",
+  "player.btn.boost": "Boost",
+  "player.btn.sleep": "Sleep",
+  "player.btn.dim": "Dim"
 }
