@@ -26,8 +26,8 @@
     var MAX_ATTEMPTS = 6;
     var lastAttemptAt = 0;
 
-    var HEADING_RE = /who'?s\s+watching|qui[eé]n\s+est[aá]\s+viendo|qui\s+regarde|من\s+يشاهد|choose\s+an?\s+account|select\s+an?\s+account/i;
-    var IGNORE_TILE_RE = /^(add\s+account|use\s+signed\s+out|sign\s+in|guest|kids|youtube\s+kids|remove|delete|settings|manage|añadir\s+cuenta|usar\s+sin\s+cuenta|invitado|ajouter\s+un\s+compte|utiliser\s+sans\s+compte|إضافة\s+حساب|الاستخدام\s+بدون\s+تسجيل|ضيف)$/i;
+    var HEADING_RE = /who'?s\s+watching|qui[eé]n\s+est[aá]\s+viendo|qui\s+regarde|من\s+يشاهد|choose\s+an?\s+account|select\s+an?\s+account|кто\s+смотрит|выберите\s+аккаунт/i;
+    var IGNORE_TILE_RE = /^(add\s+account|use\s+signed\s+out|sign\s+in|guest|kids|youtube\s+kids|remove|delete|settings|manage|añadir\s+cuenta|usar\s+sin\s+cuenta|invitado|ajouter\s+un\s+compte|utiliser\s+sans\s+compte|إضافة\s+حساب|الاستخدام\s+بدون\s+تسجيل|ضيف|добавить\s+аккаунт|использовать\s+без\s+входа|без\s+входа|войти|гость|детям|удалить|настройки|управление)$/i;
 
     function getSavedAccount() {
         try {
@@ -100,7 +100,7 @@
             var label = extractTileLabel(el);
             if (!label || label.length > 80) continue;
             if (IGNORE_TILE_RE.test(label) || HEADING_RE.test(label)) continue;
-            if (/add\s+account|signed\s+out|guest|إضافة\s+حساب|añadir\s+cuenta|ajouter\s+un\s+compte/i.test(label)) continue;
+            if (/add\s+account|signed\s+out|guest|إضافة\s+حساب|añadir\s+cuenta|ajouter\s+un\s+compte|добавить\s+аккаунт|без\s+входа|гость/i.test(label)) continue;
             out.push({ el: el, label: label });
         }
         return out;
