@@ -294,5 +294,7 @@
   "player.quick_nav.search": "بحث",
   "player.btn.boost": "تضخيم",
   "player.btn.sleep": "مؤقت",
-  "player.btn.dim": "تعتيم"
+  "player.btn.dim": "تعتيم",
+  "player.speed.title": "سرعة التشغيل",
+  "player.speed.normal": "عادي"
 }
