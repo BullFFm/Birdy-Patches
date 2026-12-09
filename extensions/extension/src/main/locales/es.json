@@ -294,5 +294,7 @@
   "player.quick_nav.search": "Buscar",
   "player.btn.boost": "Amplificar",
   "player.btn.sleep": "Temporizador",
-  "player.btn.dim": "Atenuar"
+  "player.btn.dim": "Atenuar",
+  "player.speed.title": "Velocidad de reproducción",
+  "player.speed.normal": "Normal"
 }
