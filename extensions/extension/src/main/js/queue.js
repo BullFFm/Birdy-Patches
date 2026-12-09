@@ -2263,7 +2263,7 @@
         while (cur && cur !== document.documentElement && steps < 6) {
             var aria = (cur.getAttribute && cur.getAttribute("aria-label") || "").trim().toLowerCase();
             if (aria === "next" || aria === "next video" || aria === "siguiente" || aria === "siguiente video" ||
-                aria === "التالي" || aria === "الفيديو التالي" || aria === "suivant" || aria === "vidéo suivante")
+                aria === "التالي" || aria === "الفيديو التالي" || aria === "suivant" || aria === "vidéo suivante" ||
                 aria === "далее" || aria === "следующее" || aria === "следующее видео") {
                 return true;
             }
