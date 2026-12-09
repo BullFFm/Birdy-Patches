@@ -296,5 +296,7 @@
   "player.btn.sleep": "مؤقت",
   "player.btn.dim": "تعتيم",
   "player.speed.title": "سرعة التشغيل",
-  "player.speed.normal": "عادي"
+  "player.speed.normal": "عادي",
+  "ads.members_only.title": "إخفاء الفيديوهات للمنتسبين فقط",
+  "ads.members_only.summary": "إزالة الفيديوهات المخصصة للمنتسبين إلى القناة من الصفحة الرئيسية والاقتراحات"
 }
