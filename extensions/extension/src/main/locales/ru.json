@@ -294,5 +294,7 @@
   "player.quick_nav.search": "Поиск",
   "player.btn.boost": "Усиление",
   "player.btn.sleep": "Сон",
-  "player.btn.dim": "Затемнение"
+  "player.btn.dim": "Затемнение",
+  "player.speed.title": "Скорость воспроизведения",
+  "player.speed.normal": "Обычная"
 }
