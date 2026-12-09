@@ -1249,7 +1249,8 @@
         var isShort = isCurrentShort(player);
         var defaultRate = parseFloat(getStringSetting(isShort ? SHORTS_SPEED_KEY : VIDEO_SPEED_KEY, "1")) || 1;
         var r = (rate !== undefined && rate !== null) ? rate : (currentVideoOverrideRate !== null ? currentVideoOverrideRate : defaultRate);
-        var label = (Math.abs(r - 1) < 0.01 ? "Normal" : (r + "x"));
+        var normTxt = (youtv.t && youtv.t("player.speed.normal") !== "player.speed.normal") ? youtv.t("player.speed.normal") : "Normal";
+        var label = (Math.abs(r - 1) < 0.01 ? normTxt : (r + "x"));
         var items = document.querySelectorAll("ytlr-button, ytlr-button-renderer, ytlr-menu-item-renderer, [role='menuitem'], [role='button']");
         for (var i = 0; i < items.length; i++) {
             var it = items[i];
@@ -1356,9 +1357,8 @@
         // 3. Header title: "Video speed" matching Pic 1
         var title = document.createElement("div");
         title.className = "birdy-speed-drawer-title";
-        var isArabic = document.documentElement && document.documentElement.lang && document.documentElement.lang.indexOf("ar") === 0;
-        var isSpanish = document.documentElement && document.documentElement.lang && document.documentElement.lang.indexOf("es") === 0;
-        title.textContent = isArabic ? "سرعة التشغيل" : (isSpanish ? "Velocidad de reproducción" : "Video speed");
+        var speedTitle = youtv.t && youtv.t("player.speed.title");
+        title.textContent = (speedTitle && speedTitle !== "player.speed.title") ? speedTitle : "Video speed";
         title.style.cssText =
             "font-size: 38px !important; " +
             "font-weight: 700 !important; " +
@@ -1426,7 +1426,8 @@
                 item.setAttribute("data-rate", String(rate));
 
                 var labelSpan = document.createElement("span");
-                labelSpan.textContent = (rate === 1 ? "Normal" : (rate + "x"));
+                var normLabel = (youtv.t && youtv.t("player.speed.normal") !== "player.speed.normal") ? youtv.t("player.speed.normal") : "Normal";
+                labelSpan.textContent = (rate === 1 ? normLabel : (rate + "x"));
 
                 var checkSvg = createCheckSvg(isSelected);
 
