@@ -1159,11 +1159,10 @@
 
     function isSpeedMenuItem(el) {
         if (!el || isSettingsHubActive()) return false;
-        if (el.closest && el.closest(".birdy-yt-screen, #birdytv-settings-hub, .farotv-hub-screen, [class*='hub']")) return false;
+        if (el.closest && el.closest(".birdy-yt-screen, #birdytv-settings-hub, .farotv-hub-screen, [class*='hub'], #birdy-quick-nav-bar, ytlr-transport-controls, ytlr-pivot")) return false;
         var t = (el.textContent || "").trim();
-        if (/Video speed/i.test(t)) return false;
-        return (/Speed|Vitesse|سرعة التشغيل|Velocidad|Скорость/i.test(t) && /Normal|Normale|عادي|Обычная|\d+(\.\d+)?x/i.test(t)) ||
-               /^(Speed|Playback speed|Vitesse de lecture|سرعة التشغيل|Velocidad|Velocidad de reproducción|Скорость|Скорость воспроизведения)$/i.test(t);
+        if (!t || t.length > 45 || /Video speed/i.test(t)) return false;
+        return (/^(Speed|Playback speed|Vitesse de lecture|سرعة التشغيل|Velocidad|Velocidad de reproducción|Скорость|Скорость воспроизведения)[\s•·:]*?(Normal|Normale|عادي|Обычная|\d+(\.\d+)?x)?$/i.test(t));
     }
 
     function findSpeedHeading() {
