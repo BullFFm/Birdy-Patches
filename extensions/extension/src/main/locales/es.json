@@ -290,5 +290,9 @@
   "appearance.color_picker.hue": "Tono",
   "appearance.color_picker.sat": "Saturación",
   "appearance.color_picker.light": "Intensidad",
-  "appearance.color_picker.apply": "Aplicar color"
+  "appearance.color_picker.apply": "Aplicar color",
+  "player.quick_nav.search": "Buscar",
+  "player.btn.boost": "Amplificar",
+  "player.btn.sleep": "Temporizador",
+  "player.btn.dim": "Atenuar"
 }
