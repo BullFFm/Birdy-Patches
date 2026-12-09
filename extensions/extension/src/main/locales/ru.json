@@ -290,5 +290,9 @@
   "appearance.color_picker.hue": "Оттенок",
   "appearance.color_picker.sat": "Насыщенность",
   "appearance.color_picker.light": "Яркость",
-  "appearance.color_picker.apply": "Применить цвет"
+  "appearance.color_picker.apply": "Применить цвет",
+  "player.quick_nav.search": "Поиск",
+  "player.btn.boost": "Усиление",
+  "player.btn.sleep": "Сон",
+  "player.btn.dim": "Затемнение"
 }
