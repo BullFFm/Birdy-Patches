@@ -294,5 +294,7 @@
   "player.quick_nav.search": "Search",
   "player.btn.boost": "Boost",
   "player.btn.sleep": "Sleep",
-  "player.btn.dim": "Dim"
+  "player.btn.dim": "Dim",
+  "player.speed.title": "Video speed",
+  "player.speed.normal": "Normal"
 }
