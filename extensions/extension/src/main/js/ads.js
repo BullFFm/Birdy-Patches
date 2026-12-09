@@ -283,4 +283,52 @@
             }
         }, 450);
     }
+
+    function hasMembersOnlyBadge(node, depth) {
+        if (!node || typeof node !== "object" || depth > 8) return false;
+        if (node.style === "BADGE_STYLE_TYPE_MEMBERS_ONLY" ||
+            node.badgeStyle === "BADGE_STYLE_TYPE_MEMBERS_ONLY" ||
+            node.iconType === "MEMBERSHIP" ||
+            node.iconType === "SPONSORSHIPS") {
+            return true;
+        }
+        if (Array.isArray(node)) {
+            for (var i = 0; i < node.length; i++) {
+                if (hasMembersOnlyBadge(node[i], depth + 1)) return true;
+            }
+            return false;
+        }
+        for (var k in node) {
+            if (!Object.prototype.hasOwnProperty.call(node, k)) continue;
+            if (k === "trackingParams" || k === "loggingDirectives" || k === "thumbnails") continue;
+            var child = node[k];
+            if (child && typeof child === "object" && hasMembersOnlyBadge(child, depth + 1)) return true;
+        }
+        return false;
+    }
+
+    youtv.feature({
+        id: "members-only",
+        nameKey: "ads.members_only.title",
+        summaryKey: "ads.members_only.summary",
+        defaultEnabled: false,
+        treeFilter: {
+            markers: ["BADGE_STYLE_TYPE_MEMBERS_ONLY"],
+            eligible: function (response) {
+                return !!(response.contents || response.onResponseReceivedActions ||
+                    response.continuationContents || response.entries);
+            },
+            item: function (item) {
+                if (!item || typeof item !== "object" || Array.isArray(item)) return false;
+                if (!(item.tileRenderer || item.gridVideoRenderer || item.videoRenderer ||
+                      item.compactVideoRenderer || item.lockupViewModel || item.richItemRenderer)) {
+                    return false;
+                }
+                return hasMembersOnlyBadge(item, 0);
+            },
+            report: function (removed) {
+                youtv.report("ads: removed " + removed + " members-only video(s)");
+            }
+        }
+    });
 })();
