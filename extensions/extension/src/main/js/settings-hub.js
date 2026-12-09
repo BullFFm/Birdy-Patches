@@ -113,21 +113,26 @@
         ].concat(CAPTION_LANGS);
     }
 
-    var SPEED_OPTIONS = [
-        { id: "1", text: "1x (Normal)" },
-        { id: "0.25", text: "0.25x" },
-        { id: "0.5", text: "0.5x" },
-        { id: "0.75", text: "0.75x" },
-        { id: "1.25", text: "1.25x" },
-        { id: "1.5", text: "1.5x" },
-        { id: "1.75", text: "1.75x" },
-        { id: "2", text: "2x" },
-        { id: "2.25", text: "2.25x" },
-        { id: "2.5", text: "2.5x" },
-        { id: "3", text: "3x" },
-        { id: "3.5", text: "3.5x" },
-        { id: "4", text: "4x" }
-    ];
+    function speedOptionsList() {
+        var norm = t("player.speed.normal");
+        if (!norm || norm === "player.speed.normal") norm = "Normal";
+        return [
+            { id: "1", text: "1x (" + norm + ")" },
+            { id: "0.25", text: "0.25x" },
+            { id: "0.5", text: "0.5x" },
+            { id: "0.75", text: "0.75x" },
+            { id: "1.25", text: "1.25x" },
+            { id: "1.5", text: "1.5x" },
+            { id: "1.75", text: "1.75x" },
+            { id: "2", text: "2x" },
+            { id: "2.25", text: "2.25x" },
+            { id: "2.5", text: "2.5x" },
+            { id: "3", text: "3x" },
+            { id: "3.5", text: "3.5x" },
+            { id: "4", text: "4x" }
+        ];
+    }
+
 
     function codecOptionsList() {
         return [
@@ -858,7 +863,7 @@
             appendRow(frag, createDropdownRow(
                 t("video.speed.title"),
                 t("video.speed.summary"),
-                SPEED_OPTIONS,
+                speedOptionsList(),
                 getString("YOUTV_VIDEO_SPEED", "1"),
                 function (id) {
                     setString("YOUTV_VIDEO_SPEED", id);
@@ -971,7 +976,7 @@
             appendRow(frag, createDropdownRow(
                 t("video.speed.title"),
                 t("video.speed.summary"),
-                SPEED_OPTIONS,
+                speedOptionsList(),
                 getString("YOUTV_SHORTS_SPEED", "1"),
                 function (id) {
                     setString("YOUTV_SHORTS_SPEED", id);
