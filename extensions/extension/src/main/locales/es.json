@@ -296,5 +296,7 @@
   "player.btn.sleep": "Temporizador",
   "player.btn.dim": "Atenuar",
   "player.speed.title": "Velocidad de reproducción",
-  "player.speed.normal": "Normal"
+  "player.speed.normal": "Normal",
+  "ads.members_only.title": "Ocultar videos solo para miembros",
+  "ads.members_only.summary": "Elimina los videos exclusivos para miembros del canal de Inicio y recomendaciones"
 }
