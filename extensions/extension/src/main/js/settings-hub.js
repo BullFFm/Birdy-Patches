@@ -782,14 +782,20 @@
                 t("feature.ads.summary"),
                 "YOUTV_ADS",
                 true
-            ));
+        ));
             appendRow(frag, createToggleRow(
                 t("feature.premium-promos.name"),
                 t("feature.premium-promos.summary"),
                 "YOUTV_PREMIUM_PROMOS",
                 true
-            ));
-        } else if (activeTabKey === "player") {
+        ));
+            appendRow(frag, createToggleRow(
+                t("ads.members_only.title"),
+                t("ads.members_only.summary"),
+                "YOUTV_MEMBERS_ONLY",
+                false
+        ));
+    } else if (activeTabKey === "player") {
             var playerEnabled = getBool("YOUTV_PLAYER", true);
             var playerChildRows = [];
             function appendSubsec(label) {
