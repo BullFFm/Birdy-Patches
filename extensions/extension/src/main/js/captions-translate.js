@@ -1,7 +1,7 @@
 // Native Auto-Translate Captions Interceptor
 // Intercepts /api/timedtext requests made by YouTube TV's own native Captions -> Auto-translate menu.
 // Caches the video's base captions and, whenever YouTube's /api/timedtext?tlang=... returns 429/Sorry
-// or fails, translates the base captions via NetBridge (translate.googleapis.com) and returns the
+// or fails, translates the base captions via NetBridge (https://googleapis.com) and returns the
 // exact timedtext format (json3/xml/vtt) seamlessly to YouTube's native subtitle renderer.
 (function () {
     if (typeof window === "undefined" || !window.youtv) return;
@@ -11,8 +11,6 @@
     var MAX_BASE_CACHE = 8;
     var MAX_TRANS_CACHE = 16;
     var MAX_CONCURRENT_TX = 4;
-    var MAX_RAW_CHARS_PER_CHUNK = 3200;
-    var MAX_LINES_PER_CHUNK = 120;
     var NATIVE_BLOCK_TTL_MS = 10 * 60 * 1000;
 
     var nativeBlockedUntil = 0;
@@ -21,6 +19,7 @@
     var baseOrder = [];
     var transCache = Object.create(null);
     var transOrder = [];
+    var inFlightTx = Object.create(null);
 
     function putBounded(map, order, max, key, val) {
         if (!Object.prototype.hasOwnProperty.call(map, key)) {
@@ -37,7 +36,12 @@
         if (!url) return "";
         var re = new RegExp("[?&]" + name + "=([^&#]*)");
         var m = re.exec(url);
-        return m ? decodeURIComponent(m[1].replace(/\+/g, " ")) : "";
+        if (!m) return "";
+        try {
+            return decodeURIComponent(m[1].replace(/\+/g, " "));
+        } catch (e) {
+            return m[1];
+        }
     }
 
     function stripParam(url, name) {
@@ -58,7 +62,7 @@
         if (typeof body !== "string") return false;
         var s = body.trim();
         if (s.length < 10) return false;
-        if (s.charAt(0) === "{") return s.indexOf("\"events\"") !== -1;
+        if (s.charAt(0) === "{") return s.indexOf('"events"') !== -1;
         if (s.indexOf("<transcript") === 0 || s.indexOf("<timedtext") === 0 || s.indexOf("<?xml") === 0) return true;
         if (s.indexOf("WEBVTT") === 0) return true;
         return false;
@@ -88,10 +92,15 @@
             .replace(/&amp;/g, "&")
             .replace(/&lt;/g, "<")
             .replace(/&gt;/g, ">")
-            .replace(/&quot;/g, "\"")
-            .replace(/&#39;/g, "'")
+            .replace(/&quot;/g, '"')
+            .replace(/&#39;|&apos;/g, "'")
+            .replace(/&#x([0-9a-fA-F]+);/g, function (_, hex) {
+                var cp = parseInt(hex, 16);
+                return isFinite(cp) ? String.fromCharCode(cp) : _;
+            })
             .replace(/&#(\d+);/g, function (_, n) {
-                return String.fromCharCode(parseInt(n, 10));
+                var cp = parseInt(n, 10);
+                return isFinite(cp) ? String.fromCharCode(cp) : _;
             });
     }
 
@@ -109,10 +118,8 @@
         try {
             var parsed = youtv.rawParse ? youtv.rawParse(body) : JSON.parse(body);
             if (!Array.isArray(parsed) || !parsed.length) return "";
-            // clients5.google.com/translate_a/t returns [["translated","srcLang"]] or ["translated"]
             if (typeof parsed[0] === "string") return parsed[0];
             if (Array.isArray(parsed[0]) && typeof parsed[0][0] === "string") return parsed[0][0];
-            // translate.googleapis.com/translate_a/single returns [[["seg","orig",...], ...]]
             if (Array.isArray(parsed[0])) {
                 var full = "";
                 for (var k = 0; k < parsed[0].length; k++) {
@@ -152,7 +159,6 @@
         }
         return out;
     }
-
     function buildSentenceGroups(cues) {
         var groups = [];
         var cur = null;
@@ -209,7 +215,6 @@
             results.push(String(cues[i].text || "").replace(/\r?\n/g, " ").trim() || " ");
         }
 
-        // Partition sentence groups into POST chunks (<= 3000 raw chars, <= 35 sentences)
         var chunks = [];
         var curGroups = [];
         var curLen = 0;
@@ -279,7 +284,7 @@
             if (typeof youtv.translate === "function") {
                 youtv.translate(langSpec, q, onResp);
             } else {
-                var reqUrl = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=" +
+                var reqUrl = "https://googleapis.com" +
                     encodeURIComponent(gtxSrc) + "&tl=" + encodeURIComponent(gtxDst) + "&dt=t&q=" + encodeURIComponent(q);
                 youtv.request(reqUrl, onResp);
             }
@@ -379,7 +384,6 @@
 
         callback(null, 0, 0);
     }
-
     var OrigXHR = typeof XMLHttpRequest === "function" ? XMLHttpRequest : null;
     var origOpen = OrigXHR && OrigXHR.prototype ? OrigXHR.prototype.open : null;
     var origSend = OrigXHR && OrigXHR.prototype ? OrigXHR.prototype.send : null;
@@ -392,6 +396,7 @@
             xhr._birdyBypass = true;
             origOpen.call(xhr, "GET", url, true);
             xhr.withCredentials = true;
+            try { xhr.timeout = 8000; } catch (e) {}
             xhr.onload = function () { done(xhr.status, xhr.responseText || ""); };
             xhr.onerror = function () { done(0, ""); };
             xhr.ontimeout = function () { done(0, ""); };
@@ -424,11 +429,32 @@
             return;
         }
 
+        // Deduplicate concurrent requests for the exact same video + target language
+        if (vid && tlang && Object.prototype.hasOwnProperty.call(inFlightTx, cacheKey)) {
+            inFlightTx[cacheKey].push(done);
+            return;
+        }
+        if (vid && tlang) {
+            inFlightTx[cacheKey] = [done];
+        }
+
+        function finishAll(status, body, contentType) {
+            if (vid && tlang && Object.prototype.hasOwnProperty.call(inFlightTx, cacheKey)) {
+                var listeners = inFlightTx[cacheKey];
+                delete inFlightTx[cacheKey];
+                for (var i = 0; i < listeners.length; i++) {
+                    try { listeners[i](status, body, contentType); } catch (e) {}
+                }
+            } else {
+                done(status, body, contentType);
+            }
+        }
+
         function runFallbackTranslate(origStatus, origBody) {
             function runTranslate(baseRaw) {
                 if (!baseRaw) {
                     youtv.report("captions-tx: no base track available for vid=" + vid);
-                    done(origStatus || 500, origBody || "", "text/plain");
+                    finishAll(origStatus || 500, origBody || "", "text/plain");
                     return;
                 }
                 var started = Date.now();
@@ -436,10 +462,10 @@
                     if (translated && isValidTimedtext(translated)) {
                         if (vid && tlang) putBounded(transCache, transOrder, MAX_TRANS_CACHE, cacheKey, translated);
                         youtv.report("captions-tx: translated " + tlang + " vid=" + vid + " in " + (Date.now() - started) + "ms chunks=" + (chunkCount || 0) + " failed=" + (failedCount || 0) + " len=" + translated.length);
-                        done(200, translated, detectContentType(translated, fmt));
+                        finishAll(200, translated, detectContentType(translated, fmt));
                     } else {
                         youtv.report("captions-tx: translation rebuild failed for " + tlang);
-                        done(origStatus || 500, origBody || "", "text/plain");
+                        finishAll(origStatus || 500, origBody || "", "text/plain");
                     }
                 });
             }
@@ -461,19 +487,17 @@
             }
         }
 
-        // If YouTube recently rate-limited timedtext with 429, skip the wasted round-trip
         if (Date.now() < nativeBlockedUntil) {
             youtv.report("captions-tx: skipping blocked native for " + tlang + " vid=" + vid);
             runFallbackTranslate(429, "");
             return;
         }
 
-        // Try YouTube's own timedtext first; if blocked/429/Sorry, fall back to NetBridge translation
         fetchRawInternal(url, function (status, body) {
             if (status === 200 && isValidTimedtext(body)) {
                 if (vid && tlang) putBounded(transCache, transOrder, MAX_TRANS_CACHE, cacheKey, body);
                 youtv.report("captions-tx: native ok " + tlang + " vid=" + vid + " len=" + body.length);
-                done(200, body, detectContentType(body, fmt));
+                finishAll(200, body, detectContentType(body, fmt));
                 return;
             }
             if (status === 429 || (body && body.indexOf("<title>Sorry") !== -1)) {
@@ -482,6 +506,21 @@
             youtv.report("captions-tx: native failed (status=" + status + ") for " + tlang + " vid=" + vid + ", translating via NetBridge");
             runFallbackTranslate(status, body);
         });
+    }
+
+    // Cobalt-safe event creation (older Cobalt throws Illegal constructor on new Event())
+    function createCompatEvent(type) {
+        try {
+            if (typeof Event === "function") return new Event(type);
+        } catch (e) {}
+        try {
+            if (typeof document !== "undefined" && typeof document.createEvent === "function") {
+                var ev = document.createEvent("Event");
+                ev.initEvent(type, false, false);
+                return ev;
+            }
+        } catch (e2) {}
+        return null;
     }
 
     function fulfillXhr(xhr, status, body, contentType) {
@@ -506,12 +545,13 @@
         } catch (e) {}
 
         var fire = function (type) {
-            try {
-                if (typeof Event === "function" && typeof xhr.dispatchEvent === "function") {
-                    xhr.dispatchEvent(new Event(type));
+            var ev = createCompatEvent(type);
+            if (ev && typeof xhr.dispatchEvent === "function") {
+                try {
+                    xhr.dispatchEvent(ev);
                     return;
-                }
-            } catch (e) {}
+                } catch (e) {}
+            }
             try {
                 if (typeof xhr["on" + type] === "function") {
                     xhr["on" + type]({ type: type, target: xhr, currentTarget: xhr });
@@ -526,7 +566,6 @@
         }
         fire("loadend");
     }
-
     // Hook XMLHttpRequest
     if (OrigXHR && origOpen && origSend) {
         OrigXHR.prototype.open = function (method, url) {
@@ -587,11 +626,22 @@
                 if (tlang) {
                     return new Promise(function (resolve) {
                         resolveTranslatedTimedtext(url, function (status, body, contentType) {
-                            resolve(new Response(body, {
-                                status: status,
-                                statusText: status === 200 ? "OK" : "Error",
-                                headers: { "Content-Type": contentType }
-                            }));
+                            if (typeof Response === "function") {
+                                resolve(new Response(body, {
+                                    status: status,
+                                    statusText: status === 200 ? "OK" : "Error",
+                                    headers: { "Content-Type": contentType }
+                                }));
+                            } else {
+                                resolve({
+                                    ok: status >= 200 && status < 300,
+                                    status: status,
+                                    statusText: status === 200 ? "OK" : "Error",
+                                    text: function () { return Promise.resolve(body); },
+                                    json: function () { return Promise.resolve(JSON.parse(body)); },
+                                    headers: { get: function (k) { return k && k.toLowerCase() === "content-type" ? contentType : null; } }
+                                });
+                            }
                         });
                     });
                 } else {
