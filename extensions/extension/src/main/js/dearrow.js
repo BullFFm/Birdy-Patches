@@ -20,22 +20,41 @@
     });
     if (!feature) return;
 
-    // ---- Styles for DeArrow thumbnail badge ---------------------------------------------------
-    try {
-        if (typeof CSSStyleSheet !== "undefined" && document && document.adoptedStyleSheets) {
-            var sheet = new CSSStyleSheet();
-            sheet.replaceSync(
-                ".birdy-da-thumb-badge {" +
-                " position: absolute; top: 8px; left: 8px; z-index: 5; pointer-events: none;" +
-                " display: flex; align-items: center; justify-content: center;" +
-                " width: 22px; height: 22px; border-radius: 6px;" +
-                " background: rgba(0, 0, 0, 0.78); border: 1px solid rgba(255, 255, 255, 0.25);" +
-                " box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5); }" +
-                ".birdy-da-thumb-badge svg { width: 14px; height: 14px; }"
-            );
-            document.adoptedStyleSheets = document.adoptedStyleSheets.concat([sheet]);
-        }
-    } catch (e) {}
+    // ---- Cobalt-safe CSS injection for DeArrow thumbnail badge ------------------------------
+    var BADGE_CSS =
+        ".birdy-da-thumb-badge {" +
+        " position: absolute; top: 8px; left: 8px; z-index: 5; pointer-events: none;" +
+        " display: flex; align-items: center; justify-content: center;" +
+        " width: 22px; height: 22px; border-radius: 6px;" +
+        " background: rgba(0, 0, 0, 0.78); border: 1px solid rgba(255, 255, 255, 0.25);" +
+        " box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5); }" +
+        ".birdy-da-thumb-badge svg { width: 14px; height: 14px; }";
+
+    var styleInjected = false;
+    function ensureBadgeStyles() {
+        if (styleInjected || typeof document === "undefined") return;
+        styleInjected = true;
+        try {
+            if (typeof CSSStyleSheet === "function" && "adoptedStyleSheets" in document) {
+                var sheet = new CSSStyleSheet();
+                if (typeof sheet.replaceSync === "function") {
+                    sheet.replaceSync(BADGE_CSS);
+                    document.adoptedStyleSheets = document.adoptedStyleSheets.concat([sheet]);
+                    return;
+                }
+            }
+        } catch (e) {}
+
+        try {
+            var root = document.head || document.documentElement;
+            if (root && !document.getElementById("birdy-dearrow-style")) {
+                var styleEl = document.createElement("style");
+                styleEl.id = "birdy-dearrow-style";
+                styleEl.textContent = BADGE_CSS;
+                root.appendChild(styleEl);
+            }
+        } catch (e2) {}
+    }
 
     // ---- Title Cleanup ------------------------------------------------------------------------
     var ACRONYMS = {
@@ -55,9 +74,7 @@
     function cleanUpTitle(raw) {
         if (!raw || typeof raw !== "string") return raw;
         var s = raw.replace(/\s+/g, " ").trim();
-        // Collapse repeated ! or ? spam (e.g. "!!!" -> "!", "?!?" -> "?")
         s = s.replace(/!{2,}/g, "!").replace(/\?{2,}/g, "?").replace(/([!?])\1+/g, "$1");
-        // Count uppercase vs lowercase letters
         var letters = s.match(/[A-Za-z]/g);
         if (!letters || letters.length < 4) return s;
         var upper = 0;
@@ -89,18 +106,28 @@
     // ---- Branding Cache & Queue ---------------------------------------------------------------
     var CACHE_TTL = 10 * 60 * 1000;
     var MAX_CACHE = 200;
-    var MAX_CONCURRENT = 5;
-
-    var brandingCache = new Map(); // videoId -> { time, title, thumbUrl }
-    var inFlight = new Map();      // videoId -> [callbacks]
-    var thumbDataCache = new Map(); // thumbUrl -> { time, dataUrl }
-    var thumbInFlight = new Map();  // thumbUrl -> [callbacks]
+    var MAX_CONCURRENT = 4;
+    var MAX_QUEUE = 24;
     var MAX_THUMB_CACHE = 80;
+    var MAX_APPLIED = 120;
+
+    var brandingCache = new Map();
+    var inFlight = new Map();
+    var thumbDataCache = new Map();
+    var thumbInFlight = new Map();
     var queue = [];
     var activeRequests = 0;
 
-    var appliedThumbs = new Map(); // videoId -> thumbUrl
-    var appliedTitles = new Map(); // videoId -> title
+    var appliedThumbs = new Map();
+    var appliedTitles = new Map();
+
+    function lruSet(map, key, val, maxSize) {
+        if (map.has(key)) map.delete(key);
+        else if (map.size >= maxSize) {
+            map.delete(map.keys().next().value);
+        }
+        map.set(key, val);
+    }
 
     function parseBranding(videoId, body) {
         var data;
@@ -146,9 +173,23 @@
 
     function startFetch(videoId) {
         activeRequests++;
+        var finished = false;
+        var safetyTimer = setTimeout(function () {
+            if (!finished) {
+                finished = true;
+                activeRequests = Math.max(0, activeRequests - 1);
+                inFlight.delete(videoId);
+                pumpQueue();
+            }
+        }, 12000);
+
         var url = "https://sponsor.ajay.app/api/branding?videoID=" + videoId;
         youtv.request(url, function (status, body) {
+            if (finished) return;
+            finished = true;
+            clearTimeout(safetyTimer);
             activeRequests = Math.max(0, activeRequests - 1);
+
             var entry = null;
             if (status === 200) {
                 entry = parseBranding(videoId, body);
@@ -156,10 +197,7 @@
                 entry = { time: Date.now(), title: null, thumbUrl: null };
             }
             if (entry) {
-                if (!brandingCache.has(videoId) && brandingCache.size >= MAX_CACHE) {
-                    brandingCache.delete(brandingCache.keys().next().value);
-                }
-                brandingCache.set(videoId, entry);
+                lruSet(brandingCache, videoId, entry, MAX_CACHE);
             }
             var cbs = inFlight.get(videoId) || [];
             inFlight.delete(videoId);
@@ -183,6 +221,10 @@
             return;
         }
         inFlight.set(videoId, [callback]);
+        if (queue.length >= MAX_QUEUE) {
+            var droppedId = queue.shift();
+            inFlight.delete(droppedId);
+        }
         queue.push(videoId);
         pumpQueue();
     }
@@ -195,7 +237,7 @@
         }
         if (Array.isArray(titleObj.runs) && titleObj.runs.length > 0) {
             titleObj.runs[0].text = newText;
-            if (titleObj.runs.length > 1) titleObj.runs.length = 1;
+            if (titleObj.runs.length > 1) titleObj.runs.splice(1, titleObj.runs.length - 1);
         }
     }
 
@@ -227,7 +269,7 @@
             if (target.videoDetails && typeof target.videoDetails.title === "string") {
                 target.videoDetails.title = displayTitle;
             }
-            appliedTitles.set(target.videoId, displayTitle);
+            lruSet(appliedTitles, target.videoId, displayTitle, MAX_APPLIED);
         } else if (doCleanup) {
             if (target.titleObj) {
                 var orig = getTitleText(target.titleObj);
@@ -247,8 +289,8 @@
                         { url: dataUrl, width: 1280, height: 720 }
                     ];
                 }
-                appliedThumbs.set(target.videoId, dataUrl);
-                syncDomThumbnails();
+                lruSet(appliedThumbs, target.videoId, dataUrl, MAX_APPLIED);
+                scheduleDomSync();
             });
         }
     }
@@ -269,10 +311,7 @@
         youtv.request(thumbUrl, function (status, body) {
             var dataUrl = (status === 200 && typeof body === "string" && body.indexOf("data:image/") === 0) ? body : null;
             if (dataUrl) {
-                if (!thumbDataCache.has(thumbUrl) && thumbDataCache.size >= MAX_THUMB_CACHE) {
-                    thumbDataCache.delete(thumbDataCache.keys().next().value);
-                }
-                thumbDataCache.set(thumbUrl, { time: Date.now(), dataUrl: dataUrl });
+                lruSet(thumbDataCache, thumbUrl, { time: Date.now(), dataUrl: dataUrl }, MAX_THUMB_CACHE);
             }
             var cbs = thumbInFlight.get(thumbUrl) || [];
             thumbInFlight.delete(thumbUrl);
@@ -282,30 +321,53 @@
         });
     }
 
+    var SKIP_WALK_KEYS = {
+        trackingParams: true,
+        loggingDirectives: true,
+        thumbnails: true,
+        menu: true,
+        onLongPressCommand: true,
+        accessibility: true
+    };
+
+    var VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+    var RENDERER_KEYS = ["gridVideoRenderer", "videoRenderer", "compactVideoRenderer", "playlistVideoRenderer"];
+
     function collectTargets(node, depth, out) {
-        if (!node || typeof node !== "object" || depth > 25) return out;
+        if (!node || typeof node !== "object" || depth > 22) return out;
         if (Array.isArray(node)) {
             for (var i = 0; i < node.length; i++) collectTargets(node[i], depth + 1, out);
             return out;
         }
 
-        if (node.tileRenderer && typeof node.tileRenderer.contentId === "string") {
+        if (node.tileRenderer && typeof node.tileRenderer.contentId === "string" && VIDEO_ID_RE.test(node.tileRenderer.contentId)) {
             var tr = node.tileRenderer;
-            if (/^[A-Za-z0-9_-]{11}$/.test(tr.contentId)) {
-                var meta = tr.metadata && tr.metadata.tileMetadataRenderer;
-                var hdr = tr.header && tr.header.tileHeaderRenderer;
+            var meta = tr.metadata && tr.metadata.tileMetadataRenderer;
+            var hdr = tr.header && tr.header.tileHeaderRenderer;
+            out.push({
+                videoId: tr.contentId,
+                titleObj: meta && meta.title,
+                thumbObj: hdr && hdr.thumbnail
+            });
+        }
+
+        // Support modern YouTube TV lockupViewModel cards
+        if (node.lockupViewModel && typeof node.lockupViewModel.contentId === "string" && VIDEO_ID_RE.test(node.lockupViewModel.contentId)) {
+            var lvm = node.lockupViewModel;
+            if (!lvm.contentType || lvm.contentType === "LOCKUP_CONTENT_TYPE_VIDEO") {
+                var lvmMeta = lvm.metadata && lvm.metadata.lockupMetadataViewModel;
+                var lvmThumb = lvm.contentImage && lvm.contentImage.thumbnailViewModel;
                 out.push({
-                    videoId: tr.contentId,
-                    titleObj: meta && meta.title,
-                    thumbObj: hdr && hdr.thumbnail
+                    videoId: lvm.contentId,
+                    titleObj: lvmMeta && lvmMeta.title,
+                    thumbObj: lvmThumb && lvmThumb.image
                 });
             }
         }
 
-        var keys = ["gridVideoRenderer", "videoRenderer", "compactVideoRenderer", "playlistVideoRenderer"];
-        for (var k = 0; k < keys.length; k++) {
-            var vr = node[keys[k]];
-            if (vr && typeof vr.videoId === "string" && /^[A-Za-z0-9_-]{11}$/.test(vr.videoId)) {
+        for (var k = 0; k < RENDERER_KEYS.length; k++) {
+            var vr = node[RENDERER_KEYS[k]];
+            if (vr && typeof vr.videoId === "string" && VIDEO_ID_RE.test(vr.videoId)) {
                 out.push({
                     videoId: vr.videoId,
                     titleObj: vr.title,
@@ -314,7 +376,7 @@
             }
         }
 
-        if (node.videoDetails && typeof node.videoDetails.videoId === "string" && /^[A-Za-z0-9_-]{11}$/.test(node.videoDetails.videoId)) {
+        if (node.videoDetails && typeof node.videoDetails.videoId === "string" && VIDEO_ID_RE.test(node.videoDetails.videoId)) {
             out.push({
                 videoId: node.videoDetails.videoId,
                 videoDetails: node.videoDetails,
@@ -323,6 +385,7 @@
         }
 
         for (var prop in node) {
+            if (SKIP_WALK_KEYS[prop]) continue;
             if (Object.prototype.hasOwnProperty.call(node, prop)) {
                 var val = node[prop];
                 if (val && typeof val === "object") collectTargets(val, depth + 1, out);
@@ -333,7 +396,8 @@
 
     function onApiResponse(response, settings, text) {
         if (!feature.enabled()) return;
-        if (!youtv.mentions(text, ["tileRenderer", "gridVideoRenderer", "videoRenderer", "compactVideoRenderer", "videoDetails"])) return;
+        ensureBadgeStyles();
+        if (!youtv.mentions(text, ["tileRenderer", "lockupViewModel", "gridVideoRenderer", "videoRenderer", "compactVideoRenderer", "videoDetails"])) return;
 
         var targets = collectTargets(response, 0, []);
         if (!targets.length) return;
@@ -355,6 +419,8 @@
     }
 
     // ---- DOM Sync for Thumbnail Replacement & DeArrow Thumbnail Badge -------------------------
+    var VI_EXTRACT_RE = /\/vi\/([A-Za-z0-9_-]{11})\//;
+
     function createDeArrowBadge() {
         var badge = document.createElement("div");
         badge.className = "birdy-da-thumb-badge";
@@ -384,58 +450,118 @@
         } catch (e) {}
     }
 
+    function removeThumbBadge(container) {
+        if (!container) return;
+        try {
+            var old = container.querySelector(".birdy-da-thumb-badge");
+            if (old && old.parentNode) old.parentNode.removeChild(old);
+        } catch (e) {}
+    }
+
     function syncDomThumbnails() {
         if (!feature.enabled() || typeof document === "undefined" || document.hidden) return;
         var useThumbs = feature.settings.get("thumbnails") !== false;
         var showThumbIcon = feature.settings.get("show_thumb_icon") !== false;
         if (!useThumbs || !appliedThumbs.size) return;
 
+        ensureBadgeStyles();
+
+        // 1. Sync <img> thumbnails (handling Cobalt DOM recycling properly)
         var imgs = document.getElementsByTagName ? document.getElementsByTagName("img") : [];
         for (var i = 0; i < imgs.length; i++) {
             var img = imgs[i];
-            var vid = img.getAttribute("data-birdy-da-vid");
-            if (!vid) {
-                var src = img.getAttribute("src") || "";
-                if (src.indexOf("/vi/") === -1) continue;
-                var m = /\/vi\/([A-Za-z0-9_-]{11})\//.exec(src);
-                if (!m) continue;
-                vid = m[1];
-            }
-            var dataUrl = appliedThumbs.get(vid);
-            if (!dataUrl) continue;
+            var src = img.getAttribute("src") || "";
+            var vid = null;
 
-            if (img.getAttribute("src") !== dataUrl) {
+            if (src.indexOf("/vi/") !== -1) {
+                var m = VI_EXTRACT_RE.exec(src);
+                if (m) vid = m[1];
+            } else if (src.indexOf("data:image/") === 0) {
+                vid = img.getAttribute("data-birdy-da-vid");
+            }
+
+            if (!vid) {
+                if (img.hasAttribute("data-birdy-da-vid")) {
+                    img.removeAttribute("data-birdy-da-vid");
+                    if (img.parentElement) removeThumbBadge(img.parentElement);
+                }
+                continue;
+            }
+
+            var dataUrl = appliedThumbs.get(vid);
+            if (!dataUrl) {
+                if (img.hasAttribute("data-birdy-da-vid")) {
+                    img.removeAttribute("data-birdy-da-vid");
+                    if (img.parentElement) removeThumbBadge(img.parentElement);
+                }
+                continue;
+            }
+
+            if (src !== dataUrl) {
                 img.setAttribute("src", dataUrl);
                 img.setAttribute("data-birdy-da-vid", vid);
             }
-            if (showThumbIcon && img.parentElement) attachThumbBadge(img.parentElement);
+            if (img.parentElement) {
+                if (showThumbIcon) attachThumbBadge(img.parentElement);
+                else removeThumbBadge(img.parentElement);
+            }
         }
 
+        // 2. Sync <ytlr-thumbnail-details> background-image (handling Cobalt DOM recycling)
         if (document.getElementsByTagName) {
             var bgEls = document.getElementsByTagName("ytlr-thumbnail-details");
             for (var j = 0; j < bgEls.length; j++) {
                 var el = bgEls[j];
-                var bgVid = el.getAttribute("data-birdy-da-bg-vid");
-                if (!bgVid) {
-                    var bg = (el.style && el.style.backgroundImage) || "";
-                    if (!bg || bg.indexOf("/vi/") === -1) continue;
-                    var bm = /\/vi\/([A-Za-z0-9_-]{11})\//.exec(bg);
-                    if (!bm) continue;
-                    bgVid = bm[1];
-                }
-                var bgDataUrl = appliedThumbs.get(bgVid);
-                if (!bgDataUrl) continue;
+                var bg = (el.style && el.style.backgroundImage) || "";
+                var bgVid = null;
 
-                if (!el.getAttribute("data-birdy-da-bg-vid")) {
+                if (bg.indexOf("/vi/") !== -1) {
+                    var bm = VI_EXTRACT_RE.exec(bg);
+                    if (bm) bgVid = bm[1];
+                } else if (bg.indexOf("data:image/") !== -1) {
+                    bgVid = el.getAttribute("data-birdy-da-bg-vid");
+                }
+
+                if (!bgVid) {
+                    if (el.hasAttribute("data-birdy-da-bg-vid")) {
+                        el.removeAttribute("data-birdy-da-bg-vid");
+                        removeThumbBadge(el);
+                    }
+                    continue;
+                }
+
+                var bgDataUrl = appliedThumbs.get(bgVid);
+                if (!bgDataUrl) {
+                    if (el.hasAttribute("data-birdy-da-bg-vid")) {
+                        el.removeAttribute("data-birdy-da-bg-vid");
+                        removeThumbBadge(el);
+                    }
+                    continue;
+                }
+
+                if (bg.indexOf("data:image/") === -1 || el.getAttribute("data-birdy-da-bg-vid") !== bgVid) {
                     el.style.backgroundImage = 'url("' + bgDataUrl + '")';
                     el.setAttribute("data-birdy-da-bg-vid", bgVid);
                 }
                 if (showThumbIcon) attachThumbBadge(el);
+                else removeThumbBadge(el);
             }
         }
     }
 
+    var syncTimer = null;
+    function scheduleDomSync() {
+        if (syncTimer) return;
+        syncTimer = setTimeout(function () {
+            syncTimer = null;
+            syncDomThumbnails();
+        }, 250);
+    }
+
     if (typeof setInterval === "function") {
-        setInterval(syncDomThumbnails, 1500);
+        setInterval(function () {
+            if (!feature.enabled() || !appliedThumbs.size) return;
+            syncDomThumbnails();
+        }, 1500);
     }
 })();
