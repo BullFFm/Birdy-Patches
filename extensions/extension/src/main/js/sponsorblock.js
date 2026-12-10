@@ -186,6 +186,7 @@
             updateSeekbarMarkers(true);
         });
     }
+
     // ---- Cobalt-safe style controller (<style> fallback when CSSStyleSheet is unsupported) ---
     function createStyleController(id) {
         try {
@@ -271,6 +272,7 @@
         }
         return null;
     }
+
     function getPlayerMount() {
         if (!document) return null;
         try {
@@ -464,6 +466,7 @@
             window.addEventListener("keydown", onPromptKeyDown, true);
         }
     }
+
     // ---- seekbar colored markers --------------------------------------------------------------
     var lastMarkersKey = "";
     var lastBarSelector = "";
@@ -553,6 +556,7 @@
         } catch (e) {}
         return opacity;
     }
+
     var KNOWN_BAR_SELECTORS = [
         ".ytlr-multi-markers-player-bar-renderer-bar",
         ".progress-bar-line",
@@ -652,20 +656,14 @@
             }
         } catch (e) {}
         try {
-            sbBarStyle.update(
-                sel + " { position: relative !important; }
-" +
-                sel + pseudo + " { content: '' !important; position: absolute !important; left: 0 !important; right: 0 !important;" +
-                " top: calc(50% + 2.5px) !important; height: 6px !important;" +
-                " -webkit-transform: translateY(-50%) !important; transform: translateY(-50%) !important;" +
-                " background-image: var(--birdy-sb-gradient, none) !important; background-size: 100% 100% !important; background-repeat: no-repeat !important;" +
-                " pointer-events: none !important; border-radius: 9999px !important; z-index: 1 !important; }
-" +
-                "html.birdy-sb-bar-focused " + sel + pseudo + " { top: 50% !important; height: 100% !important; }
-" +
-                "ytlr-progress-bar [idomkey*='playhead'], ytlr-progress-bar [idomkey*='scrubber'], ytlr-progress-bar [idomkey*='thumb']," +
-                " ytlr-progress-bar [class*='playhead'], ytlr-progress-bar [class*='scrubber'], ytlr-progress-bar [class*='thumb'] { z-index: 10 !important; }"
-            );
+            var cssLines = [
+                sel + " { position: relative !important; }",
+                sel + pseudo + " { content: '' !important; position: absolute !important; left: 0 !important; right: 0 !important; top: calc(50% + 2.5px) !important; height: 6px !important; -webkit-transform: translateY(-50%) !important; transform: translateY(-50%) !important; background-image: var(--birdy-sb-gradient, none) !important; background-size: 100% 100% !important; background-repeat: no-repeat !important; pointer-events: none !important; border-radius: 9999px !important; z-index: 1 !important; }",
+                "html.birdy-sb-bar-focused " + sel + pseudo + " { top: 50% !important; height: 100% !important; }",
+                "ytlr-progress-bar [idomkey*='playhead'], ytlr-progress-bar [idomkey*='scrubber'], ytlr-progress-bar [idomkey*='thumb'], ytlr-progress-bar [class*='playhead'], ytlr-progress-bar [class*='scrubber'], ytlr-progress-bar [class*='thumb'] { z-index: 10 !important; }"
+            ];
+            sbBarStyle.update(cssLines.join("
+"));
             lastBarSelector = sel;
             syncBarFocusState();
             youtv.report("sponsorblock: attached timeline CSS to " + sel + pseudo);
@@ -743,6 +741,7 @@
             lastMarkersKey = markersKey;
         }
     }
+
     // ---- 3-choice settings page enhancer (On, Prompt to skip, Off) ----------------------------
     function updateButtonCheckmarks(pane, catKey) {
         if (!pane || typeof pane.querySelectorAll !== "function") return;
@@ -887,6 +886,7 @@
 
         updateButtonCheckmarks(pane, activeCat.key);
     }
+
     // ---- main playback tick -------------------------------------------------------------------
     setInterval(function () {
         if (typeof document !== "undefined" && document.hidden) return;
