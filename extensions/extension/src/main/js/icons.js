@@ -1,14 +1,24 @@
 // Illustrations for the switches of our settings section, in the style of YouTube TV's own setting
 // pictures (cyan, red, yellow and teal shapes on the dark background).
 // A setting thumbnail must be an http(s) image (a data: URL is not drawn), so runtime.js gives each
-// switch a gstatic picture with "?farotv=<icon>" appended, and a constructed stylesheet replaces
+// switch a gstatic picture with "?farotv=<icon>" appended, and a stylesheet replaces
 // that picture with the SVG below. Sub-switches use their feature's icon unless they have their own.
 (function () {
     if (!window.youtv || !youtv.setIcons) return;
+
+    youtv.setIcons({
+        ads: "ads", player: "player", "player.related": "related", "premium-promos": "premium",
+        shorts: "shorts", topics: "topics", sponsorblock: "sponsorblock", "sponsorblock-colors": "sponsorblock", ryd: "ryd"
+    });
+
     // Navigation can inject the bundle repeatedly into the same document.
-    // Rebuild only if our sheet was removed; each new document gets its own sheet.
-    if (window.__farotvIconsSheet &&
-        document.adoptedStyleSheets.indexOf(window.__farotvIconsSheet) !== -1) return;
+    // Rebuild only if our sheet/style element was removed; each new document gets its own.
+    var hasAdopted = typeof document !== "undefined" &&
+        window.__farotvIconsSheet &&
+        document.adoptedStyleSheets &&
+        document.adoptedStyleSheets.indexOf(window.__farotvIconsSheet) !== -1;
+    var hasStyleTag = typeof document !== "undefined" && !!document.getElementById("birdy-icons-style");
+    if ((hasAdopted || hasStyleTag) && Array.isArray(youtv.iconUrls) && youtv.iconUrls.length) return;
 
     var C = "#0598C9", L = "#3FD3FF", R = "#FF4E45", Y = "#FFE27A", T = "#19E3B1", W = "#F1F1F1";
     var STROKE = ' fill="none" stroke-linecap="round" stroke-linejoin="round" ';
@@ -22,14 +32,16 @@
             ' L' + (x - 5) + ' ' + (y + 5) + '"' + STROKE + 'stroke="' + color + '" stroke-width="2.5"/>';
     }
     function slash(x1, y1, x2, y2) {
+        var mx = Math.round((x1 + (x2 - x1) * 0.18) * 10) / 10;
+        var my = Math.round((y1 + (y2 - y1) * 0.18) * 10) / 10;
         return '<path d="M' + x1 + ' ' + y1 + ' L' + x2 + ' ' + y2 + '"' + STROKE + 'stroke="' + R + '" stroke-width="10"/>' +
-            '<path d="M' + x1 + ' ' + y1 + ' L' + (x1 + (x2 - x1) * 0.18) + ' ' + (y1 + (y2 - y1) * 0.18) + '"' + STROKE + 'stroke="' + Y + '" stroke-width="10"/>';
+            '<path d="M' + x1 + ' ' + y1 + ' L' + mx + ' ' + my + '"' + STROKE + 'stroke="' + Y + '" stroke-width="10"/>';
     }
 
     var ICONS = {
         // "AD" badge, crossed out.
         ads: '<rect x="30" y="22" width="84" height="60" rx="14" fill="' + C + '"/>' +
-            '<text x="72" y="64" text-anchor="middle" font-family="Roboto, Arial, sans-serif" font-weight="700" font-size="30" fill="' + W + '">AD</text>' +
+            '<text x="72" y="64" text-anchor="middle" font-family="Roboto, Noto Sans, Arial, sans-serif" font-weight="700" font-size="30" fill="' + W + '">AD</text>' +
             slash(26, 18, 118, 88) + star(126, 20, L) + doodle(20, 96, R),
         // Screen with a play button and two sliders.
         player: '<rect x="24" y="16" width="96" height="62" rx="10" fill="' + C + '"/>' +
@@ -83,28 +95,67 @@
         eye(57, true) + eye(87, false);
 
     function url(name) {
+        var isCreator = name === "creator";
+        var dims = isCreator ? 'width="102" height="102" viewBox="21 3 102 102"' : 'width="144" height="108" viewBox="0 0 144 108"';
         return "data:image/svg+xml," + encodeURIComponent(
-            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="' + (name === "creator" ? "21 3 102 102" : "0 0 144 108") + '">' +
-            ICONS[name] + '</svg>');
+            '<svg xmlns="http://www.w3.org/2000/svg" ' + dims + '>' + ICONS[name] + '</svg>');
     }
 
-    var rules = Object.keys(ICONS).map(function (name) {
-        return '[style*="birdy=' + name + '"], [style*="farotv=' + name + '"] { background-image: url("' + url(name) + '") !important;' +
-            " background-size: contain !important; background-repeat: no-repeat !important;" +
-            " background-position: center !important; background-color: transparent !important; }";
-    });
-    try {
-        var sheet = new CSSStyleSheet();
-        sheet.replaceSync(rules.join("\n"));
-        document.adoptedStyleSheets = document.adoptedStyleSheets.concat([sheet]);
-        window.__farotvIconsSheet = sheet;
-    } catch (e) {
-        youtv.report("icons failed: " + e);
+    var iconKeys = Object.keys(ICONS);
+    var urls = [];
+    var selectors = [];
+    var rules = [];
+
+    for (var i = 0; i < iconKeys.length; i++) {
+        var name = iconKeys[i];
+        var svgUrl = url(name);
+        urls.push(svgUrl);
+        var sel = '[style*="birdy=' + name + '"], [style*="farotv=' + name + '"]';
+        selectors.push(sel);
+        rules.push(sel + ' { background-image: url("' + svgUrl + '") !important; }');
     }
-    youtv.setIcons({
-        ads: "ads", player: "player", "player.related": "related", "premium-promos": "premium",
-        shorts: "shorts", topics: "topics", sponsorblock: "sponsorblock", "sponsorblock-colors": "sponsorblock", ryd: "ryd"
-    });
-    // For the preview page (branding/icons-preview.html).
-    youtv.iconUrls = Object.keys(ICONS).map(url);
+
+    youtv.iconUrls = urls;
+    if (hasAdopted || hasStyleTag) return;
+
+    var cssText = selectors.join(", ") +
+        " { background-size: contain !important; background-repeat: no-repeat !important; background-position: center !important; background-color: transparent !important; }\n" +
+        rules.join("\n");
+
+    // Cobalt-safe CSS injection: try adoptedStyleSheets first, fallback to <style> tag
+    var injected = false;
+    try {
+        if (typeof CSSStyleSheet === "function" && typeof document !== "undefined" && "adoptedStyleSheets" in document) {
+            var sheet = new CSSStyleSheet();
+            if (typeof sheet.replaceSync === "function") {
+                sheet.replaceSync(cssText);
+                var prevLen = document.adoptedStyleSheets.length;
+                document.adoptedStyleSheets = document.adoptedStyleSheets.concat([sheet]);
+                if (document.adoptedStyleSheets.length > prevLen) {
+                    window.__farotvIconsSheet = sheet;
+                    injected = true;
+                }
+            }
+        }
+    } catch (e) {}
+
+    if (!injected && typeof document !== "undefined" && typeof document.createElement === "function") {
+        try {
+            var styleEl = document.createElement("style");
+            styleEl.id = "birdy-icons-style";
+            styleEl.textContent = cssText;
+            var root = document.head || document.documentElement;
+            if (root) {
+                root.appendChild(styleEl);
+                injected = true;
+            } else {
+                document.addEventListener("DOMContentLoaded", function () {
+                    var r = document.head || document.documentElement;
+                    if (r && !document.getElementById("birdy-icons-style")) r.appendChild(styleEl);
+                });
+            }
+        } catch (e2) {
+            youtv.report("icons failed: " + e2);
+        }
+    }
 })();
