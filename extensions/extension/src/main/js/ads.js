@@ -105,7 +105,11 @@
     }
 
     var cachedHideMembersOnly = false;
+    var lastMembersFlagCheck = 0;
     function refreshMembersOnlyFlag() {
+        var now = Date.now();
+        if (now - lastMembersFlagCheck < 3000) return;
+        lastMembersFlagCheck = now;
         try {
             var raw = localStorage.getItem("yt.leanback.default::YOUTV_MEMBERS_ONLY");
             cachedHideMembersOnly = !!raw && (
@@ -131,10 +135,12 @@
             }
             return false;
         }
-        for (var k in node) {
-            if (SKIP_WALK_KEYS[k]) continue;
-            var child = node[k];
-            if (child && typeof child === "object" && Object.prototype.hasOwnProperty.call(node, k)) {
+        var keys = Object.keys(node);
+        for (var k = 0; k < keys.length; k++) {
+            var key = keys[k];
+            if (SKIP_WALK_KEYS[key]) continue;
+            var child = node[key];
+            if (child && typeof child === "object") {
                 if (hasMembersOnlyBadge(child, depth + 1)) return true;
             }
         }
@@ -192,13 +198,15 @@
                 if (w !== r) node[w] = el;
                 w++;
             }
-            if (w !== node.length) node.splice(w, node.length - w);
+            if (w !== node.length) node.length = w;
             return;
         }
-        for (var k in node) {
-            if (SKIP_WALK_KEYS[k]) continue;
-            var child = node[k];
-            if (child && typeof child === "object" && Object.prototype.hasOwnProperty.call(node, k)) {
+        var keys = Object.keys(node);
+        for (var k = 0; k < keys.length; k++) {
+            var key = keys[k];
+            if (SKIP_WALK_KEYS[key]) continue;
+            var child = node[key];
+            if (child && typeof child === "object") {
                 pruneEmptyShelves(child, depth + 1);
             }
         }
@@ -208,8 +216,9 @@
         if (!item || typeof item !== "object" || Array.isArray(item)) return false;
         if (item.isAd === true) return true;
 
-        for (var key in item) {
-            if (Object.prototype.hasOwnProperty.call(item, key) && AD_ITEM_MAP[key] === true) return true;
+        var keys = Object.keys(item);
+        for (var i = 0; i < keys.length; i++) {
+            if (AD_ITEM_MAP[keys[i]] === true) return true;
         }
 
         var ep = (item.command && item.command.reelWatchEndpoint) || item.reelWatchEndpoint;
@@ -221,6 +230,8 @@
         if (cachedHideMembersOnly && isMembersOnlyVideoCard(item)) return true;
         return false;
     }
+
+    var TREE_MARKERS = AD_ITEM_KEYS.concat(["BADGE_STYLE_TYPE_MEMBERS_ONLY"]);
 
     var adsFeature = youtv.feature({
         id: "ads",
@@ -238,7 +249,7 @@
             }
         },
         treeFilter: {
-            markers: AD_ITEM_KEYS.concat(["BADGE_STYLE_TYPE_MEMBERS_ONLY"]),
+            markers: TREE_MARKERS,
             eligible: function (response) {
                 return !!(response.contents || response.onResponseReceivedActions || response.onResponseReceivedEndpoints ||
                     response.continuationContents || response.entries || response.replacementEntries || response.sequenceEntries ||
@@ -252,7 +263,7 @@
     if (typeof document !== "undefined") {
         var SPONSORED_RE = /^(Sponsored|Ad|Anuncio|Patrocinado|إعلان|ممول|مُموَّل|Реклама|Спонсор|Спонсировано)$/i;
         var QR_ATTR_RE = /qr[_-]?code|qrcode|chart\.googleapis|shopping|pause[_-]?ad|companion[_-]?ad|timely[_-]?shelf/i;
-        var QR_TEXT_RE = /\u2197|\bscan\b|\bqr\b/i;
+        var QR_TEXT_RE = /↗|scan|qr/i;
 
         var IGNORE_ANCESTORS =
             "#birdy-yt-settings-screen, #birdy-browse-overlay, #birdy-speed-drawer, #birdy-clock-overlay, #birdy-quick-nav-bar, " +
@@ -269,20 +280,33 @@
         var SHORTS_OVERLAY_SELECTOR =
             "ytlr-reel-player-overlay-renderer, ytlr-shorts-player-overlay-renderer, ytlr-reel-video-renderer, ytlr-shorts-page, [class*='reel-player-overlay']";
 
+        var SHORTS_AD_BADGE_SELECTOR =
+            "ytlr-ad-badge-renderer, ytlr-ad-info-renderer, ytlr-ad-button-renderer, [idomkey*='ad-badge'], [idomkey*='ad_badge'], [class*='ad-badge'], [aria-label*='Sponsored']";
+
         var WATCH_SCOPE_SELECTOR = "ytlr-watch-default, ytlr-player-overlay";
         var lastSkipAt = 0;
         var hadHiddenQr = false;
 
+        var cachedKeyDown = null;
+        var cachedKeyUp = null;
+        function createKeyEvent(type) {
+            try {
+                var ev = new KeyboardEvent(type, { key: "ArrowDown", code: "ArrowDown", bubbles: true, cancelable: true });
+                Object.defineProperty(ev, "keyCode", { value: 40 });
+                Object.defineProperty(ev, "which", { value: 40 });
+                return ev;
+            } catch (e) {
+                return null;
+            }
+        }
+
         function fireDownKey() {
             try {
+                if (!cachedKeyDown) cachedKeyDown = createKeyEvent("keydown");
+                if (!cachedKeyUp) cachedKeyUp = createKeyEvent("keyup");
                 var target = document.activeElement || document.body || window;
-                var types = ["keydown", "keyup"];
-                for (var i = 0; i < types.length; i++) {
-                    var ev = new KeyboardEvent(types[i], { key: "ArrowDown", code: "ArrowDown", bubbles: true, cancelable: true });
-                    try { Object.defineProperty(ev, "keyCode", { get: function () { return 40; } }); } catch (e) {}
-                    try { Object.defineProperty(ev, "which", { get: function () { return 40; } }); } catch (e) {}
-                    target.dispatchEvent(ev);
-                }
+                if (cachedKeyDown) target.dispatchEvent(cachedKeyDown);
+                if (cachedKeyUp) target.dispatchEvent(cachedKeyUp);
             } catch (e) {}
         }
 
@@ -304,17 +328,21 @@
 
         function getActiveShortsOverlay() {
             var candidates = document.querySelectorAll(SHORTS_OVERLAY_SELECTOR);
-            if (!candidates.length) return null;
-            if (candidates.length === 1) return candidates[0];
+            var len = candidates.length;
+            if (!len) return null;
+            if (len === 1) return candidates[0];
 
             var vw = window.innerWidth || 1920;
             var vh = window.innerHeight || 1080;
-            for (var i = 0; i < candidates.length; i++) {
+            var minTop = -vh * 0.25, maxTop = vh * 0.75;
+            var minLeft = -vw * 0.25, maxLeft = vw * 0.75;
+
+            for (var i = 0; i < len; i++) {
                 var el = candidates[i];
                 var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
                 if (r && r.width > 0 && r.height > 0 &&
-                    r.top >= -vh * 0.25 && r.top < vh * 0.75 &&
-                    r.left >= -vw * 0.25 && r.left < vw * 0.75) {
+                    r.top >= minTop && r.top < maxTop &&
+                    r.left >= minLeft && r.left < maxLeft) {
                     return el;
                 }
             }
@@ -323,16 +351,19 @@
 
         function hasShortsAdBadge(root) {
             if (!root) return false;
-            if (root.querySelector("ytlr-ad-badge-renderer, ytlr-ad-info-renderer, ytlr-ad-button-renderer, [idomkey*='ad-badge'], [idomkey*='ad_badge'], [class*='ad-badge'], [aria-label*='Sponsored']")) {
-                return true;
-            }
-            var nodes = root.querySelectorAll("yt-formatted-string, span, div");
-            var limit = nodes.length < 60 ? nodes.length : 60;
-            for (var i = 0; i < limit; i++) {
-                var n = nodes[i];
-                if (n.childElementCount === 0) {
-                    var t = (n.textContent || "").trim();
-                    if (t && t.length <= 20 && SPONSORED_RE.test(t)) return true;
+            if (root.querySelector(SHORTS_AD_BADGE_SELECTOR)) return true;
+
+            var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null, false);
+            var node;
+            var checked = 0;
+            while ((node = walker.nextNode()) && checked < 50) {
+                var t = node.nodeValue;
+                if (t) {
+                    t = t.trim();
+                    if (t.length > 0 && t.length <= 20) {
+                        checked++;
+                        if (SPONSORED_RE.test(t)) return true;
+                    }
                 }
             }
             return false;
@@ -342,7 +373,8 @@
             if (!scopeRoot) return;
             try {
                 var candidates = scopeRoot.querySelectorAll(QR_CANDIDATES_SELECTOR);
-                if (!candidates.length) return;
+                var len = candidates.length;
+                if (!len) return;
 
                 var vw = window.innerWidth || 1920;
                 var vh = window.innerHeight || 1080;
@@ -351,30 +383,34 @@
                 var maxCardH = vh * 0.65;
                 var maxSteps = isShort ? 8 : 6;
 
-                for (var i = 0; i < candidates.length; i++) {
+                for (var i = 0; i < len; i++) {
                     var el = candidates[i];
                     if (!el || el.hasAttribute("data-birdy-qr-hidden")) continue;
                     if (el.closest && el.closest(IGNORE_ANCESTORS)) continue;
+
+                    var explicitQr = false;
+                    if (!isShort) {
+                        var tag = el.tagName ? el.tagName.toLowerCase() : "";
+                        var cls = typeof el.className === "string" ? el.className : "";
+                        var idom = el.getAttribute ? (el.getAttribute("idomkey") || "") : "";
+                        var src = (el.getAttribute ? (el.getAttribute("src") || "") : "") + " " +
+                            (el.style && el.style.backgroundImage ? el.style.backgroundImage : "");
+                        explicitQr = tag.indexOf("qr") !== -1 || QR_ATTR_RE.test(cls + " " + idom + " " + src);
+
+                        if (!explicitQr) {
+                            var parentTxt = el.parentElement ? (el.parentElement.textContent || "").trim() : "";
+                            if (!(parentTxt.length > 0 && parentTxt.length <= 80 && QR_TEXT_RE.test(parentTxt))) continue;
+                        }
+                    }
 
                     var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
                     if (!r || r.width < 80 || r.height < 80 || r.width > maxCardW || r.height > maxCardH) continue;
 
                     if (isShort) {
                         if (r.right > maxLeftRight || r.left < -10) continue;
-                    } else {
-                        var tag = el.tagName ? el.tagName.toLowerCase() : "";
-                        var cls = typeof el.className === "string" ? el.className : "";
-                        var idom = el.getAttribute ? (el.getAttribute("idomkey") || "") : "";
-                        var src = (el.getAttribute ? (el.getAttribute("src") || "") : "") + " " +
-                            (el.style && el.style.backgroundImage ? el.style.backgroundImage : "");
-                        var explicitQr = tag.indexOf("qr") !== -1 || QR_ATTR_RE.test(cls + " " + idom + " " + src);
-
-                        if (!explicitQr) {
-                            var isSquare = Math.abs(r.width - r.height) <= 28 && r.width >= 90 && r.width <= 380;
-                            if (!isSquare) continue;
-                            var parentTxt = el.parentElement ? (el.parentElement.textContent || "").trim() : "";
-                            if (!(parentTxt.length > 0 && parentTxt.length <= 80 && QR_TEXT_RE.test(parentTxt))) continue;
-                        }
+                    } else if (!explicitQr) {
+                        var isSquare = Math.abs(r.width - r.height) <= 28 && r.width >= 90 && r.width <= 380;
+                        if (!isSquare) continue;
                     }
 
                     var card = el;
@@ -391,6 +427,13 @@
                     hadHiddenQr = true;
                 }
             } catch (e) {}
+        }
+
+        function isWatchRoute() {
+            var h = location.hash;
+            var p = location.pathname;
+            return (h && (h.indexOf("watch") !== -1 || h.indexOf("WATCH") !== -1)) ||
+                (p && (p.indexOf("watch") !== -1 || p.indexOf("WATCH") !== -1));
         }
 
         function runDomCleaner() {
@@ -420,8 +463,7 @@
                 return;
             }
 
-            var route = String(location.hash || "") + " " + String(location.pathname || "");
-            if (route.indexOf("watch") !== -1 || route.indexOf("WATCH") !== -1) {
+            if (isWatchRoute()) {
                 var watchScope = document.querySelector(WATCH_SCOPE_SELECTOR);
                 if (watchScope) hideQrCards(watchScope, false);
             } else {
@@ -432,9 +474,7 @@
         var domTimer = null;
         function scheduleDomCleaner() {
             if (domTimer || document.hidden) return;
-            var route = String(location.hash || "") + " " + String(location.pathname || "");
-            var inPlayer = isShortsActive() || route.indexOf("watch") !== -1 || route.indexOf("WATCH") !== -1;
-            if (!inPlayer && !hadHiddenQr) return;
+            if (!isShortsActive() && !isWatchRoute() && !hadHiddenQr) return;
 
             domTimer = setTimeout(function () {
                 domTimer = null;
