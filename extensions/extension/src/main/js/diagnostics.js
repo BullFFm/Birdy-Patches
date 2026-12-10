@@ -2,28 +2,51 @@
 (function () {
     if (!window.__farotvDiagnostics || !window.youtv || window.__farotvDiagnosticsStarted) return;
     window.__farotvDiagnosticsStarted = true;
-    var resources = {};
+
+    var resources = Object.create(null);
     var longTasks = { count: 0, ms: 0, maxMs: 0 };
     var supported = { resource: false, longtask: false };
     var observers = [];
+    var YT_API_METHODS = { player: true, browse: true, next: true, get_watch: true, search: true };
+    var INIT_TYPES = { img: true, script: true, css: true, video: true, audio: true, fetch: true, xmlhttprequest: true };
 
     function resource(entry) {
+        if (!entry) return;
         var group = "other";
-        try {
-            var url = new URL(entry.name, location.href);
-            if (url.hostname === "www.youtube.com" && url.pathname.indexOf("/youtubei/") === 0) {
-                var method = url.pathname.split("/").pop();
-                group = /^(player|browse|next|get_watch|search)$/.test(method) ? method : "other_api";
-            } else if (/^(img|script|css|video|audio)$/.test(entry.initiatorType)) group = entry.initiatorType;
-        } catch (ignored) {}
-        var item = resources[group] || { count: 0, ms: 0, maxMs: 0, slow: 0, ttfbCount: 0, ttfbMs: 0 };
-        var duration = Number(entry.duration) || 0;
-        item.count++; item.ms += duration; item.maxMs = Math.max(item.maxMs, duration);
+        var name = entry.name || "";
+        var ytIdx = name.indexOf("/youtubei/");
+
+        // Fast path without allocating URL objects or running RegExp on every media chunk
+        if (ytIdx !== -1) {
+            var qIdx = name.indexOf("?", ytIdx);
+            var cleanPath = qIdx !== -1 ? name.slice(ytIdx, qIdx) : name.slice(ytIdx);
+            if (cleanPath.charCodeAt(cleanPath.length - 1) === 47) { // '/'
+                cleanPath = cleanPath.slice(0, -1);
+            }
+            var slashIdx = cleanPath.lastIndexOf("/");
+            var method = slashIdx !== -1 ? cleanPath.slice(slashIdx + 1) : "";
+            group = YT_API_METHODS[method] ? method : "other_api";
+        } else if (entry.initiatorType && INIT_TYPES[entry.initiatorType]) {
+            group = entry.initiatorType;
+        }
+
+        var item = resources[group];
+        if (!item) {
+            item = { count: 0, ms: 0, maxMs: 0, slow: 0, ttfbCount: 0, ttfbMs: 0 };
+            resources[group] = item;
+        }
+        var duration = Number(entry.duration);
+        if (!(duration >= 0)) duration = 0;
+        item.count++;
+        item.ms += duration;
+        if (duration > item.maxMs) item.maxMs = duration;
         if (duration >= 1000) item.slow++;
         if (entry.responseStart > entry.startTime) {
-            item.ttfbCount++; item.ttfbMs += entry.responseStart - entry.startTime;
+            var ttfb = entry.responseStart - entry.startTime;
+            if (duration > 0 && ttfb > duration) ttfb = duration;
+            item.ttfbCount++;
+            item.ttfbMs += ttfb;
         }
-        resources[group] = item;
     }
 
     function observe(type, consume) {
@@ -31,40 +54,112 @@
         var types = window.PerformanceObserver.supportedEntryTypes;
         if (types && types.indexOf(type) === -1) return;
         try {
-            var observer = new PerformanceObserver(function (list) { list.getEntries().forEach(consume); });
+            var observer = new PerformanceObserver(function (list) {
+                var entries = list.getEntries();
+                for (var i = 0; i < entries.length; i++) consume(entries[i]);
+            });
             observer.observe({ entryTypes: [type] });
             observers.push(observer);
             supported[type] = true;
         } catch (ignored) {}
     }
-    observe("resource", resource);
-    observe("longtask", function (entry) {
-        longTasks.count++; longTasks.ms += entry.duration;
-        longTasks.maxMs = Math.max(longTasks.maxMs, entry.duration);
-    });
+
+    function flushSystemBuffer() {
+        try {
+            if (typeof performance !== "undefined" && typeof performance.clearResourceTimings === "function") {
+                performance.clearResourceTimings();
+            }
+        } catch (ignored) {}
+    }
+
     try {
-        if (performance.getEntriesByType) performance.getEntriesByType("resource").forEach(resource);
+        if (typeof performance !== "undefined") {
+            if (typeof performance.getEntriesByType === "function") {
+                var initial = performance.getEntriesByType("resource");
+                for (var i = 0; i < initial.length; i++) resource(initial[i]);
+            }
+            flushSystemBuffer();
+            if (typeof performance.addEventListener === "function") {
+                performance.addEventListener("resourcetimingbufferfull", flushSystemBuffer);
+            } else {
+                performance.onresourcetimingbufferfull = flushSystemBuffer;
+            }
+        }
     } catch (ignored) {}
 
+    observe("resource", resource);
+    observe("longtask", function (entry) {
+        longTasks.count++;
+        longTasks.ms += entry.duration;
+        if (entry.duration > longTasks.maxMs) longTasks.maxMs = entry.duration;
+    });
+
     setInterval(function () {
-        var snapshot = { supported: supported, runtime: youtv.performanceSnapshot(), resources: resources, longTasks: longTasks };
+        if (typeof document !== "undefined" && document.hidden) {
+            resources = Object.create(null);
+            longTasks = { count: 0, ms: 0, maxMs: 0 };
+            flushSystemBuffer();
+            return;
+        }
+
+        for (var g in resources) {
+            var r = resources[g];
+            r.ms = Math.round(r.ms * 100) / 100;
+            r.maxMs = Math.round(r.maxMs * 100) / 100;
+            r.ttfbMs = Math.round(r.ttfbMs * 100) / 100;
+        }
+        longTasks.ms = Math.round(longTasks.ms * 100) / 100;
+        longTasks.maxMs = Math.round(longTasks.maxMs * 100) / 100;
+
+        var runtimeSnap = (typeof youtv.performanceSnapshot === "function")
+            ? youtv.performanceSnapshot()
+            : null;
+
+        var snapshot = {
+            supported: supported,
+            runtime: runtimeSnap,
+            resources: resources,
+            longTasks: longTasks,
+            styles: {}
+        };
+
         try {
             var sheets = document.adoptedStyleSheets;
-            var icons = 0;
-            for (var i = 0; i < sheets.length; i++) {
-                var rule = sheets[i].cssRules && sheets[i].cssRules[0];
-                if (rule && rule.selectorText && rule.selectorText.indexOf("farotv=ads") !== -1) icons++;
+            if (sheets && typeof sheets.length === "number") {
+                var icons = 0;
+                for (var i = 0; i < sheets.length; i++) {
+                    var rule = sheets[i].cssRules && sheets[i].cssRules[0];
+                    if (rule && rule.selectorText && rule.selectorText.indexOf("farotv=ads") !== -1) icons++;
+                }
+                snapshot.styles.adopted = sheets.length;
+                snapshot.styles.icons = icons;
             }
-            snapshot.styles = { adopted: sheets.length, icons: icons };
+            if (document.getElementsByTagName) {
+                var styleTags = document.getElementsByTagName("style");
+                var birdyTags = 0;
+                for (var j = 0; j < styleTags.length; j++) {
+                    if (styleTags[j].id && styleTags[j].id.indexOf("birdy-") === 0) birdyTags++;
+                }
+                snapshot.styles.styleTags = styleTags.length;
+                snapshot.styles.birdyTags = birdyTags;
+            }
         } catch (ignored) {}
+
         if (window.__farotvBrandingPerformance) {
             var branding = window.__farotvBrandingPerformance;
-            snapshot.branding = { passes: branding.passes, slices: branding.slices,
-                rules: branding.rules, ms: branding.ms, maxSliceMs: branding.maxSliceMs };
+            snapshot.branding = {
+                passes: branding.passes,
+                slices: branding.slices,
+                rules: branding.rules,
+                ms: Math.round(branding.ms * 100) / 100,
+                maxSliceMs: Math.round(branding.maxSliceMs * 100) / 100
+            };
         }
-        resources = {}; longTasks = { count: 0, ms: 0, maxMs: 0 };
-        youtv.report("perf " + JSON.stringify(snapshot, function (key, value) {
-            return typeof value === "number" ? Math.round(value * 100) / 100 : value;
-        }));
+
+        resources = Object.create(null);
+        longTasks = { count: 0, ms: 0, maxMs: 0 };
+        flushSystemBuffer();
+
+        youtv.report("perf " + JSON.stringify(snapshot));
     }, 15000);
 })();
