@@ -1,40 +1,28 @@
 // Auto-skip the "Who's watching?" account picker on app launch by automatically
-// selecting the last chosen account. Only runs during initial startup so manually
-// opening "Switch account" later still works normally.
+// selecting the last chosen account, and auto-exit when returning to the picker on Back.
 (function () {
     if (typeof window === "undefined" || !window.youtv || window._birdyAccountAutoSkipInstalled) return;
     window._birdyAccountAutoSkipInstalled = true;
 
     var LAST_ACCOUNT_KEY = "yt.leanback.default::BIRDY_LAST_ACCOUNT";
-    var SESSION_SKIPPED_KEY = "birdy_account_autoskipped";
     var STARTUP_WINDOW_MS = 25000;
     var startedAt = Date.now();
-    var startupDone = false;
 
-    try {
-        if (typeof sessionStorage !== "undefined" && sessionStorage.getItem(SESSION_SKIPPED_KEY) === "1") {
-            startupDone = true;
-        }
-    } catch (e) {}
+    var startupDone = false;
+    var wasInMainApp = false;
+    var enteredMainAppAt = 0;
+    var manualSwitchRequested = false;
 
     var observer = null, startupTimer = null, debounceTimer = null, fallbackPoll = null;
 
-    function markStartupDone() {
-        if (startupDone) return;
-        startupDone = true;
-        if (observer) { observer.disconnect(); observer = null; }
-        if (startupTimer) { clearTimeout(startupTimer); startupTimer = null; }
-        if (debounceTimer) { clearTimeout(debounceTimer); debounceTimer = null; }
-        if (fallbackPoll) { clearInterval(fallbackPoll); fallbackPoll = null; }
-        try {
-            if (typeof sessionStorage !== "undefined") sessionStorage.setItem(SESSION_SKIPPED_KEY, "1");
-        } catch (e) {}
-    }
-
     var attempts = 0, MAX_ATTEMPTS = 6, lastAttemptAt = 0;
+    var exitAttempts = 0, MAX_EXIT_ATTEMPTS = 4, lastExitAttemptAt = 0;
 
     var HEADING_RE = /who'?s\s+watching|qui[eé]n\s+est[aá]\s+viendo|qui\s+regarde|من\s+يشاهد|choose\s+an?\s+account|select\s+an?\s+account|кто\s+смотрит|выберите\s+аккаунт/i;
-    var COMBINED_IGNORE_RE = /^(?:use\s+signed\s+out|sign\s+in|kids|youtube\s+kids|remove|delete|settings|manage|usar\s+sin\s+cuenta|invitado|utiliser\s+sans\s+compte|الاستخدام\s+بدون\s+تسجيل|ضيف|использовать\s+без\s+входа|войти|детям|удалить|настройки|управление|ok|cancel|close|отмена|закрыть)$|add\s+account|signed\s+out|guest|إضافة\s+حساب|añadir\s+cuenta|ajouter\s+un\s+compte|добавить\s+аккаунт|без\s+входа|гость/i;
+    var EXIT_RE = /^(?:exit|quit|salir|quitter|خروج|выход|выйти)$|exit\s+youtube|выйти\s+из\s+youtube/i;
+    var SWITCH_ACCOUNT_RE = /switch\s+account|change\s+account|сменить\s+аккаунт|cambiar\s+de\s+cuenta|changer\s+de\s+compte|تبديل\s+الحساب/i;
+    var GUIDE_ACCOUNT_RE = /switch\s+account|change\s+account|accounts?|profiles?|сменить\s+аккаунт|аккаунт|профил|cambiar\s+de\s+cuenta|changer\s+de\s+compte|تبديل\s+الحساب/i;
+    var COMBINED_IGNORE_RE = /^(?:use\s+signed\s+out|sign\s+in|kids|youtube\s+kids|remove|delete|settings|manage|exit|quit|usar\s+sin\s+cuenta|invitado|salir|utiliser\s+sans\s+compte|quitter|الاستخدام\s+بدون\s+تسجيل|ضيف|خروج|использовать\s+без\s+входа|войти|детям|удалить|настройки|управление|выход|выйти|ok|cancel|close|отмена|закрыть)$|add\s+account|signed\s+out|guest|exit\s+youtube|إضافة\s+حساب|añadir\s+cuenta|ajouter\s+un\s+compte|добавить\s+аккаунт|без\s+входа|гость|выйти\s+из\s+youtube/i;
     var PICKER_HASH_RE = /who_is_watching|FEwho_is_watching|account_selector|profile_picker/i;
     var MAIN_HASH_RE = /^#\/(watch|shorts|search|settings|library|subscriptions)/i;
     var PLAYBACK_HASH_RE = /^#\/(watch|shorts|search)/i;
@@ -46,11 +34,32 @@
     var IGNORE_SETTINGS_SELECTOR = "#birdytv-settings-hub, #birdy-yt-settings-screen";
 
     var isPlaybackRoute = false, isMainRoute = false, isPickerRoute = false;
+
+    function markStartupDone() {
+        if (startupDone) return;
+        startupDone = true;
+        if (startupTimer) { clearTimeout(startupTimer); startupTimer = null; }
+        if (fallbackPoll) { clearInterval(fallbackPoll); fallbackPoll = null; }
+    }
+
+    function onEnteredMainApp() {
+        if (!wasInMainApp) enteredMainAppAt = Date.now();
+        wasInMainApp = true;
+        manualSwitchRequested = false;
+        exitAttempts = 0;
+        markStartupDone();
+    }
+
     function syncRouteFlags() {
         var hash = (typeof location !== "undefined" && location.hash) ? location.hash : "";
         isPlaybackRoute = PLAYBACK_HASH_RE.test(hash);
         isMainRoute = MAIN_HASH_RE.test(hash);
         isPickerRoute = PICKER_HASH_RE.test(hash);
+        if (isMainRoute || isPlaybackRoute) {
+            onEnteredMainApp();
+        } else if (isPickerRoute && wasInMainApp && !manualSwitchRequested) {
+            scheduleCheck();
+        }
     }
     syncRouteFlags();
     if (typeof window.addEventListener === "function") {
@@ -101,7 +110,7 @@
     }
 
     function isMainAppLoaded() {
-        return isMainRoute || (typeof document !== "undefined" && !!document.querySelector(MAIN_APP_SELECTOR) && !detectPickerScope(false));
+        return isMainRoute || isPlaybackRoute || (typeof document !== "undefined" && !!document.querySelector(MAIN_APP_SELECTOR) && !detectPickerScope(false));
     }
 
     function extractTileLabel(el) {
@@ -164,6 +173,19 @@
         return bestMatch.el ? bestMatch : null;
     }
 
+    function pickExitButton(scope) {
+        var nodes = scope.querySelectorAll(TILE_SELECTOR);
+        for (var i = 0; i < nodes.length; i++) {
+            var el = nodes[i];
+            if (!el || (el.closest && el.closest(IGNORE_SETTINGS_SELECTOR))) continue;
+            var label = extractTileLabel(el);
+            if (label && EXIT_RE.test(label) && el.offsetWidth > 0 && el.offsetHeight > 0) {
+                return el;
+            }
+        }
+        return null;
+    }
+
     var cachedEnterDown = null, cachedEnterUp = null;
     function createEnterEvent(type) {
         try {
@@ -185,10 +207,53 @@
         } catch (e) {}
     }
 
-    function tryAutoSelectAccount() {
-        if (startupDone) return;
+    var BACK_CODES = [27, 461, 10009, 8];
+    var cachedBackEvents = Object.create(null);
+    function fireBackKey(code) {
+        try {
+            var ev = cachedBackEvents[code];
+            if (!ev) {
+                ev = new KeyboardEvent("keydown", {
+                    key: code === 27 ? "Escape" : "GoBack",
+                    code: code === 27 ? "Escape" : "BrowserBack",
+                    bubbles: true,
+                    cancelable: true
+                });
+                Object.defineProperty(ev, "keyCode", { value: code });
+                Object.defineProperty(ev, "which", { value: code });
+                cachedBackEvents[code] = ev;
+            }
+            (document.activeElement || document.body || window).dispatchEvent(ev);
+        } catch (e) {}
+    }
+
+    function tryAutoExitFromPicker() {
+        if (!wasInMainApp || manualSwitchRequested || exitAttempts >= MAX_EXIT_ATTEMPTS) return;
         var now = Date.now();
-        if (now - startedAt > STARTUP_WINDOW_MS || isMainAppLoaded() || attempts >= MAX_ATTEMPTS) {
+        if (now - lastExitAttemptAt < 350) return;
+        var scope = detectPickerScope(false);
+        if (!scope) return;
+
+        exitAttempts++;
+        lastExitAttemptAt = now;
+        youtv.report("account: auto-exiting from picker (attempt " + exitAttempts + ")");
+
+        var exitBtn = pickExitButton(scope);
+        if (exitBtn) {
+            triggerSelect(exitBtn);
+            return;
+        }
+
+        var code = BACK_CODES[Math.min(exitAttempts - 1, BACK_CODES.length - 1)];
+        fireBackKey(code);
+        if (exitAttempts >= 2) {
+            try { if (typeof window.close === "function") window.close(); } catch (e) {}
+        }
+    }
+
+    function tryAutoSelectAccount() {
+        var now = Date.now();
+        if (now - startedAt > STARTUP_WINDOW_MS || attempts >= MAX_ATTEMPTS) {
             markStartupDone();
             return;
         }
@@ -205,85 +270,118 @@
         triggerSelect(chosen.el);
     }
 
-    function scheduleStartupCheck() {
-        if (startupDone || debounceTimer || document.hidden) return;
+    function runCheck() {
+        if (isMainAppLoaded()) {
+            onEnteredMainApp();
+            return;
+        }
+        if (!startupDone) {
+            tryAutoSelectAccount();
+            return;
+        }
+        if (wasInMainApp && !manualSwitchRequested && (Date.now() - enteredMainAppAt > 1200)) {
+            tryAutoExitFromPicker();
+        }
+    }
+
+    function scheduleCheck() {
+        if (debounceTimer || (typeof document !== "undefined" && document.hidden)) return;
         debounceTimer = setTimeout(function () {
             debounceTimer = null;
-            tryAutoSelectAccount();
-        }, 200);
+            runCheck();
+        }, 180);
     }
 
     function handleManualPick(e) {
-        if (isMainRoute || isPlaybackRoute || document.hidden) return;
+        if (typeof document !== "undefined" && document.hidden) return;
         var isKey = e.type === "keydown";
         if (isKey) {
             var code = e.keyCode || e.which;
+            if (code === 27 || code === 8 || code === 461 || code === 10009) {
+                if (manualSwitchRequested && detectPickerScope(false)) {
+                    manualSwitchRequested = false;
+                    scheduleCheck();
+                }
+                return;
+            }
             if (code !== 13 && code !== 23 && code !== 66) return;
         }
-        if (!detectPickerScope(true)) return;
 
-        var targetNode = isKey
+        var rawTarget = isKey
             ? (document.activeElement || document.querySelector(".focused, [focused]"))
             : e.target;
-        var tile = (targetNode && targetNode.closest) ? targetNode.closest(TILE_SELECTOR) : targetNode;
+        var targetNode = (rawTarget && rawTarget.nodeType !== 1) ? rawTarget.parentElement : rawTarget;
+        if (!targetNode) return;
+
+        if (wasInMainApp) {
+            var inGuide = targetNode.closest && targetNode.closest("ytlr-guide, [idomkey*='guide']");
+            var btn = targetNode.closest ? targetNode.closest(TILE_SELECTOR) : targetNode;
+            var btnLabel = extractTileLabel(btn || targetNode);
+            if (btnLabel && (SWITCH_ACCOUNT_RE.test(btnLabel) || (inGuide && GUIDE_ACCOUNT_RE.test(btnLabel)))) {
+                manualSwitchRequested = true;
+                return;
+            }
+        }
+
+        if (isMainRoute || isPlaybackRoute) return;
+        if (!detectPickerScope(!wasInMainApp)) return;
+
+        var tile = targetNode.closest ? targetNode.closest(TILE_SELECTOR) : targetNode;
         var label = extractTileLabel(tile || targetNode);
-        if (label) saveAccount(label);
+        if (label && !EXIT_RE.test(label)) {
+            saveAccount(label);
+        }
     }
 
     if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
         document.addEventListener("keydown", handleManualPick, true);
         document.addEventListener("click", handleManualPick, true);
-    }
-
-    var hiddenAt = 0;
-    function startStartupWatcher() {
-        if (startupDone) return;
-        if (startupTimer) clearTimeout(startupTimer);
-        startupTimer = setTimeout(markStartupDone, STARTUP_WINDOW_MS);
-
-        if (typeof MutationObserver === "function") {
-            if (!observer) {
-                var startObserver = function () {
-                    if (startupDone || observer) return;
-                    var target = document.body || document.documentElement;
-                    if (!target) return;
-                    observer = new MutationObserver(scheduleStartupCheck);
-                    observer.observe(target, { childList: true, subtree: true });
-                    scheduleStartupCheck();
-                };
-                if (document.body) startObserver();
-                else document.addEventListener("DOMContentLoaded", startObserver);
-            } else {
-                scheduleStartupCheck();
-            }
-        } else if (typeof setInterval === "function" && !fallbackPoll) {
-            fallbackPoll = setInterval(function () {
-                if (startupDone) { markStartupDone(); return; }
-                tryAutoSelectAccount();
-            }, 300);
-        }
-    }
-
-    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
         document.addEventListener("visibilitychange", function () {
-            if (document.hidden) {
-                hiddenAt = Date.now();
-            } else if (hiddenAt && Date.now() - hiddenAt > 30000) {
-                hiddenAt = 0;
-                if (!isMainRoute && !isPlaybackRoute && !document.querySelector(MAIN_APP_SELECTOR)) {
-                    startupDone = false;
-                    startedAt = Date.now();
-                    attempts = 0;
-                    try {
-                        if (typeof sessionStorage !== "undefined") sessionStorage.removeItem(SESSION_SKIPPED_KEY);
-                    } catch (e) {}
-                    startStartupWatcher();
-                }
+            if (document.hidden && debounceTimer) {
+                clearTimeout(debounceTimer);
+                debounceTimer = null;
             }
         });
     }
 
-    if (!startupDone) {
-        startStartupWatcher();
+    function startWatcher() {
+        startupTimer = setTimeout(markStartupDone, STARTUP_WINDOW_MS);
+
+        if (typeof MutationObserver === "function") {
+            var startObserver = function () {
+                if (observer) return;
+                var target = document.body || document.documentElement;
+                if (!target) return;
+                observer = new MutationObserver(function (mutations) {
+                    if (debounceTimer || document.hidden) return;
+                    if (wasInMainApp && !isPickerRoute && document.querySelector(MAIN_APP_SELECTOR)) return;
+                    var hasAddedElement = false;
+                    for (var i = 0; i < mutations.length; i++) {
+                        var added = mutations[i].addedNodes;
+                        for (var j = 0; j < added.length; j++) {
+                            if (added[j] && added[j].nodeType === 1) {
+                                hasAddedElement = true;
+                                break;
+                            }
+                        }
+                        if (hasAddedElement) break;
+                    }
+                    if (hasAddedElement) scheduleCheck();
+                });
+                observer.observe(target, { childList: true, subtree: true });
+                scheduleCheck();
+            };
+            if (document.body) startObserver();
+            else if (typeof document.addEventListener === "function") {
+                document.addEventListener("DOMContentLoaded", startObserver);
+            }
+        } else if (typeof setInterval === "function" && !fallbackPoll) {
+            fallbackPoll = setInterval(function () {
+                if (startupDone) { markStartupDone(); return; }
+                runCheck();
+            }, 300);
+        }
     }
+
+    startWatcher();
 })();
