@@ -1,20 +1,53 @@
 // Branding: replaces the YouTube wordmark (top bar, sign-in screen) with the app's own (BirdyTV by
 // default). Only active when the "Custom branding" patch set window.__youtvBranding to the app name.
-// The wordmark is an element whose inline style sets a gstatic image as background; a constructed
-// stylesheet (the page's CSP blocks <style> elements) overrides it with !important.
 (function () {
     if (!window.youtv || !window.__youtvBranding || window.__youtvBrandingDone) return;
     window.__youtvBrandingDone = true;
 
     var name = String(window.__youtvBranding);
     // "BirdyTV" -> "Birdy" in white + "TV" in red.
-    var main = name, accent = "";
+    var main = name, accentText = "";
     if (name.length > 2 && /TV$/.test(name)) {
         main = name.slice(0, -2);
-        accent = "TV";
+        accentText = "TV";
     }
     function esc(s) {
         return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    // Helper to inject CSS safely in both Cobalt (<style>) and modern Chromium (adoptedStyleSheets)
+    function createStyleController(id) {
+        try {
+            if (typeof CSSStyleSheet === "function" && typeof document !== "undefined" && "adoptedStyleSheets" in document) {
+                var testSheet = new CSSStyleSheet();
+                if (typeof testSheet.replaceSync === "function") {
+                    document.adoptedStyleSheets = document.adoptedStyleSheets.concat([testSheet]);
+                    return {
+                        update: function (cssText) {
+                            testSheet.replaceSync(cssText);
+                        }
+                    };
+                }
+            }
+        } catch (e) {}
+
+        var styleEl = null;
+        return {
+            update: function (cssText) {
+                if (typeof document === "undefined" || typeof document.createElement !== "function") return;
+                var root = document.head || document.documentElement;
+                if (!root) return;
+                if (!styleEl) {
+                    styleEl = document.getElementById(id);
+                    if (!styleEl) {
+                        styleEl = document.createElement("style");
+                        styleEl.id = id;
+                        root.appendChild(styleEl);
+                    }
+                }
+                styleEl.textContent = cssText;
+            }
+        };
     }
 
     // The BirdyTV mark (branding/birdy-mark.svg), reduced.
@@ -43,12 +76,13 @@
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">' + MARK + '</svg>');
 
     var width = 64 + Math.round(name.length * 24);
+    // Single root <svg> using <g transform> instead of nested <svg> for reliable Cobalt SVG rendering
     var svg =
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + width + ' 56">' +
-        '<svg x="0" y="2" width="52" height="52" viewBox="0 0 512 512">' + MARK + '</svg>' +
-        '<text x="62" y="40" font-family="Roboto, Arial, sans-serif" font-weight="700" font-size="38" letter-spacing="-0.5">' +
+        '<g transform="translate(0, 2) scale(0.1015625)">' + MARK + '</g>' +
+        '<text x="62" y="40" font-family="Roboto, Noto Sans, Arial, sans-serif" font-weight="700" font-size="38" letter-spacing="-0.5">' +
         '<tspan fill="#FFFFFF">' + esc(main) + '</tspan>' +
-        (accent ? '<tspan fill="#FF2028">' + accent + '</tspan>' : '') +
+        (accentText ? '<tspan fill="#FF2028">' + accentText + '</tspan>' : '') +
         '</text></svg>';
     var url = "data:image/svg+xml," + encodeURIComponent(svg);
 
@@ -62,25 +96,30 @@
             return alpha ? "rgba(255, 32, 40, " + alpha[1] + ")" : "#FF2028";
         });
     }
-    var accent = new CSSStyleSheet();
-    var seenRules = {};
+
+    var accentSheet = createStyleController("birdy-branding-accent");
+    var seenRules = Object.create(null);
     var accentRules = [];
-    // Walk CSS in small scheduled slices instead of scanning all sheets in one task.
     var pendingRules = [];
     var scanning = false;
     var rescan = false;
     var lastSheetCount = -1;
     var metrics = window.__farotvDiagnostics ? { passes: 0, slices: 0, rules: 0, ms: 0, maxSliceMs: 0 } : null;
     if (metrics) window.__farotvBrandingPerformance = metrics;
+
     function now() {
         return window.performance && typeof performance.now === "function" ? performance.now() : Date.now();
     }
+
     function collectRule(rule) {
         if (!rule.style || !rule.selectorText) return;
         var css = rule.style.cssText;
         RED.lastIndex = 0;
-        if (!RED.test(css) || seenRules[rule.selectorText + css]) return;
-        seenRules[rule.selectorText + css] = true;
+        if (!RED.test(css)) return;
+        var cacheKey = rule.selectorText + "|" + css;
+        if (seenRules[cacheKey]) return;
+        seenRules[cacheKey] = true;
+
         var decls = [];
         for (var j = 0; j < rule.style.length; j++) {
             var prop = rule.style[j];
@@ -91,6 +130,8 @@
         }
         if (decls.length) accentRules.push(rule.selectorText + " { " + decls.join("; ") + " }");
     }
+
+    var rulesBeforeScan = 0;
     function scanSlice() {
         var started = now();
         var count = 0;
@@ -102,8 +143,12 @@
                 count++;
                 if (rule.cssRules && !rule.selectorText) {
                     pendingRules.push({ rules: rule.cssRules, index: 0 });
-                } else collectRule(rule);
-            } catch (ignored) { pendingRules.pop(); }
+                } else {
+                    collectRule(rule);
+                }
+            } catch (ignored) {
+                pendingRules.pop();
+            }
         }
         function recordSlice() {
             if (!metrics) return;
@@ -111,64 +156,68 @@
             metrics.slices++; metrics.rules += count; metrics.ms += elapsed;
             metrics.maxSliceMs = Math.max(metrics.maxSliceMs, elapsed);
         }
-        if (pendingRules.length) { recordSlice(); setTimeout(scanSlice, 0); return; }
+        if (pendingRules.length) {
+            recordSlice();
+            setTimeout(scanSlice, 0);
+            return;
+        }
         if (accentRules.length !== rulesBeforeScan) {
             try {
-                accent.replaceSync(accentRules.join("\n"));
+                accentSheet.update(accentRules.join("\n"));
                 youtv.report("branding: " + accentRules.length + " red rule(s) recoloured");
-            } catch (e) { youtv.report("branding: recolour failed: " + e); }
+            } catch (e) {
+                youtv.report("branding: recolour failed: " + e);
+            }
         }
         scanning = false;
         recordSlice();
         if (rescan) { rescan = false; recolor(); }
     }
-    var rulesBeforeScan = 0;
+
     function recolor() {
+        if (typeof document === "undefined" || !document.styleSheets) return;
         var sheets = document.styleSheets;
         if (sheets.length === lastSheetCount) return;
         if (scanning) { rescan = true; return; }
         lastSheetCount = sheets.length;
         rulesBeforeScan = accentRules.length;
-        // Push backwards so rules retain their original cascade order.
         for (var i = sheets.length - 1; i >= 0; i--) {
-            try { pendingRules.push({ rules: sheets[i].cssRules, index: 0 }); } catch (ignored) {}
+            try {
+                if (sheets[i].cssRules) {
+                    pendingRules.push({ rules: sheets[i].cssRules, index: 0 });
+                }
+            } catch (ignored) {}
         }
+        if (!pendingRules.length) return;
         scanning = true;
         if (metrics) metrics.passes++;
         setTimeout(scanSlice, 0);
     }
-    try {
-        document.adoptedStyleSheets = document.adoptedStyleSheets.concat([accent]);
-    } catch (e) {}
+
     recolor();
-    // YouTube loads more stylesheets as you move around; check again for a while.
     var checks = 0;
     var recolorTimer = setInterval(function () {
+        if (typeof document !== "undefined" && document.hidden) return;
         recolor();
-        if (++checks > 120) clearInterval(recolorTimer);
-    }, 2000);
+        if (++checks > 45) clearInterval(recolorTimer);
+    }, 3000);
 
     try {
-        var sheet = new CSSStyleSheet();
-        // Top bar logo (right aligned), and any other YouTube wordmark image, such as the one on
-        // the sign-in screen (left aligned). Both are ytlr-thumbnail-details with the wordmark
-        // from gstatic .../livingroom/youtube/wordmark/... as inline background.
+        var logoSheet = createStyleController("birdy-branding-logo");
         var WORDMARK = 'ytlr-thumbnail-details[style*="livingroom/youtube/wordmark"]';
         var image =
-            " background-image: url(\"" + url + "\") !important;" +
+            ' background-image: url("' + url + '") !important;' +
             " background-size: contain !important;" +
             " background-repeat: no-repeat !important;";
-        sheet.replaceSync(
-            // Sign-in / activation screen: 20% bigger, growing from its left edge.
+        logoSheet.update(
             WORDMARK + " {" + image + " background-position: left center !important;" +
             " transform: scale(1.2); transform-origin: left center; }\n" +
             "ytlr-logo-entity ytlr-thumbnail-details, ytlr-logo-entity " + WORDMARK + " {" + image +
             " background-position: right center !important; transform: none; }\n" +
-            // The Premium card keeps its gstatic thumbnail URL (a data: URL there is not drawn).
             '[style*="yt_logo_premium_landing_page"], [style*="farotv=brand"] { background-image: url("' + iconUrl + '") !important;' +
             " background-size: contain !important; background-repeat: no-repeat !important;" +
-            " background-position: center !important; background-color: transparent !important; }");
-        document.adoptedStyleSheets = document.adoptedStyleSheets.concat([sheet]);
+            " background-position: center !important; background-color: transparent !important; }"
+        );
         youtv.report("branding: " + name);
     } catch (e) {
         youtv.report("branding failed: " + e);
