@@ -35,7 +35,7 @@
         var visited = 0;
 
         function walk(node, depth) {
-            if (!node || typeof node !== "object" || depth > 45) return;
+            if (!node || typeof node !== "object" || depth > 30) return;
             if (isSealed && isSealed(node)) return;
             visited++;
 
