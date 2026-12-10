@@ -6,6 +6,19 @@
     if (!window.youtv) return;
 
     var TOPIC_KEYS = ["gaming", "music", "news", "sports", "podcasts", "movies"];
+    var TOPIC_MAP = {
+        gaming: "hide_gaming",
+        game: "hide_gaming",
+        music: "hide_music",
+        news: "hide_news",
+        sports: "hide_sports",
+        sport: "hide_sports",
+        podcasts: "hide_podcasts",
+        podcast: "hide_podcasts",
+        movies: "hide_movies",
+        film: "hide_movies"
+    };
+    var TOPIC_PREFIX_RE = /^FEtopics_(.+)$/i;
 
     var topicSettings = TOPIC_KEYS.map(function (key) {
         return {
@@ -16,6 +29,23 @@
         };
     });
 
+    function extractBrowseId(nav) {
+        if (!nav || typeof nav !== "object") return "";
+        if (nav.browseEndpoint && typeof nav.browseEndpoint.browseId === "string") {
+            return nav.browseEndpoint.browseId;
+        }
+        var exec = nav.commandExecutorCommand;
+        if (exec && Array.isArray(exec.commands)) {
+            for (var i = 0; i < exec.commands.length; i++) {
+                var cmd = exec.commands[i];
+                if (cmd && cmd.browseEndpoint && typeof cmd.browseEndpoint.browseId === "string") {
+                    return cmd.browseEndpoint.browseId;
+                }
+            }
+        }
+        return "";
+    }
+
     var feature = youtv.feature({
         id: "topics",
         nameKey: "feature.topics.name",
@@ -23,32 +53,85 @@
         defaultEnabled: false,
         restart: true,
         settings: topicSettings,
-        onResponse: function (response) {
-            if (!Array.isArray(response.items)) return;
+        onResponse: function (response, settings, text) {
+            if (!youtv.mentions(text, ["FEtopics_"])) return;
             var removed = 0;
-            response.items.forEach(function (item) {
-                var section = item && item.guideSectionRenderer;
-                if (!section || !Array.isArray(section.items)) return;
-                var kept = section.items.filter(function (entry) { return !shouldHideTopicTab(entry); });
-                removed += section.items.length - kept.length;
-                section.items = kept;
-            });
+            if (Array.isArray(response.items)) {
+                removed += pruneSections(response.items);
+            }
+            if (Array.isArray(response.onResponseReceivedActions)) {
+                for (var i = 0; i < response.onResponseReceivedActions.length; i++) {
+                    var act = response.onResponseReceivedActions[i];
+                    if (!act) continue;
+                    var append = act.appendContinuationItemsAction;
+                    if (append && Array.isArray(append.continuationItems)) {
+                        removed += pruneSections(append.continuationItems);
+                    }
+                    var replace = act.replaceEnclosingAction;
+                    if (replace && replace.item) {
+                        removed += pruneSections([replace.item]);
+                    }
+                }
+            }
             if (removed) youtv.report("topics: removed " + removed + " tab(s)");
         }
     });
 
     function shouldHideTopicTab(entry) {
         var renderer = entry && entry.guideEntryRenderer;
-        var browse = renderer && renderer.navigationEndpoint && renderer.navigationEndpoint.browseEndpoint;
-        var browseId = browse && browse.browseId;
-        if (!browseId || !/^FEtopics_./.test(browseId)) return false;
-        var suffix = browseId.slice("FEtopics_".length).toLowerCase();
-        for (var i = 0; i < TOPIC_KEYS.length; i++) {
-            var key = TOPIC_KEYS[i];
-            if (suffix === key || suffix.indexOf(key) === 0) {
-                return feature && feature.settings ? feature.settings.get("hide_" + key) !== false : true;
+        if (!renderer) return false;
+        var browseId = extractBrowseId(renderer.navigationEndpoint);
+        if (!browseId) return false;
+
+        var match = TOPIC_PREFIX_RE.exec(browseId);
+        if (!match) return false;
+
+        var suffix = match[1].toLowerCase();
+        var settingKey = TOPIC_MAP[suffix];
+        if (!settingKey) {
+            var underIdx = suffix.indexOf("_");
+            if (underIdx !== -1) {
+                settingKey = TOPIC_MAP[suffix.slice(0, underIdx)];
             }
         }
-        return true;
+        if (!settingKey) return false;
+        return feature && feature.settings ? feature.settings.get(settingKey) !== false : true;
+    }
+
+    function pruneEntries(list) {
+        if (!Array.isArray(list) || !list.length) return 0;
+        var removed = 0;
+        var write = 0;
+        for (var read = 0; read < list.length; read++) {
+            var entry = list[read];
+            var collapsible = entry && entry.guideCollapsibleSectionRenderer;
+            if (collapsible && Array.isArray(collapsible.sectionItems)) {
+                var hadItems = collapsible.sectionItems.length > 0;
+                removed += pruneEntries(collapsible.sectionItems);
+                if (hadItems && collapsible.sectionItems.length === 0) {
+                    continue;
+                }
+            }
+            if (shouldHideTopicTab(entry)) {
+                removed++;
+                continue;
+            }
+            if (write !== read) list[write] = entry;
+            write++;
+        }
+        if (write !== list.length) list.splice(write, list.length - write);
+        return removed;
+    }
+
+    function pruneSections(sections) {
+        if (!Array.isArray(sections)) return 0;
+        var removed = 0;
+        for (var i = 0; i < sections.length; i++) {
+            var section = sections[i] && sections[i].guideSectionRenderer;
+            if (section && Array.isArray(section.items)) {
+                removed += pruneEntries(section.items);
+            }
+        }
+        return removed;
     }
 })();
