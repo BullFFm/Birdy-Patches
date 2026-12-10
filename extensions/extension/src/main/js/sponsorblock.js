@@ -646,7 +646,7 @@
         try {
             if (window.getComputedStyle) {
                 var afterContent = window.getComputedStyle(bar, "::after").content;
-                if (afterContent && afterContent !== "none" && afterContent !== "normal" && afterContent !== """" && afterContent !== "''") {
+                if (afterContent && afterContent !== "none" && afterContent !== "normal" && afterContent !== '""' && afterContent !== "''") {
                     pseudo = "::before";
                 }
             }
