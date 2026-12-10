@@ -1,4 +1,4 @@
-// Block ads (Final production build v8 for Smart TV / Cobalt):
+// Block ads (Final production build v9 for Smart TV / Cobalt):
 // - video ads: remove the ad schedule from player responses before the player reads it;
 // - sponsored tiles in feeds ("Patrocinado"): remove ad slot items from every list.
 // Based on utv-runtime's "adblock" patch (MIT License, Copyright (c) 2026 Dylan Duff) and
@@ -306,10 +306,12 @@
 
         var cachedVw = window.innerWidth || 1920;
         var cachedVh = window.innerHeight || 1080;
-        window.addEventListener("resize", function () {
-            cachedVw = window.innerWidth || 1920;
-            cachedVh = window.innerHeight || 1080;
-        });
+        if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+            window.addEventListener("resize", function () {
+                cachedVw = window.innerWidth || 1920;
+                cachedVh = window.innerHeight || 1080;
+            });
+        }
 
         var cachedKeyDown = null;
         var cachedKeyUp = null;
@@ -492,8 +494,8 @@
 
         var cachedIsWatch = false;
         function updateRouteCache() {
-            var h = location.hash;
-            var p = location.pathname;
+            var h = typeof location !== "undefined" ? location.hash : "";
+            var p = typeof location !== "undefined" ? location.pathname : "";
             cachedIsWatch = !!((h && (h.indexOf("watch") !== -1 || h.indexOf("WATCH") !== -1)) ||
                 (p && (p.indexOf("watch") !== -1 || p.indexOf("WATCH") !== -1)));
         }
@@ -594,45 +596,53 @@
                 var target = document.body || document.documentElement;
                 if (!target) return;
                 new MutationObserver(scheduleDomCleaner).observe(target, { childList: true, subtree: true });
-                window.addEventListener("hashchange", onRouteExit);
-                window.addEventListener("popstate", onRouteExit);
+                if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+                    window.addEventListener("hashchange", onRouteExit);
+                    window.addEventListener("popstate", onRouteExit);
+                }
 
-                var wrapHistory = function (method) {
-                    var orig = history[method];
-                    if (typeof orig !== "function" || orig._birdyWrapped) return;
-                    var wrapped = function () {
-                        var res = orig.apply(this, arguments);
-                        onRouteExit();
-                        return res;
+                if (typeof history !== "undefined" && history) {
+                    var wrapHistory = function (method) {
+                        var orig = history[method];
+                        if (typeof orig !== "function" || orig._birdyWrapped) return;
+                        var wrapped = function () {
+                            var res = orig.apply(this, arguments);
+                            onRouteExit();
+                            return res;
+                        };
+                        wrapped._birdyWrapped = true;
+                        history[method] = wrapped;
                     };
-                    wrapped._birdyWrapped = true;
-                    history[method] = wrapped;
-                };
-                wrapHistory("pushState");
-                wrapHistory("replaceState");
+                    wrapHistory("pushState");
+                    wrapHistory("replaceState");
+                }
 
-                document.addEventListener("visibilitychange", function () {
-                    if (document.hidden) {
-                        if (domTimer) {
-                            clearTimeout(domTimer);
-                            domTimer = null;
+                if (typeof document.addEventListener === "function") {
+                    document.addEventListener("visibilitychange", function () {
+                        if (document.hidden) {
+                            if (domTimer) {
+                                clearTimeout(domTimer);
+                                domTimer = null;
+                            }
+                        } else {
+                            scheduleDomCleaner();
                         }
-                    } else {
-                        scheduleDomCleaner();
-                    }
-                });
+                    });
 
-                document.addEventListener("loadedmetadata", function (e) {
-                    if (e.target && e.target.tagName === "VIDEO") {
-                        clearRecycledQrMarks();
-                        scheduleDomCleaner();
-                    }
-                }, true);
+                    document.addEventListener("loadedmetadata", function (e) {
+                        if (e.target && e.target.tagName === "VIDEO") {
+                            clearRecycledQrMarks();
+                            scheduleDomCleaner();
+                        }
+                    }, true);
+                }
 
                 scheduleDomCleaner();
             };
             if (document.body) startObserver();
-            else document.addEventListener("DOMContentLoaded", startObserver);
+            else if (typeof document.addEventListener === "function") {
+                document.addEventListener("DOMContentLoaded", startObserver);
+            }
         } else if (typeof setInterval === "function") {
             setInterval(function () {
                 if (!document.hidden) runDomCleaner();
