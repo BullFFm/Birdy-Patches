@@ -1,5 +1,5 @@
 // SponsorBlock: skips sponsored parts, self-promotion, "subscribe" reminders and other segments
-// marked by the SponsorBlock community (https://sponsor.ajay.app, data under CC BY-NC-SA 4.0).
+// marked by the SponsorBlock community (https://ajay.app, data under CC BY-NC-SA 4.0).
 // Supports three modes per category: automatically skip, prompt to skip (with OK on TV remote), or off.
 // Also supports custom seekbar segment colors for each category.
 (function () {
@@ -17,23 +17,22 @@
     ];
 
     var CATEGORY_COLORS = {
-        sponsor: "#00D400",       // Green
-        selfpromo: "#FFD600",     // Yellow
-        interaction: "#CC00FF",   // Magenta
-        intro: "#00E5FF",         // Cyan
-        outro: "#304FFE",         // Blue
-        preview: "#00B0FF",       // Light Blue
-        music_offtopic: "#FF6D00",// Orange
-        filler: "#9C27B0"         // Purple
+        sponsor: "#00D400",
+        selfpromo: "#FFD600",
+        interaction: "#CC00FF",
+        intro: "#00E5FF",
+        outro: "#304FFE",
+        preview: "#00B0FF",
+        music_offtopic: "#FF6D00",
+        filler: "#9C27B0"
     };
 
-    // 1. Feature: SponsorBlock skipping (1 setting per category in list, 3 options on its page: On, Prompt to skip, Off)
     var featureSettings = [
         { key: "prompt_all", titleKey: "sponsor.prompt_all.title", summaryKey: "sponsor.prompt_all.summary", default: false }
     ];
-    CATEGORIES.forEach(function (c) {
-        featureSettings.push({ key: c.key, titleKey: c.titleKey, default: c.default });
-    });
+    for (var ci = 0; ci < CATEGORIES.length; ci++) {
+        featureSettings.push({ key: CATEGORIES[ci].key, titleKey: CATEGORIES[ci].titleKey, default: CATEGORIES[ci].default });
+    }
 
     var feature = youtv.feature({
         id: "sponsorblock",
@@ -44,16 +43,15 @@
     });
     if (!feature) return;
 
-    // 2. Feature: SponsorBlock seekbar colors (Dedicated setting entry with per-category toggles)
     var seekbarSettings = [];
-    CATEGORIES.forEach(function (c) {
+    for (var si = 0; si < CATEGORIES.length; si++) {
         seekbarSettings.push({
-            key: c.key + "_seekbar",
-            titleKey: "sponsor." + c.key + ".seekbar.title",
-            summaryKey: "sponsor." + c.key + ".seekbar.summary",
-            default: c.default
+            key: CATEGORIES[si].key + "_seekbar",
+            titleKey: "sponsor." + CATEGORIES[si].key + ".seekbar.title",
+            summaryKey: "sponsor." + CATEGORIES[si].key + ".seekbar.summary",
+            default: CATEGORIES[si].default
         });
-    });
+    }
 
     var seekbarFeature = youtv.feature({
         id: "sponsorblock-colors",
@@ -64,34 +62,62 @@
     });
 
     var videoId = null;
-    var segments = [];      // { start, end, category, label, actionKey, skipped, prompted }
-
+    var segments = [];
+    var VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
     function currentVideoId() {
-        var match = /[?&#]v=([A-Za-z0-9_-]{11})/.exec(location.hash || location.search || "");
-        return match ? match[1] : null;
+        var match = /(?:[?&#]v=|\/watch\/|\/shorts\/)([A-Za-z0-9_-]{11})/.exec((location.hash || "") + " " + (location.search || ""));
+        if (match) return match[1];
+        try {
+            var mp = document.getElementById ? document.getElementById("movie_player") : null;
+            if (mp && typeof mp.getVideoData === "function") {
+                var data = mp.getVideoData();
+                if (data && typeof data.video_id === "string" && VIDEO_ID_RE.test(data.video_id)) {
+                    return data.video_id;
+                }
+            }
+        } catch (e) {}
+        return null;
     }
 
-    // 3 options per category: "skip" (automatic), "prompt" (manual overlay), "off" (disabled)
+    var modeCache = Object.create(null);
+    var modeCacheTime = 0;
+
     function getCategoryMode(key) {
         if (!feature.enabled()) return "off";
+        var now = Date.now();
+        if (now - modeCacheTime > 1500) {
+            modeCache = Object.create(null);
+            modeCacheTime = now;
+        }
+        if (Object.prototype.hasOwnProperty.call(modeCache, key)) {
+            return modeCache[key];
+        }
+
         var globalPrompt = feature.settings.get("prompt_all");
         var rawMode = null;
         try {
             var raw = localStorage.getItem("yt.leanback.default::YOUTV_SPONSORBLOCK_" + key.toUpperCase() + "_MODE");
             if (raw) rawMode = JSON.parse(raw);
         } catch (e) {}
-        if (rawMode === "off") return "off";
-        if (rawMode === "prompt") return "prompt";
-        if (rawMode === "skip") return globalPrompt ? "prompt" : "skip";
-        var isManual = feature.settings.get(key + "_prompt");
-        var isAuto = feature.settings.get(key);
-        if (isManual || (isAuto && globalPrompt)) return "prompt";
-        if (isAuto) return "skip";
-        return "off";
+
+        var res = "off";
+        if (rawMode === "off") res = "off";
+        else if (rawMode === "prompt") res = "prompt";
+        else if (rawMode === "skip") res = globalPrompt ? "prompt" : "skip";
+        else {
+            var isManual = feature.settings.get(key + "_prompt");
+            var isAuto = feature.settings.get(key);
+            if (isManual || (isAuto && globalPrompt)) res = "prompt";
+            else if (isAuto) res = "skip";
+        }
+        modeCache[key] = res;
+        return res;
     }
 
     function setCategoryMode(key, mode) {
         var upper = key.toUpperCase();
+        delete modeCache[key];
+        modeCacheTime = 0;
         try {
             localStorage.setItem("yt.leanback.default::YOUTV_SPONSORBLOCK_" + upper + "_MODE", JSON.stringify(mode));
             if (mode === "skip") {
@@ -115,7 +141,6 @@
         });
     }
 
-    // Short-lived, bounded cache, including 404s. Never share mutable skipped flags.
     var segmentCache = new Map();
     var CACHE_TTL = 5 * 60 * 1000;
     var MAX_CACHE = 50;
@@ -141,7 +166,7 @@
         segments = [];
         var categories = enabledCategories();
         if (!categories.length) return;
-        var url = "https://sponsor.ajay.app/api/skipSegments?videoID=" + id +
+        var url = "https://ajay.app" + id +
             "&categories=" + encodeURIComponent(JSON.stringify(categories.map(function (c) { return c.key; })));
         requestSegments(url, function (status, body) {
             if (id !== videoId) return;
@@ -154,10 +179,10 @@
             if (!Array.isArray(list)) return;
             var labels = {};
             var actions = {};
-            CATEGORIES.forEach(function (c) {
-                labels[c.key] = c.labelKey;
-                actions[c.key] = c.actionKey;
-            });
+            for (var i = 0; i < CATEGORIES.length; i++) {
+                labels[CATEGORIES[i].key] = CATEGORIES[i].labelKey;
+                actions[CATEGORIES[i].key] = CATEGORIES[i].actionKey;
+            }
             segments = list.filter(function (s) {
                 return s && Array.isArray(s.segment) && (s.actionType || "skip") === "skip" && s.segment[1] > s.segment[0];
             }).map(function (s) {
@@ -172,55 +197,78 @@
                 };
             });
             youtv.report("sponsorblock: " + segments.length + " segment(s) for " + id);
-            updateSeekbarMarkers();
+            updateSeekbarMarkers(true);
         });
     }
+    // ---- Cobalt-safe style controller (<style> fallback when CSSStyleSheet is unsupported) ---
+    function createStyleController(id) {
+        try {
+            if (typeof CSSStyleSheet === "function" && typeof document !== "undefined" && "adoptedStyleSheets" in document) {
+                var sheet = new CSSStyleSheet();
+                if (typeof sheet.replaceSync === "function") {
+                    document.adoptedStyleSheets = document.adoptedStyleSheets.concat([sheet]);
+                    return {
+                        update: function (cssText) { sheet.replaceSync(cssText); }
+                    };
+                }
+            }
+        } catch (e) {}
 
-    // ---- notices, prompts and seekbar styles --------------------------------------------------
-    var sheet = new CSSStyleSheet();
-    try {
-        sheet.replaceSync(
-            ".birdy-skip-notice, .farotv-skip-notice," +
-            ".birdy-skip-prompt, .farotv-skip-prompt {" +
-            " position: fixed; right: 4.5rem; bottom: 9.5rem; z-index: 2147483647;" +
-            " display: inline-flex; align-items: center; justify-content: center;" +
-            " padding: 0.7rem 1.6rem; border-radius: 9999px;" +
-            " background: rgba(15, 15, 15, 0.62); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);" +
-            " border: 1px solid rgba(255, 255, 255, 0.18); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);" +
-            " color: #ffffff; font: 500 1.4rem Roboto, 'YouTube Sans', Arial, sans-serif;" +
-            " opacity: 0; transform: translateY(0.8rem); transition: opacity 250ms ease, transform 250ms ease;" +
-            " pointer-events: none; cursor: pointer; }" +
-            ".birdy-skip-notice.show, .farotv-skip-notice.show," +
-            ".birdy-skip-prompt.show, .farotv-skip-prompt.show { opacity: 1; transform: translateY(0); pointer-events: auto; }" +
-            ".birdy-in-player { position: absolute !important; z-index: 60 !important; right: 3.5% !important; bottom: 18% !important; left: auto !important; }" +
-            "[dir='rtl'].birdy-in-player { right: auto !important; left: 3.5% !important; }" +
-            "[dir='rtl'] .birdy-skip-notice, [dir='rtl'] .farotv-skip-notice," +
-            "[dir='rtl'] .birdy-skip-prompt, [dir='rtl'] .farotv-skip-prompt { right: auto; left: 4.5rem; }" +
-            ".birdy-skip-notice b, .farotv-skip-notice b { color: #ffffff; font-weight: 500; margin-left: 0.3rem; }" +
-            ".birdy-skip-icon { width: 1.4rem; height: 1.4rem; fill: #ffffff; margin-left: 0.6rem; vertical-align: middle; flex-shrink: 0; }" +
-            "[dir='rtl'] .birdy-skip-icon { margin-left: 0; margin-right: 0.6rem; transform: scaleX(-1); }" +
-            ".birdy-setting-prompt-button { outline: none; cursor: pointer; }");
-        document.adoptedStyleSheets = document.adoptedStyleSheets.concat([sheet]);
-    } catch (e) {}
+        var styleEl = null;
+        return {
+            update: function (cssText) {
+                if (typeof document === "undefined" || typeof document.createElement !== "function") return;
+                var root = document.head || document.documentElement;
+                if (!root) return;
+                if (!styleEl) {
+                    styleEl = document.getElementById(id);
+                    if (!styleEl) {
+                        styleEl = document.createElement("style");
+                        styleEl.id = id;
+                        root.appendChild(styleEl);
+                    }
+                }
+                styleEl.textContent = cssText;
+            }
+        };
+    }
 
-    var sbBarSheet = null;
-    try {
-        if (typeof CSSStyleSheet === "function" && document && document.adoptedStyleSheets) {
-            sbBarSheet = new CSSStyleSheet();
-            document.adoptedStyleSheets = document.adoptedStyleSheets.concat([sbBarSheet]);
-        }
-    } catch (e) {}
+    var uiStyle = createStyleController("birdy-sb-ui-style");
+    uiStyle.update(
+        ".birdy-skip-notice, .farotv-skip-notice," +
+        ".birdy-skip-prompt, .farotv-skip-prompt {" +
+        " position: fixed; right: 4.5rem; bottom: 9.5rem; z-index: 2147483647;" +
+        " display: inline-flex; align-items: center; justify-content: center;" +
+        " padding: 0.7rem 1.6rem; border-radius: 9999px;" +
+        " background: rgba(15, 15, 15, 0.85); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);" +
+        " border: 1px solid rgba(255, 255, 255, 0.22); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);" +
+        " color: #ffffff; font: 500 1.4rem Roboto, 'YouTube Sans', Arial, sans-serif;" +
+        " opacity: 0; transform: translateY(0.8rem); transition: opacity 250ms ease, transform 250ms ease;" +
+        " pointer-events: none; cursor: pointer; }" +
+        ".birdy-skip-notice.show, .farotv-skip-notice.show," +
+        ".birdy-skip-prompt.show, .farotv-skip-prompt.show { opacity: 1; transform: translateY(0); pointer-events: auto; }" +
+        ".birdy-in-player { position: absolute !important; z-index: 60 !important; right: 3.5% !important; bottom: 18% !important; left: auto !important; }" +
+        "[dir='rtl'].birdy-in-player { right: auto !important; left: 3.5% !important; }" +
+        "[dir='rtl'] .birdy-skip-notice, [dir='rtl'] .farotv-skip-notice," +
+        "[dir='rtl'] .birdy-skip-prompt, [dir='rtl'] .farotv-skip-prompt { right: auto; left: 4.5rem; }" +
+        ".birdy-skip-notice b, .farotv-skip-notice b { color: #ffffff; font-weight: 500; margin-left: 0.3rem; }" +
+        ".birdy-skip-icon { width: 1.4rem; height: 1.4rem; fill: #ffffff; margin-left: 0.6rem; vertical-align: middle; flex-shrink: 0; }" +
+        "[dir='rtl'] .birdy-skip-icon { margin-left: 0; margin-right: 0.6rem; transform: scaleX(-1); }" +
+        ".birdy-setting-prompt-button { outline: none; cursor: pointer; }"
+    );
+
+    var sbBarStyle = createStyleController("birdy-sb-bar-style");
 
     function createSkipIcon() {
         if (!document) return null;
         if (typeof document.createElementNS === "function") {
             try {
-                var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+                var svg = document.createElementNS("http://w3.org", "svg");
                 if (svg && svg.setAttribute) {
                     svg.setAttribute("viewBox", "0 0 24 24");
                     svg.setAttribute("class", "birdy-skip-icon");
                 }
-                var path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+                var path = document.createElementNS("http://w3.org", "path");
                 if (path && path.setAttribute) {
                     path.setAttribute("d", "M5 4v16l12-8zm13 0v16h2V4z");
                 }
@@ -237,7 +285,6 @@
         }
         return null;
     }
-
     function getPlayerMount() {
         if (!document) return null;
         try {
@@ -268,7 +315,6 @@
         return inPlayer;
     }
 
-    // Feedback notice: identical sleek dark pill design
     var notice = null;
     var noticeTimer = null;
     function showNotice(label) {
@@ -278,7 +324,9 @@
             notice.className = "birdy-skip-notice farotv-skip-notice";
         }
         var inPlayer = mountOverlay(notice);
-        notice.dir = window.farotvI18n.direction();
+        notice.dir = (window.farotvI18n && typeof window.farotvI18n.direction === "function")
+            ? window.farotvI18n.direction()
+            : "ltr";
         notice.textContent = "";
 
         var prefixSpan = document.createElement("span");
@@ -299,7 +347,6 @@
         }, 2500);
     }
 
-    // Manual Skip Prompt: sleek dark pill with "Skip sponsor |>" shown for the entire segment
     var prompt = null;
     var activePromptSegment = null;
 
@@ -412,7 +459,9 @@
         var inPlayer = mountOverlay(prompt);
 
         activePromptSegment = s;
-        prompt.dir = window.farotvI18n.direction();
+        prompt.dir = (window.farotvI18n && typeof window.farotvI18n.direction === "function")
+            ? window.farotvI18n.direction()
+            : "ltr";
 
         updatePromptView();
         prompt.className = "birdy-skip-prompt farotv-skip-prompt show" + (inPlayer ? " birdy-in-player" : "");
@@ -421,17 +470,12 @@
         window.removeEventListener("keydown", onPromptKeyDown, true);
         window.addEventListener("keydown", onPromptKeyDown, true);
     }
-
-    // ---- seekbar colored markers (attached directly to native timeline via CSS) ----------------
-    // Uses a CSS pseudo-element + :root CSS variable (--birdy-sb-gradient) on the native progress
-    // bar track itself, so Incremental DOM never deletes it on 1-second playhead ticks (zero
-    // flashing) and it tracks focus/unfocus/fade/scrub animations at 60fps in the GPU.
+    // ---- seekbar colored markers --------------------------------------------------------------
     var lastMarkersKey = "";
     var lastBarSelector = "";
 
     function findProgressBar() {
         if (!document || typeof document.querySelector !== "function") return null;
-        // 1. Prefer the inner visual bar track (avoids outer wrapper padding offset)
         var inner = document.querySelector(".ytlr-multi-markers-player-bar-renderer-bar") ||
                     document.querySelector(".progress-bar-line") ||
                     document.querySelector(".ytp-progress-bar");
@@ -456,7 +500,6 @@
             return multi;
         }
 
-        // 2. Look inside ytlr-progress-bar for the middle child (between current time and duration labels)
         var pb = document.querySelector("ytlr-progress-bar, .ytlr-progress-bar");
         if (pb && pb.children && pb.children.length >= 2) {
             for (var i = 0; i < pb.children.length; i++) {
@@ -472,7 +515,6 @@
 
         var allPb = document.querySelectorAll ? document.querySelectorAll("[idomkey='progress-bar']") : null;
         if (allPb && allPb.length) {
-            // Prefer the innermost thin bar track (not the tall outer ytlr-progress-bar wrapper)
             var best = null;
             for (var p = allPb.length - 1; p >= 0; p--) {
                 var cand = allPb[p];
@@ -517,7 +559,6 @@
         } catch (e) {}
         return opacity;
     }
-
     var KNOWN_BAR_SELECTORS = [
         ".ytlr-multi-markers-player-bar-renderer-bar",
         ".progress-bar-line",
@@ -556,8 +597,6 @@
                     }
                 }
             }
-            // If selector matches multiple nested elements (e.g. 2 or 3 nested [idomkey='progress-bar']),
-            // keep qualifying with ancestor selectors until it matches ONLY the innermost bar track.
             if (sel && document && typeof document.querySelectorAll === "function") {
                 var baseSel = sel;
                 var curNode = bar;
@@ -606,7 +645,7 @@
     }
 
     function ensureBarRule(bar) {
-        if (!sbBarSheet || !bar) return;
+        if (!sbBarStyle || !bar) return;
         var sel = getNativeBarSelector(bar);
         if (!sel || sel === lastBarSelector) return;
         var pseudo = "::after";
@@ -619,7 +658,7 @@
             }
         } catch (e) {}
         try {
-            sbBarSheet.replaceSync(
+            sbBarStyle.update(
                 sel + " { position: relative !important; }\n" +
                 sel + pseudo + " { content: '' !important; position: absolute !important; left: 0 !important; right: 0 !important;" +
                 " top: calc(50% + 2.5px) !important; height: 6px !important;" +
@@ -662,14 +701,11 @@
         return "linear-gradient(to right, " + stops.join(", ") + ")";
     }
 
-    function updateSeekbarMarkers() {
+    function updateSeekbarMarkers(forceBarSearch) {
         if (!feature || !feature.enabled() || !seekbarFeature || !seekbarFeature.enabled()) {
             clearSeekbarMarkers();
             return;
         }
-        var bar = findProgressBar();
-        if (!bar) return;
-
         var video = document.querySelector ? document.querySelector("video") : null;
         if (!video || !isFinite(video.duration) || video.duration <= 0 || !segments.length) {
             clearSeekbarMarkers();
@@ -690,12 +726,15 @@
             return;
         }
 
-        ensureBarRule(bar);
-        syncBarFocusState();
-
         var markersKey = (videoId || "") + ":" + Math.round(duration) + ":" + activeSegs.map(function (s) {
             return s.category + ":" + s.start.toFixed(1) + "-" + s.end.toFixed(1);
         }).join(",");
+
+        if (forceBarSearch || !lastBarSelector || markersKey !== lastMarkersKey) {
+            var bar = findProgressBar();
+            if (!bar) return;
+            ensureBarRule(bar);
+        }
 
         if (markersKey !== lastMarkersKey) {
             var grad = buildGradient(activeSegs, duration);
@@ -707,7 +746,6 @@
             lastMarkersKey = markersKey;
         }
     }
-
     // ---- 3-choice settings page enhancer (On, Prompt to skip, Off) ----------------------------
     function updateButtonCheckmarks(pane, catKey) {
         if (!pane || typeof pane.querySelectorAll !== "function") return;
@@ -724,11 +762,7 @@
                 svg.style.display = show ? "" : "none";
                 svg.style.visibility = show ? "visible" : "hidden";
             }
-            if (show) {
-                btn.setAttribute("aria-checked", "true");
-            } else {
-                btn.setAttribute("aria-checked", "false");
-            }
+            btn.setAttribute("aria-checked", show ? "true" : "false");
         }
 
         setCheck(onBtn, mode === "skip");
@@ -780,7 +814,6 @@
             promptBtn.className = (onBtn.className || "") + " birdy-setting-prompt-button";
             promptBtn.setAttribute("data-category", activeCat.key);
 
-            // Replace text inside promptBtn with "Prompt to skip"
             if (typeof document.createTreeWalker === "function") {
                 try {
                     var walk = document.createTreeWalker(promptBtn, NodeFilter.SHOW_TEXT, null, false);
@@ -857,21 +890,27 @@
 
         updateButtonCheckmarks(pane, activeCat.key);
     }
-
     // ---- main playback tick -------------------------------------------------------------------
     setInterval(function () {
         if (typeof document !== "undefined" && document.hidden) return;
+
+        var hash = (typeof location !== "undefined" && location.hash) ? location.hash : "";
+        if (hash.indexOf("settings") !== -1) {
+            enhanceSettingsPane();
+        }
+
         var id = (feature.enabled() || (seekbarFeature && seekbarFeature.enabled())) ? currentVideoId() : null;
         if (id !== videoId) {
             videoId = id;
             segments = [];
+            lastBarSelector = "";
             hidePrompt();
             clearSeekbarMarkers();
             if (id) load(id);
         }
 
         if (!videoId) return;
-        updateSeekbarMarkers();
+        updateSeekbarMarkers(false);
         if (isPromptShowing()) syncPromptPosition();
 
         if (!segments.length || !feature.enabled()) return;
@@ -882,7 +921,6 @@
         }
         var t = video.currentTime;
 
-        // Dismiss prompt if playback moves outside the active segment range
         if (activePromptSegment && (t < activePromptSegment.start || t >= activePromptSegment.end)) {
             hidePrompt();
         }
