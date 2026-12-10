@@ -1,12 +1,37 @@
-// Vector icons for BirdyTV / FaroTV settings switches (injected into settings & hub thumbnails).
+// Settings icons: replaces the YouTube logo thumbnail on each YouTV setting with a clean vector
+// icon in YouTube TV's monochrome white + red palette, injected via a single stylesheet.
+// A setting thumbnail must be an http(s) image (a data: URL is not drawn), so runtime.js gives
+// each switch a gstatic picture with "?farotv=<icon>" appended, and these rules paint over it.
+// Uses CSSStyleSheet / adoptedStyleSheets when available, with a <style> tag fallback for older Smart TV engines.
 (function () {
     if (!window.youtv) return;
 
-    var Y = "#FFD400";
-    var R = "#FF1E42";
-    var W = "#FFFFFF";
-    var STROKE = ' stroke-linecap="round" stroke-linejoin="round" fill="none" ';
+    var hasAdopted = false;
+    try {
+        if (typeof document !== "undefined" && document.adoptedStyleSheets && window.__farotvIconsSheet) {
+            for (var s = 0; s < document.adoptedStyleSheets.length; s++) {
+                if (document.adoptedStyleSheets[s] === window.__farotvIconsSheet) {
+                    hasAdopted = true;
+                    break;
+                }
+            }
+        }
+    } catch (e) {}
 
+    var hasStyleTag = (typeof document !== "undefined" && typeof document.getElementById === "function")
+        ? !!document.getElementById("birdy-icons-style")
+        : false;
+
+    youtv.setIcons({
+        ads: "ads", player: "player", "player.related": "related", "premium-promos": "premium",
+        shorts: "shorts", topics: "topics", sponsorblock: "sponsorblock", "sponsorblock-colors": "sponsorblock", ryd: "ryd"
+    });
+
+    if ((hasAdopted || hasStyleTag) && Array.isArray(youtv.iconUrls) && youtv.iconUrls.length) return;
+
+    var W = "#F1F1F1", D = "#8E8E8E", R = "#FF0033", Y = "#FFD600";
+    var STROKE = ' fill="none" stroke-linecap="round" stroke-linejoin="round" ';
+    var BG = '<rect width="144" height="108" rx="18" fill="#212121"/>';
     function slash(x1, y1, x2, y2) {
         var mx = Math.round((x1 + (x2 - x1) * 0.18) * 10) / 10;
         var my = Math.round((y1 + (y2 - y1) * 0.18) * 10) / 10;
@@ -15,57 +40,48 @@
     }
 
     var ICONS = {
-        ads: '<rect x="18" y="22" width="108" height="64" rx="10"' + STROKE + 'stroke="' + W + '" stroke-width="6"/>' +
-            '<text x="72" y="64" text-anchor="middle" fill="' + W + '" font-family="sans-serif" font-weight="900" font-size="30">AD</text>' +
+        ads: BG +
+            '<rect x="28" y="30" width="88" height="48" rx="11"' + STROKE + 'stroke="' + W + '" stroke-width="7"/>' +
+            '<path d="M47 64 L54 44 L61 64 M49 58 H59"' + STROKE + 'stroke="' + W + '" stroke-width="6"/>' +
+            '<path d="M74 44 V64 H83 C90 64 93 60 93 54 C93 48 90 44 83 44 Z"' + STROKE + 'stroke="' + W + '" stroke-width="6"/>' +
             slash(26, 18, 118, 88),
-        player: '<rect x="18" y="20" width="108" height="68" rx="10"' + STROKE + 'stroke="' + W + '" stroke-width="6"/>' +
-            '<polygon points="62,40 62,68 88,54" fill="' + Y + '"/>',
-        related: '<rect x="14" y="22" width="76" height="64" rx="8"' + STROKE + 'stroke="' + W + '" stroke-width="6"/>' +
-            '<polygon points="44,42 44,66 64,54" fill="' + W + '"/>' +
-            '<rect x="98" y="24" width="32" height="16" rx="4" fill="' + R + '"/>' +
-            '<rect x="98" y="46" width="32" height="16" rx="4" fill="' + R + '"/>' +
-            '<rect x="98" y="68" width="32" height="16" rx="4" fill="' + R + '"/>',
-        premium: '<polygon points="24,78 34,34 56,54 72,26 88,54 110,34 120,78"' + STROKE + 'stroke="' + Y + '" stroke-width="6"/>' +
-            '<line x1="24" y1="88" x2="120" y2="88"' + STROKE + 'stroke="' + W + '" stroke-width="6"/>' +
-            slash(26, 20, 118, 92),
-        shorts: '<rect x="46" y="12" width="52" height="84" rx="12"' + STROKE + 'stroke="' + W + '" stroke-width="6"/>' +
-            '<polygon points="66,42 66,66 86,54" fill="' + R + '"/>' +
+        player: BG +
+            '<rect x="24" y="25" width="96" height="58" rx="12"' + STROKE + 'stroke="' + W + '" stroke-width="7"/>' +
+            '<path d="M38 69 H106"' + STROKE + 'stroke="' + D + '" stroke-width="6"/>' +
+            '<path d="M38 69 H78"' + STROKE + 'stroke="' + R + '" stroke-width="6"/>' +
+            '<circle cx="78" cy="69" r="7" fill="' + W + '"/>',
+        related: BG +
+            '<rect x="24" y="24" width="96" height="58" rx="12"' + STROKE + 'stroke="' + W + '" stroke-width="7"/>' +
+            '<rect x="34" y="54" width="23" height="16" rx="4" fill="' + R + '"/>' +
+            '<rect x="61" y="54" width="23" height="16" rx="4" fill="' + R + '"/>' +
+            '<rect x="88" y="54" width="23" height="16" rx="4" fill="' + R + '"/>',
+        premium: BG +
+            '<polygon points="72,22 106,36 106,62 72,88 38,62 38,36"' + STROKE + 'stroke="' + W + '" stroke-width="7"/>' +
+            '<polygon points="64,43 64,65 84,54" fill="' + R + '"/>',
+        shorts: BG +
+            '<path d="M87 24 C95 29 97 39 90 45 L83 49 L91 53 C98 58 98 69 89 74 L63 87 C55 91 46 86 46 77 C46 71 49 67 54 64 L61 60 L53 56 C46 51 46 40 55 35 L81 22 C83 21 85 22 87 24 Z"' +
+            STROKE + 'stroke="' + W + '" stroke-width="7"/>' +
+            '<polygon points="66,44 66,64 84,54" fill="' + W + '"/>' +
             slash(34, 18, 110, 90),
-        topics: '<rect x="20" y="22" width="44" height="26" rx="6"' + STROKE + 'stroke="' + W + '" stroke-width="6"/>' +
-            '<rect x="80" y="22" width="44" height="26" rx="6"' + STROKE + 'stroke="' + Y + '" stroke-width="6"/>' +
-            '<rect x="20" y="60" width="44" height="26" rx="6"' + STROKE + 'stroke="' + Y + '" stroke-width="6"/>' +
-            '<rect x="80" y="60" width="44" height="26" rx="6"' + STROKE + 'stroke="' + W + '" stroke-width="6"/>',
-        sponsorblock: '<path d="M72 14 L116 30 V56 C116 80 96 94 72 100 C48 94 28 80 28 56 V30 Z"' + STROKE + 'stroke="' + W + '" stroke-width="6"/>' +
-            '<polygon points="56,42 56,68 74,55" fill="' + Y + '"/>' +
-            '<polygon points="74,42 74,68 92,55" fill="' + R + '"/>',
-        ryd: '<path d="M48 22 H92 C98 22 102 26 102 32 V58 C102 64 98 68 92 68 H74 L68 92 C66 96 60 96 58 90 L52 68 H48 V22 Z"' + STROKE + 'stroke="' + W + '" stroke-width="6"/>' +
-            '<rect x="30" y="22" width="14" height="46" rx="4" fill="' + R + '"/>',
-        creator: '<circle cx="72" cy="54" r="44"' + STROKE + 'stroke="' + Y + '" stroke-width="6"/>' +
-            '<polygon points="62,38 62,70 90,54" fill="' + R + '"/>'
+        topics: BG +
+            '<rect x="25" y="25" width="40" height="23" rx="11.5" fill="' + R + '"/>' +
+            '<rect x="75" y="25" width="44" height="23" rx="11.5"' + STROKE + 'stroke="' + W + '" stroke-width="6"/>' +
+            '<rect x="25" y="60" width="44" height="23" rx="11.5"' + STROKE + 'stroke="' + W + '" stroke-width="6"/>' +
+            '<rect x="79" y="60" width="40" height="23" rx="11.5"' + STROKE + 'stroke="' + D + '" stroke-width="6"/>',
+        sponsorblock: BG +
+            '<path d="M72 20 L106 33 V57 C106 75 91 87 72 93 C53 87 38 75 38 57 V33 Z"' + STROKE + 'stroke="' + W + '" stroke-width="7"/>' +
+            '<polygon points="55,44 55,66 73,55" fill="' + R + '"/>' +
+            '<polygon points="73,44 73,66 91,55" fill="' + R + '"/>',
+        ryd: BG +
+            '<path d="M51 32 H87 C92 32 96 36 96 41 V60 C96 63 94 66 91 68 L74 83 C70 86 65 83 66 78 L69 66 H51 C46 66 42 62 42 57 V41 C42 36 46 32 51 32 Z"' +
+            STROKE + 'stroke="' + W + '" stroke-width="7"/>' +
+            '<rect x="96" y="32" width="12" height="34" rx="4" fill="' + R + '"/>',
+        creator: '<rect x="21" y="3" width="102" height="102" rx="51" fill="#212121"/>' +
+            '<circle cx="72" cy="54" r="46"' + STROKE + 'stroke="' + R + '" stroke-width="5"/>' +
+            '<path d="M58 63 H86 L83 45 L72 52 L61 45 Z" fill="' + Y + '"/>' +
+            '<path d="M64 38 L72 29 L80 38" fill="none" stroke="' + W + '" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>' +
+            '<path d="M53 73 H91 M57 81 H87" fill="none" stroke="' + W + '" stroke-width="4" stroke-linecap="round"/>'
     };
-
-    if (typeof youtv.setIcons === "function") {
-        youtv.setIcons({
-            ads: "ads", player: "player", "player.related": "related", "premium-promos": "premium",
-            shorts: "shorts", topics: "topics", sponsorblock: "sponsorblock", "sponsorblock-colors": "sponsorblock", ryd: "ryd"
-        });
-    }
-
-    var hasAdopted = false;
-    try {
-        hasAdopted = typeof document !== "undefined" && Array.isArray(document.adoptedStyleSheets) &&
-            !!window.__farotvIconsSheet && document.adoptedStyleSheets.indexOf(window.__farotvIconsSheet) !== -1;
-    } catch (e) {}
-
-    var hasStyleTag = false;
-    try {
-        hasStyleTag = typeof document !== "undefined" && typeof document.getElementById === "function" &&
-            !!document.getElementById("birdy-icons-style");
-    } catch (e) {}
-
-    if ((hasAdopted || hasStyleTag) && Array.isArray(youtv.iconUrls) && youtv.iconUrls.length) {
-        return;
-    }
 
     function url(name) {
         var isCreator = name === "creator";
@@ -75,33 +91,25 @@
     }
 
     var iconKeys = Object.keys(ICONS);
-    var urls = Array.isArray(youtv.iconUrls) && youtv.iconUrls.length === iconKeys.length ? youtv.iconUrls : null;
-    if (!urls) {
-        urls = [];
-        for (var u = 0; u < iconKeys.length; u++) {
-            urls.push(url(iconKeys[u]));
-        }
-    }
-
+    var urls = [];
     var selectors = [];
     var rules = [];
+
     for (var i = 0; i < iconKeys.length; i++) {
         var name = iconKeys[i];
-        var svgUrl = urls[i];
+        var svgUrl = url(name);
+        urls.push(svgUrl);
         var sel = '[style*="birdy=' + name + '"], [style*="farotv=' + name + '"]';
         selectors.push(sel);
         rules.push(sel + ' { background-image: url("' + svgUrl + '") !important; }');
     }
 
-    var cssText = selectors.join(", ") +
-        " { background-size: contain !important; background-repeat: no-repeat !important; background-position: center !important; background-color: transparent !important; }
-" +
-        rules.join("
-");
+    var baseCss = selectors.join(", ") + " { background-size: contain !important; background-repeat: no-repeat !important; background-position: center !important; background-color: transparent !important; }";
+    var cssText = baseCss + "\n" + rules.join("\n");
 
     var injected = false;
     try {
-        if (typeof CSSStyleSheet === "function" && typeof document !== "undefined" && Array.isArray(document.adoptedStyleSheets)) {
+        if (typeof CSSStyleSheet === "function" && typeof document !== "undefined" && "adoptedStyleSheets" in document) {
             var sheet = new CSSStyleSheet();
             if (typeof sheet.replaceSync === "function") {
                 sheet.replaceSync(cssText);
@@ -113,19 +121,24 @@
                 }
             }
         }
-    } catch (e) {
-        window.__farotvIconsSheet = undefined;
-    }
+    } catch (e) {}
 
-    if (!injected && typeof document !== "undefined" && typeof document.createElement === "function") {
+    if (!injected) {
         try {
-            var root = document.head || document.documentElement;
-            if (root && typeof root.appendChild === "function") {
-                var styleEl = document.createElement("style");
-                styleEl.id = "birdy-icons-style";
-                styleEl.textContent = cssText;
-                root.appendChild(styleEl);
-                injected = true;
+            if (typeof document !== "undefined" && typeof document.createElement === "function") {
+                var styleEl = typeof document.getElementById === "function" ? document.getElementById("birdy-icons-style") : null;
+                if (!styleEl) {
+                    styleEl = document.createElement("style");
+                    styleEl.id = "birdy-icons-style";
+                    var head = document.head || document.documentElement;
+                    if (head && typeof head.appendChild === "function") {
+                        head.appendChild(styleEl);
+                    }
+                }
+                if (styleEl) {
+                    styleEl.textContent = cssText;
+                    injected = true;
+                }
             }
         } catch (e) {}
     }

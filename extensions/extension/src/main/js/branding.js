@@ -1,9 +1,27 @@
-// Branding (Final production build v7 for Smart TV / Cobalt):
+// Branding (Final production build v8 for Smart TV / Cobalt):
 // Replaces the YouTube wordmark (top bar, sign-in screen) with the app's own (BirdyTV by
 // default) and unifies YouTube red accents into Birdy Red.
 // Only active when the "Custom branding" patch set window.__youtvBranding to the app name.
 (function () {
-    if (!window.youtv || !window.__youtvBranding || window.__youtvBrandingDone) return;
+    if (!window.youtv || !window.__youtvBranding) return;
+
+    var hasAdopted = false;
+    try {
+        if (typeof document !== "undefined" && document.adoptedStyleSheets) {
+            for (var s = 0; s < document.adoptedStyleSheets.length; s++) {
+                if (document.adoptedStyleSheets[s] && document.adoptedStyleSheets[s]._birdyOwned) {
+                    hasAdopted = true;
+                    break;
+                }
+            }
+        }
+    } catch (e) {}
+
+    var hasStyleTag = (typeof document !== "undefined" && typeof document.getElementById === "function")
+        ? !!document.getElementById("birdy-branding-logo")
+        : false;
+
+    if (window.__youtvBrandingDone && (hasAdopted || hasStyleTag)) return;
     window.__youtvBrandingDone = true;
 
     var name = String(window.__youtvBranding);
@@ -20,7 +38,7 @@
     // Helper to inject CSS safely in both Cobalt (<style>) and modern Chromium (adoptedStyleSheets)
     function createStyleController(id) {
         try {
-            if (typeof CSSStyleSheet === "function" && typeof document !== "undefined" && Array.isArray(document.adoptedStyleSheets)) {
+            if (typeof CSSStyleSheet === "function" && typeof document !== "undefined" && "adoptedStyleSheets" in document) {
                 var testSheet = new CSSStyleSheet();
                 if (typeof testSheet.replaceSync === "function") {
                     testSheet._birdyOwned = true;
@@ -77,7 +95,6 @@
         '<polygon points="248,198 338,259 248,320" fill="rgba(80,0,10,0.4)"/>' +
         '<polygon points="245,195 335,256 245,317" fill="#FFFFFF"/></g>';
 
-    // The square app icon, for the card that replaces "Obtener YouTube Premium" (see runtime.js).
     var iconUrl = "data:image/svg+xml," + encodeURIComponent(
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">' + MARK + '</svg>');
 
@@ -109,17 +126,12 @@
             ' background-image: url("' + url + '") !important;' +
             " background-size: contain !important;" +
             " background-repeat: no-repeat !important;";
-        logoSheet.update(
-            WORDMARK + " {" + image + " background-position: left center !important;" +
-            " transform: scale(1.2); transform-origin: left center; overflow: visible !important; }
-" +
-            "ytlr-logo-entity ytlr-thumbnail-details, ytlr-logo-entity " + WORDMARK + " {" + image +
-            " background-position: right center !important; transform: none; }
-" +
-            '[style*="yt_logo_premium_landing_page"], [style*="farotv=brand"] { background-image: url("' + iconUrl + '") !important;' +
-            " background-size: contain !important; background-repeat: no-repeat !important;" +
-            " background-position: center !important; background-color: transparent !important; }"
-        );
+        var logoRules = [
+            WORDMARK + " {" + image + " background-position: left center !important; transform: scale(1.2); transform-origin: left center; overflow: visible !important; }",
+            "ytlr-logo-entity ytlr-thumbnail-details, ytlr-logo-entity " + WORDMARK + " {" + image + " background-position: right center !important; transform: none; }",
+            '[style*="yt_logo_premium_landing_page"], [style*="farotv=brand"] { background-image: url("' + iconUrl + '") !important; background-size: contain !important; background-repeat: no-repeat !important; background-position: center !important; background-color: transparent !important; }'
+        ];
+        logoSheet.update(logoRules.join("\n"));
         youtv.report("branding: " + name);
     } catch (e) {
         youtv.report("branding failed: " + e);
@@ -214,8 +226,7 @@
         if (accentRules.length !== rulesBeforeScan) {
             rulesBeforeScan = accentRules.length;
             try {
-                accentSheet.update(accentRules.join("
-"));
+                accentSheet.update(accentRules.join("\n"));
                 if (document.styleSheets) lastSheetCount = document.styleSheets.length;
                 youtv.report("branding: " + accentRules.length + " red rule(s) recoloured");
             } catch (e) {
@@ -306,7 +317,7 @@
         if (headTarget) {
             headObserver.observe(headTarget, { childList: true, subtree: true, characterData: true });
         }
-    } else if (typeof setInterval === "function") {
+    } else {
         setInterval(function () {
             if (typeof document !== "undefined" && document.hidden) return;
             recolor(false);
