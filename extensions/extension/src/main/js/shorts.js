@@ -97,6 +97,7 @@
             }
         }
     }
+
     youtv.feature({
         id: "shorts",
         nameKey: "feature.shorts.name",
@@ -114,7 +115,7 @@
         id: "shorts-everywhere",
         nameKey: "shorts.everywhere.title",
         summaryKey: "shorts.everywhere.summary",
-        defaultEnabled: true,
+        defaultEnabled: false,
         afterTree: function (response, removed) {
             if (removed > 0) pruneEmptyShortsShelves(response, 0);
         },
@@ -148,6 +149,7 @@
             return false;
         }
     }
+
     if (typeof document !== "undefined" && typeof window !== "undefined") {
         var lastUserKeyAt = 0;
         var lastAdvanceAt = 0;
@@ -222,9 +224,9 @@
                     return true;
                 }
                 var href = (location.href || "") + " " + (location.hash || "");
-                if (/\/shorts\b|reelWatchEndpoint|isShorts|\breel\b/i.test(href)) return true;
+                if (/\/shorts|reelWatchEndpoint|isShorts|reel/i.test(href)) return true;
 
-                var isWatchUrl = /\/watch\b|[?&#]v=/.test(href);
+                var isWatchUrl = /\/watch|[?&#]v=/.test(href);
                 if (video && hasShortsAncestor(video)) return true;
                 if (isWatchUrl) return false;
 
@@ -293,6 +295,7 @@
             }
             return best || vids[0];
         }
+
         function fireDownKey() {
             inSyntheticDown = true;
             try {

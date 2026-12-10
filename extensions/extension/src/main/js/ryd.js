@@ -1,46 +1,26 @@
-// Return YouTube Dislike: shows an estimated dislike count on the dislike button, with data
-// from https://returnyoutubedislike.com (returnyoutubedislikeapi.com).
+// Return YouTube Dislike counts for the TV watch transport bar and Shorts overlay.
 (function () {
-    if (!window.youtv || !youtv.request) return;
+    if (!window.youtv) return;
 
     var API_BASE = "https://returnyoutubedislikeapi.com";
     var API_PATH = "/votes?videoId=";
-
-    var cache = new Map(); // videoId -> { dislikes, expires }; bounded to long TV sessions.
-    var inFlight = new Map(); // videoId -> Array<target>
-    var CACHE_LIMIT = 100;
     var CACHE_TTL = 10 * 60 * 1000;
     var NEGATIVE_TTL = 2 * 60 * 1000;
+    var CACHE_LIMIT = 100;
+
+    var cache = new Map();
+    var inFlight = new Map();
     var numberFormatter = null;
     var formatterLocale = null;
     var compactSupported = null;
-    var VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
-    var hasOwn = Object.prototype.hasOwnProperty;
-    var isArray = Array.isArray;
-
-    var SKIP_WALK_KEYS = {
-        trackingParams: true,
-        loggingDirectives: true,
-        thumbnails: true,
-        accessibility: true,
-        menu: true
-    };
-
-    function putCache(id, dislikes, ttl) {
-        cache.delete(id);
-        if (cache.size >= CACHE_LIMIT) {
-            cache.delete(cache.keys().next().value);
-        }
-        cache.set(id, { dislikes: dislikes, expires: Date.now() + ttl });
-    }
 
     function compact(n) {
         try {
             var language = youtv.locale();
             if (compactSupported !== false && (!numberFormatter || formatterLocale !== language)) {
                 var fmt = new Intl.NumberFormat(language, { notation: "compact", maximumFractionDigits: 1 });
-                // Verify Cobalt actually supports compact notation instead of returning full numbers
-                if (fmt.format(1500000).length >= 6) {
+                var sample = fmt.format(1500);
+                if (sample === "1500" || sample === "1,500") {
                     compactSupported = false;
                 } else {
                     compactSupported = true;
@@ -60,8 +40,11 @@
         return String(n);
     }
 
-    function text(value, label) {
-        return { simpleText: value, accessibility: { accessibilityData: { label: label } } };
+    function text(value, accessibilityLabel) {
+        return {
+            simpleText: value,
+            accessibility: { accessibilityData: { label: accessibilityLabel } }
+        };
     }
 
     function apply(target, dislikes) {
@@ -84,53 +67,66 @@
         }
     }
 
-    function findLikeButtons(node, depth, out) {
-        if (!node || typeof node !== "object" || depth > 36) return out;
+    var SKIP_WALK_KEYS = {
+        trackingParams: true,
+        loggingDirectives: true,
+        thumbnails: true,
+        accessibility: true,
+        responseContext: true
+    };
 
-        if (isArray(node)) {
+    function findLikeButtons(node, buttons, depth) {
+        if (!node || typeof node !== "object" || depth > 36) return;
+        if (Array.isArray(node)) {
             for (var i = 0; i < node.length; i++) {
-                var el = node[i];
-                if (el && typeof el === "object") findLikeButtons(el, depth + 1, out);
+                findLikeButtons(node[i], buttons, depth + 1);
             }
-            return out;
+            return;
         }
-
-        // Standard likeButtonRenderer (holds dislikeCountText in YouTube TV)
-        var lbr = node.likeButtonRenderer;
-        if (lbr && lbr.target && typeof lbr.target.videoId === "string" && VIDEO_ID_RE.test(lbr.target.videoId)) {
-            out.push({
-                videoId: lbr.target.videoId,
-                hidden: !!lbr.hideDislikeButton,
-                likeRenderer: lbr,
-                dislikeRenderer: node.dislikeButtonRenderer || null
-            });
-            return out;
-        }
-
-        // Segmented like/dislike wrapper (Shorts & newer Leanback layouts)
-        var seg = node.segmentedLikeDislikeButtonRenderer;
-        if (seg && typeof seg === "object") {
-            var segLike = seg.likeButton && seg.likeButton.likeButtonRenderer;
-            var segDislike = seg.dislikeButton && seg.dislikeButton.dislikeButtonRenderer;
-            var segId = (segLike && segLike.target && segLike.target.videoId) ||
-                (segDislike && segDislike.target && segDislike.target.videoId);
-            if (typeof segId === "string" && VIDEO_ID_RE.test(segId)) {
-                out.push({
+        if (node.segmentedLikeDislikeButtonRenderer) {
+            var seg = node.segmentedLikeDislikeButtonRenderer;
+            var likeBtn = seg.likeButton && seg.likeButton.likeButtonRenderer;
+            var dislikeBtn = seg.dislikeButton && seg.dislikeButton.dislikeButtonRenderer;
+            var segId = (likeBtn && likeBtn.target && likeBtn.target.videoId) ||
+                (dislikeBtn && dislikeBtn.target && dislikeBtn.target.videoId);
+            if (typeof segId === "string" && segId.length === 11) {
+                buttons.push({
                     videoId: segId,
-                    hidden: !!(segLike && segLike.hideDislikeButton),
-                    likeRenderer: segLike || null,
-                    dislikeRenderer: segDislike || null
+                    likeRenderer: likeBtn || null,
+                    dislikeRenderer: dislikeBtn || null,
+                    hidden: !!(likeBtn && likeBtn.hideDislikeCount)
                 });
-                return out;
+                return;
             }
         }
-
-        for (var key in node) {
-            if (SKIP_WALK_KEYS[key] || !hasOwn.call(node, key)) continue;
-            var child = node[key];
-            if (child && typeof child === "object") findLikeButtons(child, depth + 1, out);
+        if (node.likeButtonRenderer) {
+            var lb = node.likeButtonRenderer;
+            var id = lb.target && lb.target.videoId;
+            if (typeof id === "string" && id.length === 11) {
+                buttons.push({
+                    videoId: id,
+                    likeRenderer: lb,
+                    dislikeRenderer: null,
+                    hidden: !!lb.hideDislikeCount
+                });
+                return;
+            }
         }
-        return out;
+        for (var key in node) {
+            if (SKIP_WALK_KEYS[key] || !Object.prototype.hasOwnProperty.call(node, key)) continue;
+            var child = node[key];
+            if (child && typeof child === "object") {
+                findLikeButtons(child, buttons, depth + 1);
+            }
+        }
+    }
+
+    function putCache(id, dislikes, ttl) {
+        cache.delete(id);
+        if (cache.size >= CACHE_LIMIT) {
+            cache.delete(cache.keys().next().value);
+        }
+        cache.set(id, { dislikes: dislikes, expires: Date.now() + ttl });
     }
 
     youtv.feature({
@@ -139,16 +135,10 @@
         summaryKey: "feature.ryd.summary",
         defaultEnabled: true,
         onResponse: function (response, settings, text) {
-            if (!response.transportControls && !response.contents && !response.frameworkUpdates &&
-                !response.playerOverlays && !response.onResponseReceivedActions && !response.onResponseReceivedEndpoints) {
-                return;
-            }
             if (!youtv.mentions(text, ["likeButtonRenderer", "segmentedLikeDislikeButtonRenderer"])) return;
-
-            var controls = response.transportControls && response.transportControls.transportControlsRenderer;
-            var buttons = controls
-                ? findLikeButtons([controls.promotedActions, controls.engagementActions, controls.settingActions], 0, [])
-                : findLikeButtons(response, 0, []);
+            var buttons = [];
+            findLikeButtons(response, buttons, 0);
+            if (!buttons.length) return;
 
             var now = Date.now();
             for (var i = 0; i < buttons.length; i++) {

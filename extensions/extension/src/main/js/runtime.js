@@ -1,5 +1,5 @@
 // YouTV runtime: loaded first into https://youtube.com, on every page load.
-// Feature scripts (the other .js files) register themselves with youtv.feature().
+// Feature scripts (the other .js) register themselves with youtv.feature().
 //
 // Based on the runtime core of DylanDuff/utv-runtime (MIT License, Copyright (c) 2026 Dylan Duff):
 // JSON.parse hook for InnerTube responses and settings registered as YouTube client settings.
@@ -526,7 +526,7 @@
 
         var rawArg = arguments[0];
         var text = typeof rawArg === "string" ? rawArg : "";
-        if (text && text.length < 40) return result;
+        if (!profiling && text && text.length < 40) return result;
         if (!features.length && text && text.indexOf("settingCategoryCollectionRenderer") === -1) return result;
 
         var parsedAt = profiling ? clock() : 0;

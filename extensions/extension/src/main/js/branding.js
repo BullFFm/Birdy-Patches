@@ -1,4 +1,4 @@
-// Branding (Final production build v6 for Smart TV / Cobalt):
+// Branding (Final production build v7 for Smart TV / Cobalt):
 // Replaces the YouTube wordmark (top bar, sign-in screen) with the app's own (BirdyTV by
 // default) and unifies YouTube red accents into Birdy Red.
 // Only active when the "Custom branding" patch set window.__youtvBranding to the app name.
@@ -20,7 +20,7 @@
     // Helper to inject CSS safely in both Cobalt (<style>) and modern Chromium (adoptedStyleSheets)
     function createStyleController(id) {
         try {
-            if (typeof CSSStyleSheet === "function" && typeof document !== "undefined" && "adoptedStyleSheets" in document) {
+            if (typeof CSSStyleSheet === "function" && typeof document !== "undefined" && Array.isArray(document.adoptedStyleSheets)) {
                 var testSheet = new CSSStyleSheet();
                 if (typeof testSheet.replaceSync === "function") {
                     testSheet._birdyOwned = true;
@@ -44,7 +44,7 @@
                 var root = document.head || document.documentElement;
                 if (!root) return;
                 if (!styleEl) {
-                    styleEl = document.getElementById(id);
+                    styleEl = typeof document.getElementById === "function" ? document.getElementById(id) : null;
                     if (!styleEl) {
                         styleEl = document.createElement("style");
                         styleEl.id = id;
@@ -82,7 +82,6 @@
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">' + MARK + '</svg>');
 
     var width = 64 + Math.round(name.length * 24);
-    // Single root <svg> using <g transform> instead of nested <svg> for reliable Cobalt SVG rendering
     var svg =
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + width + ' 56">' +
         '<g transform="translate(0, 2) scale(0.1015625)">' + MARK + '</g>' +
@@ -92,9 +91,7 @@
         '</text></svg>';
     var url = "data:image/svg+xml," + encodeURIComponent(svg);
 
-    // ---- accent colour ------------------------------------------------------------------------
-    // YouTube TV's red accent is maintained and unified into Birdy Red.
-    var RED = /rgba?\(\s*225\s*,\s*0\s*,\s*45(?:\s*,\s*(?:\d*\.\d+|\d+))?\s*\)|rgb\(\s*255\s*,\s*0\s*,\s*(?:51|0)\s*\)|rgb\(\s*255\s*,\s*39\s*,\s*145\s*\)|#ff0033\b|#f03\b|#ff0000\b|#f00\b|#ff2791\b/gi;
+    var RED = /rgba?\(\s*225\s*,\s*0\s*,\s*45(?:\s*,\s*(?:\d*\.\d+|\d+))?\s*\)|rgb\(\s*255\s*,\s*0\s*,\s*(?:51|0)\s*\)|rgb\(\s*255\s*,\s*39\s*,\s*145\s*\)|#ff0033|#f03|#ff0000|#f00|#ff2791/gi;
     function redAccent(value) {
         return value.replace(RED, function (m) {
             if (/39\s*,\s*145|2791/i.test(m)) return "#FF3741";
@@ -103,7 +100,6 @@
         });
     }
 
-    // Initialize both style controllers before scanning stylesheets
     var accentSheet = createStyleController("birdy-branding-accent");
     var logoSheet = createStyleController("birdy-branding-logo");
 
@@ -115,9 +111,11 @@
             " background-repeat: no-repeat !important;";
         logoSheet.update(
             WORDMARK + " {" + image + " background-position: left center !important;" +
-            " transform: scale(1.2); transform-origin: left center; overflow: visible !important; }\n" +
+            " transform: scale(1.2); transform-origin: left center; overflow: visible !important; }
+" +
             "ytlr-logo-entity ytlr-thumbnail-details, ytlr-logo-entity " + WORDMARK + " {" + image +
-            " background-position: right center !important; transform: none; }\n" +
+            " background-position: right center !important; transform: none; }
+" +
             '[style*="yt_logo_premium_landing_page"], [style*="farotv=brand"] { background-image: url("' + iconUrl + '") !important;' +
             " background-size: contain !important; background-repeat: no-repeat !important;" +
             " background-position: center !important; background-color: transparent !important; }"
@@ -216,7 +214,8 @@
         if (accentRules.length !== rulesBeforeScan) {
             rulesBeforeScan = accentRules.length;
             try {
-                accentSheet.update(accentRules.join("\n"));
+                accentSheet.update(accentRules.join("
+"));
                 if (document.styleSheets) lastSheetCount = document.styleSheets.length;
                 youtv.report("branding: " + accentRules.length + " red rule(s) recoloured");
             } catch (e) {
@@ -307,12 +306,10 @@
         if (headTarget) {
             headObserver.observe(headTarget, { childList: true, subtree: true, characterData: true });
         }
-    } else {
-        var checks = 0;
-        var recolorTimer = setInterval(function () {
+    } else if (typeof setInterval === "function") {
+        setInterval(function () {
             if (typeof document !== "undefined" && document.hidden) return;
-            recolor(true);
-            if (++checks > 45) clearInterval(recolorTimer);
-        }, 3000);
+            recolor(false);
+        }, 2000);
     }
 })();

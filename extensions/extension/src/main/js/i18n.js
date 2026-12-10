@@ -1,8 +1,9 @@
-// Shared offline catalogs are embedded by Gradle from src/main/locales/*.json.
+// Localized interface strings for BirdyTV / FaroTV settings, notices and dialogs.
 (function () {
     if (window.farotvI18n) return;
+
     var hasOwn = Object.prototype.hasOwnProperty;
-    var RTL_RE = /^(ar|he|iw|fa|ur)(-|$)/;
+    var RTL_RE = /^(ar|fa|he|iw|ps|sd|ug|ur|yi)(-|$)/i;
     var TOKEN_RE = /\{([A-Za-z0-9_]+)\}/g;
 
     var sourceCatalogs = null;
@@ -12,17 +13,11 @@
 
     var listeners = [];
     var lastLanguage = null;
-    var cachedLocale = null;
-    var cachedIsAuthoritative = false;
-    var cachedDir = "ltr";
-    var lastProbeAt = 0;
 
     function ensureCatalogsIndexed() {
         var current = window.__farotvTranslations;
         if (!current || current === sourceCatalogs) return;
         sourceCatalogs = current;
-        cachedLocale = null;
-        cachedIsAuthoritative = false;
         normalizedCatalogs = Object.create(null);
         baseCatalogs = Object.create(null);
 
@@ -41,7 +36,6 @@
     ensureCatalogsIndexed();
 
     function configuredLanguage() {
-        // User preference in Birdy Settings overrides YouTube/system language
         try {
             var saved = localStorage.getItem("yt.leanback.default::YOUTV_LANGUAGE");
             if (saved !== null && saved !== "") {
@@ -50,30 +44,27 @@
                     var parsed = JSON.parse(saved);
                     l = (typeof parsed === "string" ? parsed : (parsed && parsed.data));
                 } catch (parseErr) {
-                    // Fallback if stored as a plain unquoted string
                     l = String(saved).replace(/^["']+|["']+$/g, "").trim();
                 }
-                if (l && l !== "auto") return { lang: l, authoritative: true };
+                if (l && l !== "auto") return l;
             }
         } catch (ignored) {}
 
-        // YouTube's explicit UI language takes precedence over the device/browser language.
         try {
             if (window.ytcfg && typeof window.ytcfg.get === "function") {
                 var hl = window.ytcfg.get("HL");
-                if (hl) return { lang: hl, authoritative: true };
+                if (hl) return hl;
                 var context = window.ytcfg.get("INNERTUBE_CONTEXT");
                 if (context && context.client && context.client.hl) {
-                    return { lang: context.client.hl, authoritative: true };
+                    return context.client.hl;
                 }
             }
         } catch (ignored) {}
 
         var html = typeof document !== "undefined" ? document.documentElement : null;
-        if (html && html.lang) return { lang: html.lang, authoritative: true };
+        if (html && html.lang) return html.lang;
 
-        var navLang = (typeof navigator !== "undefined" && navigator.language) || "en";
-        return { lang: navLang, authoritative: false };
+        return (typeof navigator !== "undefined" && navigator.language) || "en";
     }
 
     function resolveCatalogLocale(requested) {
@@ -85,21 +76,10 @@
         return "en";
     }
 
-    function locale(forceRefresh) {
+    function locale() {
         ensureCatalogsIndexed();
-        var now = Date.now();
-        if (!forceRefresh && cachedLocale !== null && (cachedIsAuthoritative || now - lastProbeAt < 250)) {
-            return cachedLocale;
-        }
-        lastProbeAt = now;
-
-        var detected = configuredLanguage();
-        var requested = String(detected.lang).toLowerCase().replace(/_/g, "-");
+        var requested = String(configuredLanguage()).toLowerCase().replace(/_/g, "-");
         var language = resolveCatalogLocale(requested);
-
-        cachedLocale = language;
-        cachedIsAuthoritative = detected.authoritative;
-        cachedDir = RTL_RE.test(language) ? "rtl" : "ltr";
 
         if (lastLanguage !== language) {
             lastLanguage = language;
@@ -111,7 +91,7 @@
     }
 
     function t(key, values) {
-        var lang = locale(false);
+        var lang = locale();
         var selected = normalizedCatalogs[lang] || fallbackCatalog;
         var value = hasOwn.call(selected, key) ? selected[key] : fallbackCatalog[key];
         if (typeof value !== "string") return key;
@@ -123,35 +103,32 @@
         });
     }
 
+    function direction(language) {
+        var current = language || locale();
+        return RTL_RE.test(current) ? "rtl" : "ltr";
+    }
+
+    function setLanguage(language) {
+        try {
+            if (!language || language === "auto") {
+                localStorage.setItem("yt.leanback.default::YOUTV_LANGUAGE", JSON.stringify({ data: "auto" }));
+            } else {
+                localStorage.setItem("yt.leanback.default::YOUTV_LANGUAGE", JSON.stringify({ data: String(language) }));
+            }
+        } catch (ignored) {}
+        return locale();
+    }
+
     window.farotvI18n = {
         t: t,
-        locale: function () { return locale(false); },
-        refresh: function () {
-            cachedLocale = null;
-            cachedIsAuthoritative = false;
-            return locale(true);
-        },
-        direction: function () {
-            locale(false);
-            return cachedDir;
-        },
+        locale: locale,
+        direction: direction,
+        setLanguage: setLanguage,
+        refresh: locale,
         onChange: function (callback) {
             if (typeof callback === "function" && listeners.indexOf(callback) === -1) {
                 listeners.push(callback);
             }
-            var current = locale(false);
-            if (typeof callback === "function") {
-                try { callback(current); } catch (e) {}
-            }
-        },
-        setLanguage: function (lang) {
-            try {
-                localStorage.setItem("yt.leanback.default::YOUTV_LANGUAGE", JSON.stringify(String(lang)));
-            } catch (e) {}
-            lastLanguage = null;
-            cachedLocale = null;
-            cachedIsAuthoritative = false;
-            locale(true);
         }
     };
 })();
