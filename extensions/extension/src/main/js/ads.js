@@ -1,10 +1,12 @@
-// Block ads:
+// Block ads (Final production build v8 for Smart TV / Cobalt):
 // - video ads: remove the ad schedule from player responses before the player reads it;
 // - sponsored tiles in feeds ("Patrocinado"): remove ad slot items from every list.
 // Based on utv-runtime's "adblock" patch (MIT License, Copyright (c) 2026 Dylan Duff) and
 // ysamjo/morphe-patches (GPLv3).
 (function () {
     if (!window.youtv) return;
+
+    var hasOwn = Object.prototype.hasOwnProperty;
 
     var AD_KEYS = ["adPlacements", "adSlots", "playerAds", "adBreakHeartbeatParams", "adSafetyReason"];
 
@@ -30,6 +32,14 @@
         AD_ITEM_MAP[AD_ITEM_KEYS[k]] = true;
     }
 
+    var SAFE_CARD_KEYS = {
+        tileRenderer: true,
+        gridVideoRenderer: true,
+        videoRenderer: true,
+        compactVideoRenderer: true,
+        lockupViewModel: true
+    };
+
     var SKIP_WALK_KEYS = {
         trackingParams: true,
         loggingDirectives: true,
@@ -39,7 +49,6 @@
         accessibility: true
     };
 
-    // Streamlined CSS for Cobalt's style matcher
     var QR_AD_CSS =
         "ytlr-ad-overlay-renderer, ytlr-ad-player-overlay-renderer, ytlr-companion-ad-renderer, " +
         "ytlr-action-companion-ad-renderer, ytlr-pause-ad-renderer, ytlr-qr-code-ad-renderer, " +
@@ -47,7 +56,7 @@
         "ytlr-shorts-ad-overlay-renderer, ytlr-reel-ad-overlay-renderer, " +
         "ytlr-invideo-overlay-ad-renderer, ytlr-shopping-overlay-renderer, ytlr-product-overlay-renderer, " +
         "ytlr-shopping-timely-shelf-renderer, ytlr-product-list-renderer, ytlr-merchandise-shelf-renderer, " +
-        "[class*='qr-code-ad'], [class*='ad-qr'], [class*='pause-ad'], [class*='shopping-qr'], [class*='product-qr'], " +
+        "[class*='ad-qr'], [class*='pause-ad'], [class*='shopping-qr'], [class*='product-qr'], " +
         "[class*='timely-shelf'], [idomkey*='qr-ad'], [idomkey*='ad-qr'], [idomkey*='pause-ad'], " +
         "ytlr-watch-default ytlr-qr-code-renderer, ytlr-player-overlay ytlr-qr-code-renderer, " +
         "ytlr-shorts-page ytlr-qr-code-renderer, ytlr-reel-player-overlay-renderer ytlr-qr-code-renderer, " +
@@ -58,13 +67,7 @@
         "ytlr-shorts-page [class*='qr-code'], ytlr-shorts-page [class*='qrcode'], ytlr-shorts-page [idomkey*='qr'], " +
         "ytlr-reel-player-overlay-renderer [class*='qr-code'], ytlr-reel-player-overlay-renderer [class*='qrcode'], " +
         "ytlr-shorts-player-overlay-renderer [class*='qr-code'], ytlr-shorts-player-overlay-renderer [class*='qrcode'], " +
-        "ytlr-watch-default [data-birdy-qr-hidden='1'], " +
-        "ytlr-player-overlay [data-birdy-qr-hidden='1'], " +
-        "ytlr-shorts-page [data-birdy-qr-hidden='1'], " +
-        "ytlr-reel-player-overlay-renderer [data-birdy-qr-hidden='1'], " +
-        "ytlr-shorts-player-overlay-renderer [data-birdy-qr-hidden='1'], " +
-        "ytlr-reel-video-renderer [data-birdy-qr-hidden='1'], " +
-        "ytlr-shorts-player [data-birdy-qr-hidden='1'] { display: none !important; }";
+        "[data-birdy-qr-hidden='1'] { display: none !important; }";
 
     var qrAdStyleEl = null;
     var lastQrAdCssState = null;
@@ -92,7 +95,7 @@
         var hit = false;
         for (var i = 0; i < AD_KEYS.length; i++) {
             var key = AD_KEYS[i];
-            if (key in value) {
+            if (value[key] !== undefined) {
                 delete value[key];
                 hit = true;
             }
@@ -108,7 +111,7 @@
     var lastMembersFlagCheck = 0;
     function refreshMembersOnlyFlag() {
         var now = Date.now();
-        if (now - lastMembersFlagCheck < 3000) return;
+        if (now - lastMembersFlagCheck < 5000) return;
         lastMembersFlagCheck = now;
         try {
             var raw = localStorage.getItem("yt.leanback.default::YOUTV_MEMBERS_ONLY");
@@ -123,7 +126,7 @@
     }
 
     function hasMembersOnlyBadge(node, depth) {
-        if (!node || typeof node !== "object" || depth > 5) return false;
+        if (!node || typeof node !== "object" || depth > 8) return false;
         if (node.style === "BADGE_STYLE_TYPE_MEMBERS_ONLY" ||
             node.badgeStyle === "BADGE_STYLE_TYPE_MEMBERS_ONLY") {
             return true;
@@ -135,10 +138,8 @@
             }
             return false;
         }
-        var keys = Object.keys(node);
-        for (var k = 0; k < keys.length; k++) {
-            var key = keys[k];
-            if (SKIP_WALK_KEYS[key]) continue;
+        for (var key in node) {
+            if (!hasOwn.call(node, key) || SKIP_WALK_KEYS[key]) continue;
             var child = node[key];
             if (child && typeof child === "object") {
                 if (hasMembersOnlyBadge(child, depth + 1)) return true;
@@ -201,10 +202,8 @@
             if (w !== node.length) node.length = w;
             return;
         }
-        var keys = Object.keys(node);
-        for (var k = 0; k < keys.length; k++) {
-            var key = keys[k];
-            if (SKIP_WALK_KEYS[key]) continue;
+        for (var key in node) {
+            if (!hasOwn.call(node, key) || SKIP_WALK_KEYS[key]) continue;
             var child = node[key];
             if (child && typeof child === "object") {
                 pruneEmptyShelves(child, depth + 1);
@@ -216,9 +215,10 @@
         if (!item || typeof item !== "object" || Array.isArray(item)) return false;
         if (item.isAd === true) return true;
 
-        var keys = Object.keys(item);
-        for (var i = 0; i < keys.length; i++) {
-            if (AD_ITEM_MAP[keys[i]] === true) return true;
+        for (var key in item) {
+            if (!hasOwn.call(item, key)) continue;
+            if (AD_ITEM_MAP[key] === true) return true;
+            if (!cachedHideMembersOnly && SAFE_CARD_KEYS[key] === true) return false;
         }
 
         var ep = (item.command && item.command.reelWatchEndpoint) || item.reelWatchEndpoint;
@@ -231,7 +231,17 @@
         return false;
     }
 
-    var TREE_MARKERS = AD_ITEM_KEYS.concat(["BADGE_STYLE_TYPE_MEMBERS_ONLY"]);
+    var TREE_MARKERS = [
+        "adSlotRenderer", "inFeedAdLayoutRenderer", "promotedVideoRenderer",
+        "compactPromotedVideoRenderer", "promotedSparklesWebRenderer", "promotedSparklesTextSearchRenderer",
+        "reelAdRenderer", "shortsAdRenderer", "shortsAdsRenderer", "adPlacementRenderer",
+        "reelPlayerAdOverlayRenderer", "REEL_PLAYER_OVERLAY_STYLE_AD", "actionCompanionAdRenderer",
+        "companionAdRenderer", "displayAdRenderer", "adPlayerOverlayRenderer", "invideoOverlayAdRenderer",
+        "adActionInterstitialRenderer", "bannerPromoRenderer", "statementBannerRenderer",
+        "qrCodeAdRenderer", "qrCodeBannerRenderer", "shortsQrCodeRenderer", "reelQrCodeRenderer",
+        "pauseAdRenderer", "shoppingOverlayRenderer", "shoppingTimelyShelfRenderer",
+        "merchandiseShelfRenderer", "sponsoredProductRenderer", "BADGE_STYLE_TYPE_MEMBERS_ONLY"
+    ];
 
     var adsFeature = youtv.feature({
         id: "ads",
@@ -244,7 +254,7 @@
             if (stripAds(response)) youtv.report("ads: removed ad schedule");
         },
         afterTree: function (response, removed) {
-            if (removed > 0 && cachedHideMembersOnly) {
+            if (removed > 0) {
                 pruneEmptyShelves(response, 0);
             }
         },
@@ -262,8 +272,8 @@
 
     if (typeof document !== "undefined") {
         var SPONSORED_RE = /^(Sponsored|Ad|Anuncio|Patrocinado|إعلان|ممول|مُموَّل|Реклама|Спонсор|Спонсировано)$/i;
-        var QR_ATTR_RE = /qr[_-]?code|qrcode|chart\.googleapis|shopping|pause[_-]?ad|companion[_-]?ad|timely[_-]?shelf/i;
-        var QR_TEXT_RE = /↗|scan|qr/i;
+        var QR_ATTR_RE = /qr[_-]?code|chart\.googleapis|shopping|pause[_-]?ad|companion[_-]?ad|timely[_-]?shelf/i;
+        var QR_TEXT_RE = /↗| scan | qr /i;
 
         var IGNORE_ANCESTORS =
             "#birdy-yt-settings-screen, #birdy-browse-overlay, #birdy-speed-drawer, #birdy-clock-overlay, #birdy-quick-nav-bar, " +
@@ -286,6 +296,20 @@
         var WATCH_SCOPE_SELECTOR = "ytlr-watch-default, ytlr-player-overlay";
         var lastSkipAt = 0;
         var hadHiddenQr = false;
+        var checkedSafeNodes = typeof WeakSet === "function" ? new WeakSet() : null;
+
+        var proto = typeof Element !== "undefined" ? Element.prototype : null;
+        var nativeMatches = proto && (proto.matches || proto.webkitMatchesSelector || proto.msMatchesSelector);
+        function matchesSelector(el, selector) {
+            return !!(el && nativeMatches && nativeMatches.call(el, selector));
+        }
+
+        var cachedVw = window.innerWidth || 1920;
+        var cachedVh = window.innerHeight || 1080;
+        window.addEventListener("resize", function () {
+            cachedVw = window.innerWidth || 1920;
+            cachedVh = window.innerHeight || 1080;
+        });
 
         var cachedKeyDown = null;
         var cachedKeyUp = null;
@@ -311,6 +335,9 @@
         }
 
         function clearRecycledQrMarks() {
+            if (typeof WeakSet === "function") {
+                checkedSafeNodes = new WeakSet();
+            }
             if (!hadHiddenQr) return;
             try {
                 var marked = document.querySelectorAll("[data-birdy-qr-hidden]");
@@ -330,12 +357,9 @@
             var candidates = document.querySelectorAll(SHORTS_OVERLAY_SELECTOR);
             var len = candidates.length;
             if (!len) return null;
-            if (len === 1) return candidates[0];
 
-            var vw = window.innerWidth || 1920;
-            var vh = window.innerHeight || 1080;
-            var minTop = -vh * 0.25, maxTop = vh * 0.75;
-            var minLeft = -vw * 0.25, maxLeft = vw * 0.75;
+            var minTop = -cachedVh * 0.25, maxTop = cachedVh * 0.75;
+            var minLeft = -cachedVw * 0.25, maxLeft = cachedVw * 0.75;
 
             for (var i = 0; i < len; i++) {
                 var el = candidates[i];
@@ -346,27 +370,23 @@
                     return el;
                 }
             }
-            return candidates[0];
+            return len === 1 ? candidates[0] : null;
+        }
+
+        function checkTagTexts(root, tagName) {
+            var nodes = root.getElementsByTagName(tagName);
+            var max = nodes.length < 30 ? nodes.length : 30;
+            for (var i = 0; i < max; i++) {
+                var t = (nodes[i].textContent || "").trim();
+                if (t.length > 0 && t.length <= 20 && SPONSORED_RE.test(t)) return true;
+            }
+            return false;
         }
 
         function hasShortsAdBadge(root) {
             if (!root) return false;
             if (root.querySelector(SHORTS_AD_BADGE_SELECTOR)) return true;
-
-            var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null, false);
-            var node;
-            var checked = 0;
-            while ((node = walker.nextNode()) && checked < 50) {
-                var t = node.nodeValue;
-                if (t) {
-                    t = t.trim();
-                    if (t.length > 0 && t.length <= 20) {
-                        checked++;
-                        if (SPONSORED_RE.test(t)) return true;
-                    }
-                }
-            }
-            return false;
+            return checkTagTexts(root, "yt-formatted-string") || checkTagTexts(root, "span");
         }
 
         function hideQrCards(scopeRoot, isShort) {
@@ -376,68 +396,112 @@
                 var len = candidates.length;
                 if (!len) return;
 
-                var vw = window.innerWidth || 1920;
-                var vh = window.innerHeight || 1080;
-                var maxLeftRight = vw * 0.34;
-                var maxCardW = vw * (isShort ? 0.36 : 0.42);
-                var maxCardH = vh * 0.65;
+                var maxLeftRight = cachedVw * 0.34;
+                var maxCardW = cachedVw * (isShort ? 0.36 : 0.42);
+                var maxCardH = cachedVh * 0.65;
                 var maxSteps = isShort ? 8 : 6;
 
                 for (var i = 0; i < len; i++) {
                     var el = candidates[i];
                     if (!el || el.hasAttribute("data-birdy-qr-hidden")) continue;
-                    if (el.closest && el.closest(IGNORE_ANCESTORS)) continue;
+                    if (!isShort && checkedSafeNodes && checkedSafeNodes.has(el)) continue;
+
+                    if (typeof el.offsetWidth === "number" && el.offsetWidth === 0 && el.offsetHeight === 0) continue;
 
                     var explicitQr = false;
                     if (!isShort) {
                         var tag = el.tagName ? el.tagName.toLowerCase() : "";
-                        var cls = typeof el.className === "string" ? el.className : "";
+                        var cls = typeof el.className === "string"
+                            ? el.className
+                            : (el.className && typeof el.className.baseVal === "string" ? el.className.baseVal : "");
                         var idom = el.getAttribute ? (el.getAttribute("idomkey") || "") : "";
-                        var src = (el.getAttribute ? (el.getAttribute("src") || "") : "") + " " +
-                            (el.style && el.style.backgroundImage ? el.style.backgroundImage : "");
-                        explicitQr = tag.indexOf("qr") !== -1 || QR_ATTR_RE.test(cls + " " + idom + " " + src);
+                        var src = el.getAttribute ? (el.getAttribute("src") || "") : "";
+                        var bg = el.style && el.style.backgroundImage ? el.style.backgroundImage : "";
+
+                        explicitQr = tag.indexOf("qr") !== -1 ||
+                            (cls && QR_ATTR_RE.test(cls)) ||
+                            (idom && QR_ATTR_RE.test(idom)) ||
+                            (src && QR_ATTR_RE.test(src)) ||
+                            (bg && QR_ATTR_RE.test(bg));
 
                         if (!explicitQr) {
                             var parentTxt = el.parentElement ? (el.parentElement.textContent || "").trim() : "";
-                            if (!(parentTxt.length > 0 && parentTxt.length <= 80 && QR_TEXT_RE.test(parentTxt))) continue;
+                            if (!(parentTxt.length > 0 && parentTxt.length <= 80 && QR_TEXT_RE.test(parentTxt))) {
+                                if (checkedSafeNodes && typeof el.offsetWidth === "number" && el.offsetWidth > 0 && el.offsetHeight > 0) {
+                                    checkedSafeNodes.add(el);
+                                }
+                                continue;
+                            }
                         }
                     }
 
+                    if (el.closest && el.closest(IGNORE_ANCESTORS)) {
+                        if (!isShort && checkedSafeNodes) checkedSafeNodes.add(el);
+                        continue;
+                    }
+
                     var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
-                    if (!r || r.width < 80 || r.height < 80 || r.width > maxCardW || r.height > maxCardH) continue;
+                    if (!r || r.width < 80 || r.height < 80 || r.width > maxCardW || r.height > maxCardH) {
+                        if (!isShort && r && r.width > 0 && r.height > 0 && checkedSafeNodes) checkedSafeNodes.add(el);
+                        continue;
+                    }
 
                     if (isShort) {
                         if (r.right > maxLeftRight || r.left < -10) continue;
                     } else if (!explicitQr) {
                         var isSquare = Math.abs(r.width - r.height) <= 28 && r.width >= 90 && r.width <= 380;
-                        if (!isSquare) continue;
+                        if (!isSquare) {
+                            if (checkedSafeNodes) checkedSafeNodes.add(el);
+                            continue;
+                        }
+                    }
+
+                    var chain = [el];
+                    var curr = el.parentElement;
+                    var steps = 0;
+                    while (curr && curr !== scopeRoot && curr !== document.body && steps < maxSteps) {
+                        if (matchesSelector(curr, IGNORE_ANCESTORS)) break;
+                        chain.push(curr);
+                        curr = curr.parentElement;
+                        steps++;
                     }
 
                     var card = el;
-                    var parent = el.parentElement;
-                    var steps = 0;
-                    while (parent && parent !== scopeRoot && parent !== document.body && steps < maxSteps) {
-                        var pr = parent.getBoundingClientRect ? parent.getBoundingClientRect() : null;
-                        if (!pr || pr.width > maxCardW || pr.height > maxCardH || (isShort && pr.right > maxLeftRight + 30)) break;
-                        card = parent;
-                        parent = parent.parentElement;
-                        steps++;
+                    for (var c = 1; c < chain.length; c++) {
+                        var pNode = chain[c];
+                        var pw = pNode.offsetWidth;
+                        var ph = pNode.offsetHeight;
+                        if (typeof pw === "number") {
+                            if (!pw || !ph || pw > maxCardW || ph > maxCardH) break;
+                            if (isShort) {
+                                var pr = pNode.getBoundingClientRect ? pNode.getBoundingClientRect() : null;
+                                if (!pr || pr.right > maxLeftRight + 30) break;
+                            }
+                        } else {
+                            var svgRect = pNode.getBoundingClientRect ? pNode.getBoundingClientRect() : null;
+                            if (!svgRect || !svgRect.width || !svgRect.height || svgRect.width > maxCardW || svgRect.height > maxCardH || (isShort && svgRect.right > maxLeftRight + 30)) break;
+                        }
+                        card = pNode;
                     }
+
                     card.setAttribute("data-birdy-qr-hidden", "1");
                     hadHiddenQr = true;
                 }
             } catch (e) {}
         }
 
-        function isWatchRoute() {
+        var cachedIsWatch = false;
+        function updateRouteCache() {
             var h = location.hash;
             var p = location.pathname;
-            return (h && (h.indexOf("watch") !== -1 || h.indexOf("WATCH") !== -1)) ||
-                (p && (p.indexOf("watch") !== -1 || p.indexOf("WATCH") !== -1));
+            cachedIsWatch = !!((h && (h.indexOf("watch") !== -1 || h.indexOf("WATCH") !== -1)) ||
+                (p && (p.indexOf("watch") !== -1 || p.indexOf("WATCH") !== -1)));
         }
+        updateRouteCache();
 
         function runDomCleaner() {
             if (document.hidden) return;
+            updateRouteCache();
             var adsOn = !!(adsFeature && adsFeature.enabled());
             syncQrAdCss(adsOn);
             if (!adsOn) {
@@ -450,20 +514,30 @@
                 if (shortsScope) hideQrCards(shortsScope, true);
 
                 var now = Date.now();
-                if (now - lastSkipAt < 1200) return;
+                if (now - lastSkipAt < 650) return;
                 if (shortsScope && hasShortsAdBadge(shortsScope)) {
                     lastSkipAt = now;
                     youtv.report("ads: skipping active Shorts ad");
                     fireDownKey();
-                    var video = document.querySelector("video");
-                    if (video && isFinite(video.duration) && video.duration > 0) {
-                        try { video.currentTime = video.duration; } catch (e2) {}
+                    var video = shortsScope.querySelector("video");
+                    if (!video) {
+                        var videos = document.getElementsByTagName("video");
+                        for (var v = 0; v < videos.length; v++) {
+                            if (!videos[v].paused && videos[v].readyState > 0) {
+                                video = videos[v];
+                                break;
+                            }
+                        }
                     }
+                    if (video && !video.paused) {
+                        try { video.pause(); } catch (e2) {}
+                    }
+                    setTimeout(scheduleDomCleaner, 700);
                 }
                 return;
             }
 
-            if (isWatchRoute()) {
+            if (cachedIsWatch) {
                 var watchScope = document.querySelector(WATCH_SCOPE_SELECTOR);
                 if (watchScope) hideQrCards(watchScope, false);
             } else {
@@ -472,20 +546,45 @@
         }
 
         var domTimer = null;
-        function scheduleDomCleaner() {
+        function scheduleDomCleaner(mutations) {
             if (domTimer || document.hidden) return;
-            if (!isShortsActive() && !isWatchRoute() && !hadHiddenQr) return;
+
+            var adsOn = !!(adsFeature && adsFeature.enabled());
+            if (!adsOn && !lastQrAdCssState && !hadHiddenQr) return;
+
+            if (mutations && mutations.length > 0 && mutations.length <= 15) {
+                var onlyPlayerTick = true;
+                for (var i = mutations.length - 1; i >= 0; i--) {
+                    var rawTarget = mutations[i].target;
+                    var elTarget = rawTarget && (rawTarget.nodeType === 1 ? rawTarget : rawTarget.parentElement);
+                    if (!elTarget || !elTarget.closest || !elTarget.closest("ytlr-progress-bar, ytlr-transport-controls")) {
+                        onlyPlayerTick = false;
+                        break;
+                    }
+                }
+                if (onlyPlayerTick) return;
+            }
+
+            var shorts = isShortsActive();
+            if (adsOn && !shorts && !cachedIsWatch && !hadHiddenQr) return;
 
             domTimer = setTimeout(function () {
                 domTimer = null;
                 runDomCleaner();
-            }, 650);
+            }, shorts ? 450 : 850);
         }
 
+        var exitTimer1 = null;
+        var exitTimer2 = null;
         function onRouteExit() {
+            updateRouteCache();
             if (hadHiddenQr) {
-                setTimeout(clearRecycledQrMarks, 150);
-                setTimeout(clearRecycledQrMarks, 800);
+                clearTimeout(exitTimer1);
+                clearTimeout(exitTimer2);
+                exitTimer1 = setTimeout(clearRecycledQrMarks, 150);
+                exitTimer2 = setTimeout(clearRecycledQrMarks, 800);
+            } else if (typeof WeakSet === "function") {
+                checkedSafeNodes = new WeakSet();
             }
             scheduleDomCleaner();
         }
@@ -496,12 +595,48 @@
                 if (!target) return;
                 new MutationObserver(scheduleDomCleaner).observe(target, { childList: true, subtree: true });
                 window.addEventListener("hashchange", onRouteExit);
+                window.addEventListener("popstate", onRouteExit);
+
+                var wrapHistory = function (method) {
+                    var orig = history[method];
+                    if (typeof orig !== "function" || orig._birdyWrapped) return;
+                    var wrapped = function () {
+                        var res = orig.apply(this, arguments);
+                        onRouteExit();
+                        return res;
+                    };
+                    wrapped._birdyWrapped = true;
+                    history[method] = wrapped;
+                };
+                wrapHistory("pushState");
+                wrapHistory("replaceState");
+
+                document.addEventListener("visibilitychange", function () {
+                    if (document.hidden) {
+                        if (domTimer) {
+                            clearTimeout(domTimer);
+                            domTimer = null;
+                        }
+                    } else {
+                        scheduleDomCleaner();
+                    }
+                });
+
+                document.addEventListener("loadedmetadata", function (e) {
+                    if (e.target && e.target.tagName === "VIDEO") {
+                        clearRecycledQrMarks();
+                        scheduleDomCleaner();
+                    }
+                }, true);
+
                 scheduleDomCleaner();
             };
             if (document.body) startObserver();
             else document.addEventListener("DOMContentLoaded", startObserver);
         } else if (typeof setInterval === "function") {
-            setInterval(runDomCleaner, 800);
+            setInterval(function () {
+                if (!document.hidden) runDomCleaner();
+            }, 800);
         }
     }
 })();
