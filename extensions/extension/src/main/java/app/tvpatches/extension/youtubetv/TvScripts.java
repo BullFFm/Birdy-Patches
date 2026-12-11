@@ -29,8 +29,10 @@ public final class TvScripts {
 
     /** Called from the patched StartupGuardNavigationObserver constructor. */
     public static void setWebContents(Object contents) {
-        webContents = contents;
-        pointerField = null;
+        if (webContents != contents) {
+            webContents = contents;
+            pointerField = null;
+        }
     }
 
     /** Called on primaryMainDocumentElementAvailable and didFinishNavigationInPrimaryMainFrame. */
@@ -45,8 +47,9 @@ public final class TvScripts {
         if (title != null && title.startsWith(LOG_PREFIX)) {
             String message = title.substring(LOG_PREFIX.length());
             if (message.startsWith("@locale ")) {
-                I18n.setLanguage(message.substring(8));
-                Log.i(TAG, "UI language: " + message.substring(8));
+                String locale = message.substring(8);
+                I18n.setLanguage(locale);
+                Log.i(TAG, "UI language: " + locale);
             } else if (message.startsWith("@pip ")) {
                 PipHelper.setPipEnabled("1".equals(message.substring(5).trim()));
             } else if (message.startsWith("@playing ")) {
@@ -136,16 +139,25 @@ public final class TvScripts {
 
     private static String script() {
         if (cachedScript == null) {
+            String payload = TvScriptsPayload.SCRIPT;
+            StringBuilder sb = new StringBuilder(payload.length() + 160);
+            if (diagnosticsEnabled()) {
+                sb.append("window.__farotvDiagnostics=true;\n");
+            }
             String name = getBrandingName();
-            String prefix = "";
-            if (diagnosticsEnabled()) prefix = "window.__farotvDiagnostics=true;\n";
             if (name != null && !name.isEmpty()) {
-                String escaped = name.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ");
-                prefix += "window.__youtvBranding=\"" + escaped + "\";\n";
+                String escaped = name.replace("\\", "\\\\")
+                        .replace("\"", "\\\"")
+                        .replace("\r", " ")
+                        .replace("\n", " ");
+                sb.append("window.__youtvBranding=\"").append(escaped).append("\";\n");
             }
             String youtube = appVersion();
-            if (!youtube.isEmpty()) prefix += "window.__youtubeVersion=\"" + youtube + "\";\n";
-            cachedScript = prefix + TvScriptsPayload.SCRIPT;
+            if (!youtube.isEmpty()) {
+                sb.append("window.__youtubeVersion=\"").append(youtube).append("\";\n");
+            }
+            sb.append(payload);
+            cachedScript = sb.toString();
         }
         return cachedScript;
     }

@@ -19,6 +19,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.Surface;
 
@@ -65,9 +66,11 @@ public final class BackgroundPlay {
     /** The video moved to the off-screen surface; it is reloaded when the app is back. */
     private static volatile boolean videoOffscreen = false;
     private static long lastAudioAt = 0;
+    private static volatile Context cachedAppContext;
     private static WeakReference<Context> contextRef = new WeakReference<>(null);
     private static final Handler handler = new Handler(Looper.getMainLooper());
     /** Off-screen sink for video frames while in the background; kept for reuse. */
+    private static final Object OFFSCREEN_LOCK = new Object();
     private static Surface offscreenSurface;
     private static SurfaceTexture offscreenTexture;
     private static ImageReader offscreenReader;
@@ -128,7 +131,7 @@ public final class BackgroundPlay {
         if (!on || !audio) return;
         keepRunning = true;
         TvScripts.evaluate("window.birdyBackgroundPlaySetActive && window.birdyBackgroundPlaySetActive(true);");
-        lastAudioAt = System.currentTimeMillis();
+        lastAudioAt = SystemClock.elapsedRealtime();
         startService(context);
         handler.removeCallbacks(CHECK_AUDIO);
         handler.postDelayed(CHECK_AUDIO, CHECK_INTERVAL_MS);
@@ -152,21 +155,23 @@ public final class BackgroundPlay {
      */
     public static Surface videoSurfaceFallback(Surface surface) {
         if (surface != null || !keepRunning) return surface;
-        try {
-            if (offscreenSurface == null || !offscreenSurface.isValid()) {
-                offscreenSurface = createOffscreenSurface();
+        synchronized (OFFSCREEN_LOCK) {
+            try {
+                if (offscreenSurface == null || !offscreenSurface.isValid()) {
+                    offscreenSurface = createOffscreenSurface();
+                }
+                if (offscreenSurface == null) return surface;
+                Log.i(TvScripts.TAG, "bgplay: video now decodes off-screen");
+                videoOffscreen = true;
+                // Cobalt tears the video decoder down whenever the surface changes and does not build
+                // a new one on its own; reloading the video builds it on the off-screen surface.
+                handler.removeCallbacks(RELOAD_VIDEO);
+                handler.postDelayed(RELOAD_VIDEO, RELOAD_DELAY_MS);
+                return offscreenSurface;
+            } catch (Throwable t) {
+                Log.w(TvScripts.TAG, "bgplay: no off-screen surface: " + t);
+                return surface;
             }
-            if (offscreenSurface == null) return surface;
-            Log.i(TvScripts.TAG, "bgplay: video now decodes off-screen");
-            videoOffscreen = true;
-            // Cobalt tears the video decoder down whenever the surface changes and does not build
-            // a new one on its own; reloading the video builds it on the off-screen surface.
-            handler.removeCallbacks(RELOAD_VIDEO);
-            handler.postDelayed(RELOAD_VIDEO, RELOAD_DELAY_MS);
-            return offscreenSurface;
-        } catch (Throwable t) {
-            Log.w(TvScripts.TAG, "bgplay: no off-screen surface: " + t);
-            return surface;
         }
     }
 
@@ -176,8 +181,9 @@ public final class BackgroundPlay {
      * can allocate HW_TEXTURE buffers without failing, and drops each frame via updateTexImage().
      */
     private static Surface createOffscreenSurface() {
+        HandlerThread thread = null;
         try {
-            HandlerThread thread = new HandlerThread("BirdyOffscreenVideo");
+            thread = new HandlerThread("BirdyOffscreenVideo");
             thread.start();
             Handler glHandler = new Handler(thread.getLooper());
             Surface[] result = new Surface[1];
@@ -237,13 +243,22 @@ public final class BackgroundPlay {
                 Log.i(TvScripts.TAG, "bgplay: created EGL SurfaceTexture off-screen surface");
                 return result[0];
             }
+            thread.quitSafely();
             if (error[0] != null) {
                 Log.w(TvScripts.TAG, "bgplay: EGL surface failed, falling back to ImageReader: " + error[0]);
             }
         } catch (Throwable t) {
+            if (thread != null) {
+                try { thread.quitSafely(); } catch (Throwable ignored) {}
+            }
             Log.w(TvScripts.TAG, "bgplay: EGL surface setup failed, falling back to ImageReader: " + t);
         }
-        if (offscreenReader == null) offscreenReader = createOffscreenReader();
+        if (offscreenReader == null || !offscreenReader.getSurface().isValid()) {
+            if (offscreenReader != null) {
+                try { offscreenReader.close(); } catch (Throwable ignored) {}
+            }
+            offscreenReader = createOffscreenReader();
+        }
         return offscreenReader.getSurface();
     }
 
@@ -275,7 +290,7 @@ public final class BackgroundPlay {
         public void run() {
             if (!keepRunning) return;
             Context context = contextRef.get();
-            long now = System.currentTimeMillis();
+            long now = SystemClock.elapsedRealtime();
             if (context != null && (isAudioPlaying(context) || videoPlaying)) lastAudioAt = now;
             if (now - lastAudioAt > SILENCE_LIMIT_MS) {
                 Log.i(TvScripts.TAG, "bgplay: audio silent, stopping");
@@ -298,9 +313,11 @@ public final class BackgroundPlay {
     private static Context appContext() {
         Context context = contextRef.get();
         if (context != null) return context;
+        if (cachedAppContext != null) return cachedAppContext;
         try {
-            return (Context) Class.forName("android.app.ActivityThread")
+            cachedAppContext = (Context) Class.forName("android.app.ActivityThread")
                     .getMethod("currentApplication").invoke(null);
+            return cachedAppContext;
         } catch (Throwable t) {
             return null;
         }

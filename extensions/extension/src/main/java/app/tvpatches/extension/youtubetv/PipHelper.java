@@ -21,11 +21,19 @@ import java.lang.ref.WeakReference;
  */
 @SuppressWarnings("unused")
 public final class PipHelper {
+    private static final Uri HOME_URI = Uri.parse("https://www.youtube.com/tv#/");
     private static volatile boolean pipEnabled = true;
     private static volatile boolean videoPlaying = false;
     private static WeakReference<Activity> activityRef = new WeakReference<>(null);
+    private static PictureInPictureParams cachedPipParams;
 
     private PipHelper() {
+    }
+
+    private static Activity activeActivity() {
+        Activity activity = activityRef.get();
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return null;
+        return activity;
     }
 
     public static void setActivity(Activity activity) {
@@ -45,15 +53,18 @@ public final class PipHelper {
     }
 
     public static void enterPipNow() {
-        Activity activity = activityRef.get();
-        if (activity != null) enterPip(activity);
+        final Activity activity = activeActivity();
+        if (activity != null && pipEnabled) {
+            activity.runOnUiThread(() -> enterPip(activity));
+        }
     }
 
     public static void sendSearchKey() {
-        final Activity activity = activityRef.get();
+        final Activity activity = activeActivity();
         if (activity == null) return;
         activity.runOnUiThread(() -> {
             try {
+                if (activity.isFinishing() || activity.isDestroyed()) return;
                 activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SEARCH));
                 activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SEARCH));
                 Log.i(TvScripts.TAG, "qnav: dispatched KEYCODE_SEARCH");
@@ -64,11 +75,12 @@ public final class PipHelper {
     }
 
     public static void openHome() {
-        final Activity activity = activityRef.get();
+        final Activity activity = activeActivity();
         if (activity == null) return;
         activity.runOnUiThread(() -> {
             try {
-                Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/tv#/"));
+                if (activity.isFinishing() || activity.isDestroyed()) return;
+                Intent intent = new Intent(Intent.ACTION_VIEW, HOME_URI);
                 intent.setPackage(activity.getPackageName());
                 intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
                 activity.startActivity(intent);
@@ -80,10 +92,11 @@ public final class PipHelper {
     }
 
     public static void sendDpadDown() {
-        final Activity activity = activityRef.get();
+        final Activity activity = activeActivity();
         if (activity == null) return;
         activity.runOnUiThread(() -> {
             try {
+                if (activity.isFinishing() || activity.isDestroyed()) return;
                 activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN));
                 activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_DOWN));
                 Log.i(TvScripts.TAG, "shorts: dispatched KEYCODE_DPAD_DOWN");
@@ -94,7 +107,7 @@ public final class PipHelper {
     }
 
     public static void openAppLinksSettings(final boolean stockYouTube) {
-        final Activity activity = activityRef.get();
+        final Activity activity = activeActivity();
         if (activity == null) return;
         activity.runOnUiThread(() -> {
             PackageManager pm = activity.getPackageManager();
@@ -168,16 +181,18 @@ public final class PipHelper {
     }
 
     private static void enterPip(Activity activity) {
-        if (activity == null || Build.VERSION.SDK_INT < 26) return;
+        if (!pipEnabled || activity == null || Build.VERSION.SDK_INT < 26) return;
         try {
             if (activity.isFinishing() || activity.isDestroyed()) return;
             if (activity.isInPictureInPictureMode()) return;
             PackageManager pm = activity.getPackageManager();
             if (pm != null && !pm.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return;
-            PictureInPictureParams params = new PictureInPictureParams.Builder()
-                    .setAspectRatio(new Rational(16, 9))
-                    .build();
-            activity.enterPictureInPictureMode(params);
+            if (cachedPipParams == null) {
+                cachedPipParams = new PictureInPictureParams.Builder()
+                        .setAspectRatio(new Rational(16, 9))
+                        .build();
+            }
+            activity.enterPictureInPictureMode(cachedPipParams);
             Log.i(TvScripts.TAG, "pip: entered picture-in-picture mode");
         } catch (Throwable t) {
             Log.w(TvScripts.TAG, "pip: failed to enter PiP: " + t);

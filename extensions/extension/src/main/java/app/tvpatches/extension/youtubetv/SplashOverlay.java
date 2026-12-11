@@ -32,7 +32,11 @@ import java.lang.ref.WeakReference;
 @SuppressWarnings("unused")
 public final class SplashOverlay {
     private static final long MAX_SHOW_MS = 20000;
-    private static WeakReference<Dialog> current = new WeakReference<>(null);
+    private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+    private static final Typeface BOLD_FONT = Typeface.create("sans-serif", Typeface.BOLD);
+    private static final WeakReference<Dialog> EMPTY_REF = new WeakReference<>(null);
+    private static final Runnable TIMEOUT_HIDE = SplashOverlay::hideNow;
+    private static WeakReference<Dialog> current = EMPTY_REF;
 
     private SplashOverlay() {
     }
@@ -41,13 +45,18 @@ public final class SplashOverlay {
     public static void show(Activity activity) {
         Log.i(TvScripts.TAG, "splash show called");
         try {
+            if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
             String name = TvScripts.brandingName();
-            if (name.isEmpty() || current.get() != null) return;
+            if (name.isEmpty()) return;
+
+            Dialog existing = current.get();
+            if (existing != null && existing.isShowing()) return;
 
             float u = Math.max(activity.getResources().getDisplayMetrics().widthPixels,
                     activity.getResources().getDisplayMetrics().heightPixels) / 1280f;
 
             FrameLayout root = new FrameLayout(activity);
+            root.setLayoutDirection(I18n.isRtl() ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
             root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
                     new int[]{0xFF12070A, 0xFF24080E}));
             root.setClickable(true);
@@ -70,11 +79,11 @@ public final class SplashOverlay {
             }
             text.setText(label);
             text.setTextColor(0xFFFFFFFF);
-            text.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+            text.setTypeface(BOLD_FONT);
             text.setTextSize(TypedValue.COMPLEX_UNIT_PX, 72 * u);
             LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            textParams.leftMargin = Math.round(28 * u);
+            textParams.setMarginStart(Math.round(28 * u));
             row.addView(text, textParams);
 
             root.addView(row, new FrameLayout.LayoutParams(
@@ -93,7 +102,8 @@ public final class SplashOverlay {
             current = new WeakReference<>(dialog);
             Log.i(TvScripts.TAG, "splash overlay shown");
 
-            new Handler(Looper.getMainLooper()).postDelayed(SplashOverlay::hide, MAX_SHOW_MS);
+            MAIN_HANDLER.removeCallbacks(TIMEOUT_HIDE);
+            MAIN_HANDLER.postDelayed(TIMEOUT_HIDE, MAX_SHOW_MS);
         } catch (Throwable t) {
             Log.w(TvScripts.TAG, "splash overlay failed", t);
         }
@@ -102,23 +112,30 @@ public final class SplashOverlay {
     /** Called from StarboardBridge.hideSplashScreen (any thread). */
     public static void hide() {
         // A short delay: the web app reports "ready" slightly before it has drawn.
-        new Handler(Looper.getMainLooper()).postDelayed(() -> {
-            Dialog dialog = current.get();
-            Log.i(TvScripts.TAG, "splash hide requested (shown=" + (dialog != null) + ")");
-            if (dialog == null) return;
-            current = new WeakReference<>(null);
-            Window window = dialog.getWindow();
-            View view = window != null ? window.getDecorView() : null;
-            if (view == null) {
+        MAIN_HANDLER.postDelayed(SplashOverlay::hideNow, 700);
+    }
+
+    private static void hideNow() {
+        MAIN_HANDLER.removeCallbacks(TIMEOUT_HIDE);
+        Dialog dialog = current.get();
+        Log.i(TvScripts.TAG, "splash hide requested (shown=" + (dialog != null) + ")");
+        if (dialog == null) return;
+        current = EMPTY_REF;
+        Window window = dialog.getWindow();
+        View view = window != null ? window.getDecorView() : null;
+        if (view == null) {
+            dismissSafely(dialog);
+            return;
+        }
+        view.animate().alpha(0f).setDuration(300).withEndAction(() -> dismissSafely(dialog)).start();
+    }
+
+    private static void dismissSafely(Dialog dialog) {
+        try {
+            if (dialog != null && dialog.isShowing()) {
                 dialog.dismiss();
-                return;
             }
-            view.animate().alpha(0f).setDuration(300).withEndAction(() -> {
-                try {
-                    dialog.dismiss();
-                } catch (Exception ignored) {
-                }
-            }).start();
-        }, 700);
+        } catch (Throwable ignored) {
+        }
     }
 }

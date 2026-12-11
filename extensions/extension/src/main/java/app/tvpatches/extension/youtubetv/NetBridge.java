@@ -15,8 +15,11 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.regex.Pattern;
 
 import javax.net.ssl.HttpsURLConnection;
 
@@ -37,6 +40,8 @@ final class NetBridge {
             "translate.googleapis.com",         // Caption auto-translation fallback
     };
     private static final int MAX_BODY = 512 * 1024;
+    private static final Pattern ID_PATTERN = Pattern.compile("[0-9]{1,12}");
+    private static final Pattern LANG_PATTERN = Pattern.compile("[A-Za-z0-9_:-]{2,25}");
 
     private static final ExecutorService executor = Executors.newFixedThreadPool(4);
     private static final Handler main = new Handler(Looper.getMainLooper());
@@ -50,8 +55,9 @@ final class NetBridge {
         if (space <= 0) return;
         final String id = rest.substring(0, space);
         final String url = rest.substring(space + 1);
-        if (!id.matches("[0-9]+")) return;
-        if (!isAllowed(url)) {
+        if (!ID_PATTERN.matcher(id).matches()) return;
+        final URL parsedUrl = parseAllowedUrl(url);
+        if (parsedUrl == null) {
             Log.w(TvScripts.TAG, "request blocked: " + url);
             deliver(id, 0, "");
             return;
@@ -62,10 +68,11 @@ final class NetBridge {
             int status = 0;
             String body = "";
             try {
-                HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                HttpURLConnection c = (HttpURLConnection) parsedUrl.openConnection();
                 if (c instanceof HttpsURLConnection) {
                     ((HttpsURLConnection) c).setSSLSocketFactory(GmsCoreSupportPatch.platformSocketFactory());
                 }
+                c.setInstanceFollowRedirects(false);
                 c.setConnectTimeout(10000);
                 c.setReadTimeout(15000);
                 c.setRequestProperty("User-Agent", "FaroTV");
@@ -76,13 +83,16 @@ final class NetBridge {
                     if (in == null) {
                         body = "";
                     } else {
-                        byte[] raw = readBytes(in);
-                        if (status == 200 && contentType != null && contentType.toLowerCase(java.util.Locale.US).startsWith("image/")) {
+                        byte[] raw = readBytes(in, c.getContentLength());
+                        if (raw == null) {
+                            status = 0;
+                            body = "";
+                        } else if (status == 200 && contentType != null && contentType.toLowerCase(Locale.US).startsWith("image/")) {
                             int semi = contentType.indexOf(';');
                             String mime = (semi > 0 ? contentType.substring(0, semi) : contentType).trim();
                             body = "data:" + mime + ";base64," + Base64.encodeToString(raw, Base64.NO_WRAP);
                         } else {
-                            body = new String(raw, "UTF-8");
+                            body = new String(raw, StandardCharsets.UTF_8);
                         }
                     }
                 } finally {
@@ -92,12 +102,10 @@ final class NetBridge {
                 Log.w(TvScripts.TAG, "request failed: " + url + ": " + t);
             }
             if (TvScripts.diagnosticsEnabled()) {
-                try {
-                    Log.i(TvScripts.TAG, "perf-network host=" + new URL(url).getHost()
-                            + " queueMs=" + (startedAt - queuedAt)
-                            + " fetchMs=" + (SystemClock.elapsedRealtime() - startedAt)
-                            + " status=" + status + " chars=" + body.length());
-                } catch (Exception ignored) { }
+                Log.i(TvScripts.TAG, "perf-network host=" + parsedUrl.getHost()
+                        + " queueMs=" + (startedAt - queuedAt)
+                        + " fetchMs=" + (SystemClock.elapsedRealtime() - startedAt)
+                        + " status=" + status + " chars=" + body.length());
             }
             deliver(id, status, body);
         });
@@ -112,7 +120,7 @@ final class NetBridge {
         if (s2 <= s1 + 1) return;
         final String lang = rest.substring(s1 + 1, s2);
         final String jsonText = rest.substring(s2 + 1);
-        if (!id.matches("[0-9]+") || !lang.matches("[A-Za-z0-9_:-]{2,25}")) {
+        if (!ID_PATTERN.matcher(id).matches() || !LANG_PATTERN.matcher(lang).matches()) {
             deliver(id, 0, "");
             return;
         }
@@ -166,6 +174,7 @@ final class NetBridge {
             if (c instanceof HttpsURLConnection) {
                 ((HttpsURLConnection) c).setSSLSocketFactory(GmsCoreSupportPatch.platformSocketFactory());
             }
+            c.setInstanceFollowRedirects(false);
             c.setRequestMethod("POST");
             c.setDoOutput(true);
             c.setConnectTimeout(10000);
@@ -180,7 +189,12 @@ final class NetBridge {
             outStatus[0] = st;
             InputStream in = st >= 400 ? c.getErrorStream() : c.getInputStream();
             if (in == null) return "";
-            return new String(readBytes(in), "UTF-8");
+            byte[] raw = readBytes(in, c.getContentLength());
+            if (raw == null) {
+                outStatus[0] = 0;
+                return "";
+            }
+            return new String(raw, StandardCharsets.UTF_8);
         } catch (Throwable t) {
             outStatus[0] = 0;
             return "";
@@ -189,26 +203,33 @@ final class NetBridge {
         }
     }
 
-    private static boolean isAllowed(String url) {
+    private static URL parseAllowedUrl(String url) {
         try {
             URL parsed = new URL(url);
-            if (!"https".equals(parsed.getProtocol())) return false;
-            for (String host : ALLOWED_HOSTS) {
-                if (host.equals(parsed.getHost())) return true;
+            if (!"https".equalsIgnoreCase(parsed.getProtocol())) return null;
+            String host = parsed.getHost();
+            if (host == null) return null;
+            for (String allowed : ALLOWED_HOSTS) {
+                if (allowed.equalsIgnoreCase(host)) return parsed;
             }
         } catch (Exception ignored) {
         }
-        return false;
+        return null;
     }
 
-    private static byte[] readBytes(InputStream in) throws Exception {
+    private static byte[] readBytes(InputStream in, int contentLength) throws Exception {
+        if (contentLength > MAX_BODY) {
+            try { in.close(); } catch (Exception ignored) {}
+            return null;
+        }
         try (InputStream input = in) {
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            int initialCap = (contentLength > 0 && contentLength <= MAX_BODY) ? contentLength : 8192;
+            ByteArrayOutputStream out = new ByteArrayOutputStream(initialCap);
             byte[] buf = new byte[8192];
             int n;
             while ((n = input.read(buf)) > 0) {
+                if (out.size() + n > MAX_BODY) return null;
                 out.write(buf, 0, n);
-                if (out.size() > MAX_BODY) break;
             }
             return out.toByteArray();
         }

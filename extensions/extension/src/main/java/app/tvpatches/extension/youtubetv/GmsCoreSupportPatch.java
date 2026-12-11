@@ -25,8 +25,10 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.lang.ref.WeakReference;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.security.Provider;
 import java.security.Security;
 
@@ -192,7 +194,11 @@ public final class GmsCoreSupportPatch {
         }
     }
 
+    private static volatile WeakReference<Activity> activeActivityRef = new WeakReference<>(null);
+
     private static void startDownload(Activity activity) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        activeActivityRef = new WeakReference<>(activity);
         float u = Math.max(activity.getResources().getDisplayMetrics().widthPixels,
                 activity.getResources().getDisplayMetrics().heightPixels) / 1280f;
         Bar bar = new Bar(activity, Math.max(4, Math.round(6 * u)));
@@ -203,6 +209,7 @@ public final class GmsCoreSupportPatch {
                 new String[0],
                 false,
                 null);
+        if (progress == null) return;
 
         Handler ui = new Handler(Looper.getMainLooper());
         new Thread(() -> {
@@ -220,7 +227,8 @@ public final class GmsCoreSupportPatch {
                 Log.e(TAG, "MicroG-RE download failed", ex);
                 ui.post(() -> {
                     progress.dismiss();
-                    showError(activity, ex);
+                    Activity current = activeActivityRef.get();
+                    if (current != null) showError(current, ex);
                 });
             }
         }, "MicroG-RE download").start();
@@ -268,10 +276,11 @@ public final class GmsCoreSupportPatch {
                 return new String[]{name, a.getString("browser_download_url")};
             }
         }
-        throw new IllegalStateException(I18n.text("microg.noApk", "abi", Build.SUPPORTED_ABIS[0]));
+        String abi = Build.SUPPORTED_ABIS.length > 0 ? Build.SUPPORTED_ABIS[0] : "unknown";
+        throw new IllegalStateException(I18n.text("microg.noApk", "abi", abi));
     }
 
-    private static SSLSocketFactory platformSocketFactory;
+    private static volatile SSLSocketFactory platformSocketFactory;
 
     /**
      * YouTube registers its own SSLContext provider first, and it refuses connections until
@@ -279,39 +288,63 @@ public final class GmsCoreSupportPatch {
      * stack"). Without MicroG-RE that never happens, so use Android's own TLS provider.
      */
     static SSLSocketFactory platformSocketFactory() throws Exception {
-        if (platformSocketFactory != null) return platformSocketFactory;
-        Provider chosen = Security.getProvider("AndroidOpenSSL");
-        if (chosen == null || chosen.getService("SSLContext", "TLS") == null) {
-            chosen = null;
-            for (Provider p : Security.getProviders()) {
-                String cls = p.getClass().getName();
-                if (p.getService("SSLContext", "TLS") != null
-                        && (cls.contains("conscrypt") || cls.startsWith("com.android."))) {
-                    chosen = p;
-                    break;
+        SSLSocketFactory existing = platformSocketFactory;
+        if (existing != null) return existing;
+        synchronized (GmsCoreSupportPatch.class) {
+            if (platformSocketFactory != null) return platformSocketFactory;
+            Provider chosen = Security.getProvider("AndroidOpenSSL");
+            if (chosen == null || chosen.getService("SSLContext", "TLS") == null) {
+                chosen = null;
+                for (Provider p : Security.getProviders()) {
+                    String cls = p.getClass().getName();
+                    if (p.getService("SSLContext", "TLS") != null
+                            && (cls.contains("conscrypt") || cls.startsWith("com.android."))) {
+                        chosen = p;
+                        break;
+                    }
                 }
             }
+            if (chosen == null) throw new IllegalStateException(I18n.text("microg.noTls"));
+            SSLContext context = SSLContext.getInstance("TLS", chosen);
+            context.init(null, null, null);
+            platformSocketFactory = context.getSocketFactory();
+            Log.i(TAG, "TLS provider for MicroG-RE download: " + chosen.getName());
+            return platformSocketFactory;
         }
-        if (chosen == null) throw new IllegalStateException(I18n.text("microg.noTls"));
-        SSLContext context = SSLContext.getInstance("TLS", chosen);
-        context.init(null, null, null);
-        platformSocketFactory = context.getSocketFactory();
-        Log.i(TAG, "TLS provider for MicroG-RE download: " + chosen.getName());
-        return platformSocketFactory;
     }
 
     private static HttpURLConnection open(String url) throws Exception {
-        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-        if (c instanceof HttpsURLConnection) {
-            ((HttpsURLConnection) c).setSSLSocketFactory(platformSocketFactory());
+        String currentUrl = url;
+        for (int redirects = 0; redirects < 6; redirects++) {
+            URL parsed = new URL(currentUrl);
+            HttpURLConnection c = (HttpURLConnection) parsed.openConnection();
+            if (c instanceof HttpsURLConnection) {
+                ((HttpsURLConnection) c).setSSLSocketFactory(platformSocketFactory());
+            }
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(30000);
+            c.setInstanceFollowRedirects(false);
+            c.setRequestProperty("User-Agent", "FaroTV");
+            int code = c.getResponseCode();
+            if (code == HttpURLConnection.HTTP_MOVED_PERM
+                    || code == HttpURLConnection.HTTP_MOVED_TEMP
+                    || code == HttpURLConnection.HTTP_SEE_OTHER
+                    || code == 307 || code == 308) {
+                String location = c.getHeaderField("Location");
+                c.disconnect();
+                if (location == null || location.isEmpty()) {
+                    throw new IllegalStateException("HTTP " + code + " without Location");
+                }
+                currentUrl = new URL(parsed, location).toString();
+                continue;
+            }
+            if (code != 200) {
+                c.disconnect();
+                throw new IllegalStateException("HTTP " + code);
+            }
+            return c;
         }
-        c.setConnectTimeout(15000);
-        c.setReadTimeout(30000);
-        c.setInstanceFollowRedirects(true);
-        c.setRequestProperty("User-Agent", "FaroTV");
-        int code = c.getResponseCode();
-        if (code != 200) throw new IllegalStateException("HTTP " + code);
-        return c;
+        throw new IllegalStateException("Too many redirects");
     }
 
     private static String readText(String url) throws Exception {
@@ -321,7 +354,7 @@ public final class GmsCoreSupportPatch {
             byte[] buf = new byte[8192];
             int n;
             while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-            return out.toString("UTF-8");
+            return out.toString(StandardCharsets.UTF_8.name());
         } finally {
             c.disconnect();
         }
@@ -373,6 +406,7 @@ public final class GmsCoreSupportPatch {
     private static boolean receiverRegistered;
 
     private static void registerResultReceiver(Activity activity) {
+        activeActivityRef = new WeakReference<>(activity);
         if (receiverRegistered) return;
         receiverRegistered = true;
         BroadcastReceiver receiver = new BroadcastReceiver() {
@@ -380,6 +414,7 @@ public final class GmsCoreSupportPatch {
             public void onReceive(Context context, Intent intent) {
                 int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
                 Log.i(TAG, "MicroG-RE install status: " + status);
+                Activity current = activeActivityRef.get();
                 if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
                     // Android asks the user to confirm (and, the first time, to allow this app
                     // to install apps).
@@ -389,10 +424,10 @@ public final class GmsCoreSupportPatch {
                         context.startActivity(confirm);
                     }
                 } else if (status == PackageInstaller.STATUS_SUCCESS) {
-                    showDone(activity);
-                } else {
+                    if (current != null) showDone(current);
+                } else if (current != null) {
                     String message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
-                    showError(activity, new IllegalStateException(
+                    showError(current, new IllegalStateException(
                             I18n.text("microg.installer", "message", message != null ? message : I18n.text("microg.status", "status", String.valueOf(status)))));
                 }
             }

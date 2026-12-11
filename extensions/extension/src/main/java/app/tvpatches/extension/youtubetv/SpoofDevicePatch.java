@@ -23,11 +23,19 @@ public final class SpoofDevicePatch {
 
     public static void setEnvironment() {
         try {
-            String[] values = getPatchedValues().split("\\|", -1);
-            for (int i = 0; i < VARIABLES.length && i < values.length; i++) {
-                if (!values[i].isEmpty()) Os.setenv(VARIABLES[i], values[i], true);
+            String raw = getPatchedValues();
+            if (raw == null || raw.isEmpty()) return;
+            int start = 0;
+            for (int i = 0; i < VARIABLES.length && start <= raw.length(); i++) {
+                int sep = raw.indexOf('|', start);
+                String val = (sep == -1 ? raw.substring(start) : raw.substring(start, sep)).trim();
+                if (!val.isEmpty()) {
+                    Os.setenv(VARIABLES[i], val, true);
+                }
+                if (sep == -1) break;
+                start = sep + 1;
             }
-            Log.i(TvScripts.TAG, "spoof device: " + getPatchedValues());
+            Log.i(TvScripts.TAG, "spoof device: " + raw);
         } catch (Throwable t) {
             Log.w(TvScripts.TAG, "spoof device failed", t);
         }
