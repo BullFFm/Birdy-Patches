@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       recover_release:
-        description: 'Etiqueta dev existente cuyo paquete no llegó a publicarse (vacío para el flujo normal)'
+        description: 'Существующий dev-тег, пакет которого не был опубликован (оставьте пустым для обычного запуска)'
         required: false
         type: string
         default: ''
@@ -13,7 +13,7 @@ on:
 jobs:
   release:
     if: ${{ !inputs.recover_release }}
-    name: Release
+    name: Релиз
     permissions:
       contents: write
       packages: write
@@ -21,42 +21,42 @@ jobs:
       attestations: write
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Клонирование репозитория
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - name: Setup Java
+      - name: Настройка Java
         uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Setup Node.js
+      - name: Настройка Node.js
         uses: actions/setup-node@v7
         with:
           node-version: 'lts/*'
           cache: 'npm'
 
-      - name: Install dependencies
+      - name: Установка зависимостей
         run: npm install
 
-      - name: Verify translations
+      - name: Проверка переводов и тестов
         run: node --test tools/tests/i18n.test.cjs tools/tests/site-locales.test.cjs tools/tests/premium.test.cjs tools/tests/tree-filters.test.cjs
 
-      - name: Make gradlew executable
+      - name: Выдача прав на выполнение gradlew
         run: chmod +x gradlew
 
-      # Semantic release runs its own Gradle build command.
-      # Only dev and main branch will generate a release as specified by .releaserc
-      - name: Release
+      # Semantic release запускает собственную команду сборки Gradle.
+      # Релизы генерируются только для веток dev и main согласно настройкам в .releaserc
+      - name: Публикация через Semantic Release
         uses: cycjimmy/semantic-release-action@v8
         id: release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MORPHE_SIGNING_KEY: ${{ secrets.MORPHE_SIGNING_KEY }}
 
-      - name: Attest
+      - name: Аттестация сборки
         if: steps.release.outputs.new_release_published == 'true'
         continue-on-error: true
         uses: actions/attest-build-provenance@v4
@@ -64,13 +64,34 @@ jobs:
           subject-name: 'Morphe Patches ${{ steps.release.outputs.new_release_git_tag }}'
           subject-path: patches/build/libs/patches-*.mpp
 
-      - name: Build patches
+      - name: Сборка патчей
         if: steps.release.outputs.new_release_published != 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MORPHE_SIGNING_KEY: ${{ secrets.MORPHE_SIGNING_KEY }}
         run: ./gradlew :patches:buildAndroid --no-daemon
 
-      - name: Upload patches artifact
+      # Загрузка файлов в релиз при ручном пуше тега v*
+      - name: Загрузка файлов в релиз ручного тега
+        if: steps.release.outputs.new_release_published != 'true' && startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          files: patches/build/libs/patches-*.mpp
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Аттестация для ручного тега
+      - name: Аттестация ручного тега
+        if: steps.release.outputs.new_release_published != 'true' && startsWith(github.ref, 'refs/tags/v')
+        continue-on-error: true
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: 'Morphe Patches ${{ github.ref_name }}'
+          subject-path: patches/build/libs/patches-*.mpp
+
+      - name: Загрузка артефакта патчей
         if: steps.release.outputs.new_release_published != 'true'
         uses: actions/upload-artifact@v4
         with:
@@ -79,7 +100,7 @@ jobs:
           
   recover:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.recover_release != '' }}
-    name: Recuperar publicación dev
+    name: Восстановление dev-публикации
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -90,37 +111,40 @@ jobs:
       RECOVERY_TAG: ${{ inputs.recover_release }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - name: Validar etiqueta de desarrollo
+      - name: Проверка формата dev-тега
         shell: bash
         run: '[[ "$RECOVERY_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]+$ ]]'
-      - uses: actions/checkout@v7
+      - name: Клонирование репозитория по тегу
+        uses: actions/checkout@v7
         with:
           ref: ${{ inputs.recover_release }}
           fetch-depth: 0
-      - uses: actions/setup-java@v6
+      - name: Настройка Java
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
-      - uses: actions/setup-node@v7
+      - name: Настройка Node.js
+        uses: actions/setup-node@v7
         with:
           node-version: 'lts/*'
-      - name: Verificar versión y traducciones
+      - name: Проверка версии и переводов
         shell: bash
         run: |
           test "$(node -p "require('./patches-bundle.json').version")" = "${RECOVERY_TAG#v}"
           test "$(git rev-parse HEAD)" = "$(git rev-parse "$RECOVERY_TAG^{commit}")"
           node --test tools/tests/i18n.test.cjs tools/tests/site-locales.test.cjs tools/tests/premium.test.cjs tools/tests/tree-filters.test.cjs
-      - name: Compilar con la clave habitual del proyecto
+      - name: Сборка с основным ключом подписи проекта
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MORPHE_SIGNING_KEY: ${{ secrets.MORPHE_SIGNING_KEY }}
         run: ./gradlew :patches:buildAndroid --no-daemon
-      - name: Publicar el paquete de la etiqueta existente
+      - name: Публикация пакета для существующего тега
         shell: bash
         run: |
           node -e "require('fs').writeFileSync('recovery-notes.md', require('./patches-bundle.json').description)"
           gh release create "$RECOVERY_TAG" "patches/build/libs/patches-${RECOVERY_TAG#v}.mpp" --verify-tag --prerelease --title "$RECOVERY_TAG" --notes-file recovery-notes.md
-      - name: Atestar paquete recuperado
+      - name: Аттестация восстановленного пакета
         continue-on-error: true
         uses: actions/attest-build-provenance@v4
         with:
