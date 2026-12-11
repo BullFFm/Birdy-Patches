@@ -394,6 +394,10 @@
             return;
         }
         oembedInFlight.set(vid, [cb]);
+        if (oembedQueue.length >= 24) {
+            var dropped = oembedQueue.shift();
+            oembedInFlight.delete(dropped);
+        }
         oembedQueue.push(vid);
         pumpOembed();
     }
@@ -723,7 +727,7 @@
             ? currentVideoOverrideQuality
             : getStringSetting(isShort ? SHORTS_QUALITY_KEY : VIDEO_QUALITY_KEY, "auto");
         if (!desired || desired === "auto") {
-            if (lastAppliedTarget !== null || forceNow || currentVideoOverrideQuality === "auto") {
+            if ((lastAppliedTarget !== null && lastAppliedTarget !== "auto") || forceNow || (currentVideoOverrideQuality === "auto" && lastAppliedTarget !== "auto")) {
                 try {
                     if (typeof player.setPlaybackQualityRange === "function") {
                         player.setPlaybackQualityRange("tiny", "highres");
@@ -733,7 +737,7 @@
                     }
                     localStorage.removeItem("yt-player-quality");
                 } catch (e) {}
-                lastAppliedTarget = null;
+                lastAppliedTarget = "auto";
                 lastAppliedVid = vid;
             }
             return;
@@ -1245,6 +1249,7 @@
 
     function updateSettingsMenuSubtitle(rate) {
         if (typeof document === "undefined") return;
+        if (!document.querySelector("ytlr-overlay-panel, ytlr-dialog-renderer, [role='dialog'], [role='menu']")) return;
         var player = findPlayer();
         var isShort = isCurrentShort(player);
         var defaultRate = parseFloat(getStringSetting(isShort ? SHORTS_SPEED_KEY : VIDEO_SPEED_KEY, "1")) || 1;
@@ -1494,7 +1499,7 @@
                         if (ev && ev.stopPropagation) ev.stopPropagation();
                         var r = parseFloat(el.getAttribute("data-rate"));
                         onSelectRate(r);
-                    } else if (code === 4 || code === 27 || code === 37) { // Back / Escape / Left
+                    } else if (code === 4 || code === 8 || code === 27 || code === 37 || code === 461 || code === 10009) { // Back / Escape / Left
                         if (ev && ev.preventDefault) ev.preventDefault();
                         if (ev && ev.stopPropagation) ev.stopPropagation();
                         closeCustomSpeedDrawer();
@@ -1731,7 +1736,7 @@
         window.addEventListener("keydown", function (e) {
             if (isSettingsHubActive()) return;
             var code = e.keyCode || e.which;
-            if (code === 27 || code === 8 || code === 4) {
+            if (code === 27 || code === 8 || code === 4 || code === 461 || code === 10009) {
                 lastAutoTranslateOpenAt = 0;
                 lastQualityMenuOpenAt = 0;
                 if (document.getElementById("birdy-custom-speed-drawer")) {
@@ -1823,8 +1828,17 @@
     if (typeof window !== "undefined" && typeof MutationObserver !== "undefined") {
         try {
             var speedCheckTimer = 0;
-            var speedObserver = new MutationObserver(function () {
+            var speedObserver = new MutationObserver(function (mutations) {
                 if (speedCheckTimer || (typeof document !== "undefined" && document.hidden)) return;
+                var hasNodeChange = false;
+                for (var i = 0; i < mutations.length; i++) {
+                    if ((mutations[i].addedNodes && mutations[i].addedNodes.length > 0) ||
+                        (mutations[i].removedNodes && mutations[i].removedNodes.length > 0)) {
+                        hasNodeChange = true;
+                        break;
+                    }
+                }
+                if (!hasNodeChange) return;
                 speedCheckTimer = setTimeout(function () {
                     speedCheckTimer = 0;
                     checkSpeedMenuState();
