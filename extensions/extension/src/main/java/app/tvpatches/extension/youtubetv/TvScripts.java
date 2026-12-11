@@ -10,28 +10,42 @@
  */
 package app.tvpatches.extension.youtubetv;
 
+import android.app.Application;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.TimeZone;
 
 @SuppressWarnings("unused")
 public final class TvScripts {
     static final String TAG = "TvPatches";
     private static final String LOG_PREFIX = "tvp:";
+    private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
 
-    private static Object webContents;
-    private static Field pointerField;
-    private static Method evaluateJavaScript;
+    private static volatile WeakReference<Object> webContentsRef = new WeakReference<>(null);
+    private static volatile Field cachedPointerField;
+    private static volatile Method cachedEvaluateMethod;
+    private static volatile String cachedBaseScript;
 
     private TvScripts() {
     }
 
     /** Called from the patched StartupGuardNavigationObserver constructor. */
     public static void setWebContents(Object contents) {
-        if (webContents != contents) {
-            webContents = contents;
-            pointerField = null;
+        if (contents == null) {
+            webContentsRef = new WeakReference<>(null);
+            return;
+        }
+        Object current = webContentsRef.get();
+        if (current != contents) {
+            if (current != null && current.getClass() != contents.getClass()) {
+                cachedPointerField = null;
+            }
+            webContentsRef = new WeakReference<>(contents);
         }
     }
 
@@ -44,70 +58,113 @@ public final class TvScripts {
 
     /** The script logs by setting document.title to "tvp:<message>". */
     public static void onTitle(String title) {
-        if (title != null && title.startsWith(LOG_PREFIX)) {
-            String message = title.substring(LOG_PREFIX.length());
-            if (message.startsWith("@locale ")) {
-                String locale = message.substring(8);
-                I18n.setLanguage(locale);
-                Log.i(TAG, "UI language: " + locale);
-            } else if (message.startsWith("@pip ")) {
-                PipHelper.setPipEnabled("1".equals(message.substring(5).trim()));
-            } else if (message.startsWith("@playing ")) {
-                boolean playing = "1".equals(message.substring(9).trim());
-                PipHelper.setVideoPlaying(playing);
-                BackgroundPlay.setVideoPlaying(playing);
-            } else if (message.startsWith("@bgplay ")) {
-                BackgroundPlay.setEnabled("1".equals(message.substring(8).trim()));
-            } else if (message.equals("@enterpip")) {
-                PipHelper.enterPipNow();
-            } else if (message.equals("@search")) {
-                PipHelper.sendSearchKey();
-            } else if (message.equals("@home")) {
-                PipHelper.openHome();
-            } else if (message.equals("@nextshort")) {
-                PipHelper.sendDpadDown();
-            } else if (message.equals("@fixlinks_stock")) {
-                PipHelper.openAppLinksSettings(true);
-            } else if (message.equals("@fixlinks_birdy") || message.equals("@fixlinks")) {
-                PipHelper.openAppLinksSettings(false);
-            } else if (message.startsWith("@boost ")) {
-                AudioBoostHelper.setBoost("1".equals(message.substring(7).trim()));
-            } else if (message.startsWith(NetBridge.REQUEST_PREFIX)) {
-                NetBridge.handle(message);
-            } else if (message.startsWith(NetBridge.TRANSLATE_PREFIX)) {
-                NetBridge.handleTranslate(message);
-            } else {
-                Log.i(TAG, message);
+        if (title == null || !title.startsWith(LOG_PREFIX)) return;
+
+        String message = title.substring(LOG_PREFIX.length());
+        if (message.isEmpty()) return;
+
+        if (message.charAt(0) == '@') {
+            handleCommand(message);
+        } else if (message.startsWith(NetBridge.REQUEST_PREFIX)) {
+            NetBridge.handle(message);
+        } else if (message.startsWith(NetBridge.TRANSLATE_PREFIX)) {
+            NetBridge.handleTranslate(message);
+        } else {
+            Log.i(TAG, message);
+        }
+    }
+
+    private static void handleCommand(String message) {
+        if (message.startsWith("@locale ")) {
+            String locale = message.substring(8);
+            I18n.setLanguage(locale);
+            Log.i(TAG, "UI language: " + locale);
+        } else if (message.startsWith("@pip ")) {
+            PipHelper.setPipEnabled("1".equals(message.substring(5).trim()));
+        } else if (message.startsWith("@playing ")) {
+            boolean playing = "1".equals(message.substring(9).trim());
+            PipHelper.setVideoPlaying(playing);
+            BackgroundPlay.setVideoPlaying(playing);
+        } else if (message.startsWith("@bgplay ")) {
+            BackgroundPlay.setEnabled("1".equals(message.substring(8).trim()));
+        } else if (message.startsWith("@boost ")) {
+            AudioBoostHelper.setBoost("1".equals(message.substring(7).trim()));
+        } else {
+            switch (message) {
+                case "@enterpip":
+                    PipHelper.enterPipNow();
+                    break;
+                case "@search":
+                    PipHelper.sendSearchKey();
+                    break;
+                case "@home":
+                    PipHelper.openHome();
+                    break;
+                case "@nextshort":
+                    PipHelper.sendDpadDown();
+                    break;
+                case "@fixlinks_stock":
+                    PipHelper.openAppLinksSettings(true);
+                    break;
+                case "@fixlinks_birdy":
+                case "@fixlinks":
+                    PipHelper.openAppLinksSettings(false);
+                    break;
+                default:
+                    Log.i(TAG, message);
+                    break;
             }
         }
     }
 
     private static boolean inject() {
-        int tzOffsetMin = java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000;
-        return evaluate("window.__birdyTzOffsetMin=" + tzOffsetMin + ";\n" + script());
+        int tzOffsetMin = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000;
+        if (!evaluate("window.__birdyTzOffsetMin=" + tzOffsetMin + ";")) {
+            return false;
+        }
+        return evaluate(getBaseScript());
     }
 
-    /** Runs JavaScript in the page. Call on the main thread. */
-    static boolean evaluate(String javaScript) {
+    /** Runs JavaScript in the page. Safe to call from any thread. */
+    static boolean evaluate(final String javaScript) {
+        if (javaScript == null || javaScript.isEmpty()) return false;
+
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            MAIN_HANDLER.post(() -> evaluateInternal(javaScript));
+            return true;
+        }
+        return evaluateInternal(javaScript);
+    }
+
+    private static boolean evaluateInternal(String javaScript) {
         try {
-            Object contents = webContents;
+            Object contents = webContentsRef.get();
             if (contents == null) return false;
 
-            if (pointerField == null) pointerField = findNativePointerField(contents);
-            if (pointerField == null) {
-                Log.w(TAG, "native pointer field not found");
-                return false;
-            }
-            long pointer = pointerField.getLong(contents);
-            if (pointer == 0L) return false;
-
-            if (evaluateJavaScript == null) evaluateJavaScript = findEvaluateJavaScript();
-            if (evaluateJavaScript == null) {
-                Log.w(TAG, "evaluateJavaScript native not found");
-                return false;
+            Field ptrField = cachedPointerField;
+            if (ptrField == null) {
+                ptrField = findNativePointerField(contents);
+                if (ptrField == null) {
+                    Log.w(TAG, "native pointer field not found");
+                    return false;
+                }
+                cachedPointerField = ptrField;
             }
 
-            evaluateJavaScript.invoke(null, pointer, javaScript, null);
+            long pointer = ptrField.getLong(contents);
+            if (!isValidNativePointer(pointer)) return false;
+
+            Method evalMethod = cachedEvaluateMethod;
+            if (evalMethod == null) {
+                evalMethod = findEvaluateJavaScript();
+                if (evalMethod == null) {
+                    Log.w(TAG, "evaluateJavaScript native not found");
+                    return false;
+                }
+                cachedEvaluateMethod = evalMethod;
+            }
+
+            evalMethod.invoke(null, pointer, javaScript, null);
             return true;
         } catch (Throwable t) {
             Log.w(TAG, "script injection failed", t);
@@ -126,8 +183,6 @@ public final class TvScripts {
         return name == null ? "" : name;
     }
 
-    private static String cachedScript;
-
     /** Enabled only when the optional diagnostic patch is selected. */
     private static boolean getDiagnosticsEnabled() {
         return false;
@@ -137,42 +192,89 @@ public final class TvScripts {
         return getDiagnosticsEnabled();
     }
 
-    private static String script() {
-        if (cachedScript == null) {
-            String payload = TvScriptsPayload.SCRIPT;
-            StringBuilder sb = new StringBuilder(payload.length() + 160);
-            if (diagnosticsEnabled()) {
-                sb.append("window.__farotvDiagnostics=true;\n");
+    private static String getBaseScript() {
+        String local = cachedBaseScript;
+        if (local != null) return local;
+
+        synchronized (TvScripts.class) {
+            local = cachedBaseScript;
+            if (local == null) {
+                String payload = TvScriptsPayload.SCRIPT;
+                StringBuilder sb = new StringBuilder(payload.length() + 192);
+                if (diagnosticsEnabled()) {
+                    sb.append("window.__farotvDiagnostics=true;
+");
+                }
+                String name = getBrandingName();
+                if (name != null && !name.isEmpty()) {
+                    sb.append("window.__youtvBranding="")
+                      .append(escapeJsString(name))
+                      .append("";
+");
+                }
+                String youtube = appVersion();
+                if (!youtube.isEmpty()) {
+                    sb.append("window.__youtubeVersion="").append(youtube).append("";
+");
+                }
+                sb.append(payload);
+                local = sb.toString();
+                cachedBaseScript = local;
             }
-            String name = getBrandingName();
-            if (name != null && !name.isEmpty()) {
-                String escaped = name.replace("\\", "\\\\")
-                        .replace("\"", "\\\"")
-                        .replace("\r", " ")
-                        .replace("\n", " ");
-                sb.append("window.__youtvBranding=\"").append(escaped).append("\";\n");
-            }
-            String youtube = appVersion();
-            if (!youtube.isEmpty()) {
-                sb.append("window.__youtubeVersion=\"").append(youtube).append("\";\n");
-            }
-            sb.append(payload);
-            cachedScript = sb.toString();
         }
-        return cachedScript;
+        return local;
+    }
+
+    private static String escapeJsString(String input) {
+        StringBuilder out = new StringBuilder(input.length() + 16);
+        for (int i = 0; i < input.length(); i++) {
+            char c = input.charAt(i);
+            switch (c) {
+                case '\': out.append("\\"); break;
+                case '"':  out.append("\""); break;
+                case '
+': out.append("\n"); break;
+                case '': out.append("\r"); break;
+                case '	': out.append("\t"); break;
+                case ' ': out.append("\u2028"); break;
+                case ' ': out.append("\u2029"); break;
+                default:
+                    if (c < 0x20) {
+                        out.append(String.format("\u%04x", (int) c));
+                    } else {
+                        out.append(c);
+                    }
+                    break;
+            }
+        }
+        return out.toString();
     }
 
     /** versionName of the installed app (YouTube for Android TV), shown in Settings > Acerca de. */
     private static String appVersion() {
         try {
-            android.app.Application app = (android.app.Application) Class.forName("android.app.ActivityThread")
+            Application app = (Application) Class.forName("android.app.ActivityThread")
                     .getMethod("currentApplication").invoke(null);
             if (app == null) return "";
             String name = app.getPackageManager().getPackageInfo(app.getPackageName(), 0).versionName;
-            return name == null ? "" : name.replaceAll("[^0-9A-Za-z._-]", "");
+            if (name == null) return "";
+
+            StringBuilder clean = new StringBuilder(name.length());
+            for (int i = 0; i < name.length(); i++) {
+                char c = name.charAt(i);
+                if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') ||
+                    (c >= 'a' && c <= 'z') || c == '.' || c == '_' || c == '-') {
+                    clean.append(c);
+                }
+            }
+            return clean.toString();
         } catch (Throwable t) {
             return "";
         }
+    }
+
+    private static boolean isValidNativePointer(long ptr) {
+        return ptr > 0x10000L && (ptr & 0x3L) == 0L;
     }
 
     /** The only long field of WebContentsImpl holds the native pointer (its name is obfuscated). */
@@ -183,7 +285,8 @@ public final class TvScripts {
                 if (field.getType() != long.class) continue;
                 try {
                     field.setAccessible(true);
-                    if (field.getLong(contents) != 0L) return field;
+                    long val = field.getLong(contents);
+                    if (isValidNativePointer(val)) return field;
                 } catch (Throwable ignored) {
                 }
             }
