@@ -69,7 +69,12 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MORPHE_SIGNING_KEY: ${{ secrets.MORPHE_SIGNING_KEY }}
-        run: ./gradlew :patches:buildAndroid --no-daemon
+        run: |
+          VERSION_ARG=""
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            VERSION_ARG="-Pversion=${GITHUB_REF_NAME#v}"
+          fi
+          ./gradlew :patches:buildAndroid $VERSION_ARG --no-daemon
 
       # Загрузка файлов в релиз при ручном пуше тега v*
       - name: Загрузка файлов в релиз ручного тега
@@ -138,7 +143,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MORPHE_SIGNING_KEY: ${{ secrets.MORPHE_SIGNING_KEY }}
-        run: ./gradlew :patches:buildAndroid --no-daemon
+        run: ./gradlew :patches:buildAndroid -Pversion=${RECOVERY_TAG#v} --no-daemon
       - name: Публикация пакета для существующего тега
         shell: bash
         run: |
