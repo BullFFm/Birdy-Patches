@@ -18,7 +18,6 @@
         movies: "hide_movies",
         film: "hide_movies"
     };
-    var TOPIC_PREFIX_RE = /^FEtopics_(.+)$/i;
 
     var topicSettings = TOPIC_KEYS.map(function (key) {
         return {
@@ -57,7 +56,7 @@
             if (!youtv.mentions(text, ["FEtopics_"])) return;
             var removed = 0;
             if (Array.isArray(response.items)) {
-                removed += pruneSections(response.items);
+                removed += pruneSections(response.items, settings);
             }
             if (Array.isArray(response.onResponseReceivedActions)) {
                 for (var i = 0; i < response.onResponseReceivedActions.length; i++) {
@@ -65,11 +64,11 @@
                     if (!act) continue;
                     var append = act.appendContinuationItemsAction;
                     if (append && Array.isArray(append.continuationItems)) {
-                        removed += pruneSections(append.continuationItems);
+                        removed += pruneSections(append.continuationItems, settings);
                     }
                     var replace = act.replaceEnclosingAction;
                     if (replace && replace.item) {
-                        removed += pruneSections([replace.item]);
+                        removed += pruneSections([replace.item], settings);
                     }
                 }
             }
@@ -77,16 +76,13 @@
         }
     });
 
-    function shouldHideTopicTab(entry) {
+    function shouldHideTopicTab(entry, settings) {
         var renderer = entry && entry.guideEntryRenderer;
         if (!renderer) return false;
         var browseId = extractBrowseId(renderer.navigationEndpoint);
-        if (!browseId) return false;
+        if (browseId.length <= 9 || browseId.slice(0, 9).toLowerCase() !== "fetopics_") return false;
 
-        var match = TOPIC_PREFIX_RE.exec(browseId);
-        if (!match) return false;
-
-        var suffix = match[1].toLowerCase();
+        var suffix = browseId.slice(9).toLowerCase();
         var settingKey = TOPIC_MAP[suffix];
         if (!settingKey) {
             var underIdx = suffix.indexOf("_");
@@ -95,10 +91,11 @@
             }
         }
         if (!settingKey) return false;
-        return feature && feature.settings ? feature.settings.get(settingKey) !== false : true;
+        var activeSettings = settings || (feature && feature.settings);
+        return activeSettings ? activeSettings.get(settingKey) !== false : true;
     }
 
-    function pruneEntries(list) {
+    function pruneEntries(list, settings) {
         if (!Array.isArray(list) || !list.length) return 0;
         var removed = 0;
         var write = 0;
@@ -106,13 +103,17 @@
             var entry = list[read];
             var collapsible = entry && entry.guideCollapsibleSectionRenderer;
             if (collapsible && Array.isArray(collapsible.sectionItems)) {
-                var hadItems = collapsible.sectionItems.length > 0;
-                removed += pruneEntries(collapsible.sectionItems);
-                if (hadItems && collapsible.sectionItems.length === 0) {
-                    continue;
-                }
+                var hadSectionItems = collapsible.sectionItems.length > 0;
+                removed += pruneEntries(collapsible.sectionItems, settings);
+                if (hadSectionItems && collapsible.sectionItems.length === 0) continue;
             }
-            if (shouldHideTopicTab(entry)) {
+            var collapsibleEntry = entry && entry.guideCollapsibleEntryRenderer;
+            if (collapsibleEntry && Array.isArray(collapsibleEntry.expandableItems)) {
+                var hadExpandable = collapsibleEntry.expandableItems.length > 0;
+                removed += pruneEntries(collapsibleEntry.expandableItems, settings);
+                if (hadExpandable && collapsibleEntry.expandableItems.length === 0) continue;
+            }
+            if (shouldHideTopicTab(entry, settings)) {
                 removed++;
                 continue;
             }
@@ -123,15 +124,22 @@
         return removed;
     }
 
-    function pruneSections(sections) {
-        if (!Array.isArray(sections)) return 0;
+    function pruneSections(sections, settings) {
+        if (!Array.isArray(sections) || !sections.length) return 0;
         var removed = 0;
-        for (var i = 0; i < sections.length; i++) {
-            var section = sections[i] && sections[i].guideSectionRenderer;
+        var write = 0;
+        for (var read = 0; read < sections.length; read++) {
+            var item = sections[read];
+            var section = item && item.guideSectionRenderer;
             if (section && Array.isArray(section.items)) {
-                removed += pruneEntries(section.items);
+                var hadItems = section.items.length > 0;
+                removed += pruneEntries(section.items, settings);
+                if (hadItems && section.items.length === 0) continue;
             }
+            if (write !== read) sections[write] = item;
+            write++;
         }
+        if (write !== sections.length) sections.splice(write, sections.length - write);
         return removed;
     }
 })();

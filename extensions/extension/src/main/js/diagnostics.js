@@ -16,15 +16,13 @@
         var name = entry.name || "";
         var ytIdx = name.indexOf("/youtubei/");
 
-        // Fast path without allocating URL objects or running RegExp on every media chunk
+        // Fast path without allocating URL objects or intermediate substrings
         if (ytIdx !== -1) {
-            var qIdx = name.indexOf("?", ytIdx);
-            var cleanPath = qIdx !== -1 ? name.slice(ytIdx, qIdx) : name.slice(ytIdx);
-            if (cleanPath.charCodeAt(cleanPath.length - 1) === 47) { // '/'
-                cleanPath = cleanPath.slice(0, -1);
-            }
-            var slashIdx = cleanPath.lastIndexOf("/");
-            var method = slashIdx !== -1 ? cleanPath.slice(slashIdx + 1) : "";
+            var endIdx = name.indexOf("?", ytIdx);
+            if (endIdx === -1) endIdx = name.length;
+            if (endIdx > ytIdx && name.charCodeAt(endIdx - 1) === 47) endIdx--; // '/'
+            var slashIdx = name.lastIndexOf("/", endIdx - 1);
+            var method = slashIdx >= ytIdx ? name.slice(slashIdx + 1, endIdx) : "";
             group = YT_API_METHODS[method] ? method : "other_api";
         } else if (entry.initiatorType && INIT_TYPES[entry.initiatorType]) {
             group = entry.initiatorType;
@@ -89,9 +87,11 @@
 
     observe("resource", resource);
     observe("longtask", function (entry) {
+        var d = Number(entry && entry.duration);
+        if (!(d >= 0)) d = 0;
         longTasks.count++;
-        longTasks.ms += entry.duration;
-        if (entry.duration > longTasks.maxMs) longTasks.maxMs = entry.duration;
+        longTasks.ms += d;
+        if (d > longTasks.maxMs) longTasks.maxMs = d;
     });
 
     setInterval(function () {
@@ -124,24 +124,32 @@
         };
 
         try {
-            var sheets = document.adoptedStyleSheets;
-            if (sheets && typeof sheets.length === "number") {
-                var icons = 0;
-                for (var i = 0; i < sheets.length; i++) {
-                    var rule = sheets[i].cssRules && sheets[i].cssRules[0];
-                    if (rule && rule.selectorText && rule.selectorText.indexOf("farotv=ads") !== -1) icons++;
+            if (typeof document !== "undefined") {
+                var sheets = document.adoptedStyleSheets;
+                if (sheets && typeof sheets.length === "number") {
+                    var icons = 0;
+                    for (var i = 0; i < sheets.length; i++) {
+                        var rule = sheets[i].cssRules && sheets[i].cssRules[0];
+                        if (rule && rule.selectorText && rule.selectorText.indexOf("farotv=ads") !== -1) icons++;
+                    }
+                    snapshot.styles.adopted = sheets.length;
+                    snapshot.styles.icons = icons;
                 }
-                snapshot.styles.adopted = sheets.length;
-                snapshot.styles.icons = icons;
-            }
-            if (document.getElementsByTagName) {
-                var styleTags = document.getElementsByTagName("style");
-                var birdyTags = 0;
-                for (var j = 0; j < styleTags.length; j++) {
-                    if (styleTags[j].id && styleTags[j].id.indexOf("birdy-") === 0) birdyTags++;
+                if (typeof document.getElementsByTagName === "function") {
+                    var styleTags = document.getElementsByTagName("style");
+                    var birdyTags = 0;
+                    for (var j = 0; j < styleTags.length; j++) {
+                        var tagId = styleTags[j].id;
+                        if (tagId && tagId.indexOf("birdy-") === 0) {
+                            birdyTags++;
+                            if (tagId === "birdy-icons-style" && snapshot.styles.icons === undefined) {
+                                snapshot.styles.icons = 1;
+                            }
+                        }
+                    }
+                    snapshot.styles.styleTags = styleTags.length;
+                    snapshot.styles.birdyTags = birdyTags;
                 }
-                snapshot.styles.styleTags = styleTags.length;
-                snapshot.styles.birdyTags = birdyTags;
             }
         } catch (ignored) {}
 

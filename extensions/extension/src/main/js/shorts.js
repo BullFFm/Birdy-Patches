@@ -3,6 +3,9 @@
 (function () {
     if (!window.youtv) return;
 
+    var hasOwn = Object.prototype.hasOwnProperty;
+    var isArray = Array.isArray;
+
     var SKIP_WALK_KEYS = {
         trackingParams: true,
         loggingDirectives: true,
@@ -38,7 +41,7 @@
         if (cmd && cmd.reelWatchEndpoint) return true;
 
         var overlays = r.thumbnailOverlays;
-        if (Array.isArray(overlays)) {
+        if (isArray(overlays)) {
             for (var i = 0; i < overlays.length; i++) {
                 var ts = overlays[i] && overlays[i].thumbnailOverlayTimeStatusRenderer;
                 if (ts && ts.style === "SHORTS") return true;
@@ -46,7 +49,7 @@
         }
         var th = r.header && r.header.tileHeaderRenderer;
         var thOverlays = th && th.thumbnailOverlays;
-        if (Array.isArray(thOverlays)) {
+        if (isArray(thOverlays)) {
             for (var j = 0; j < thOverlays.length; j++) {
                 var tts = thOverlays[j] && thOverlays[j].thumbnailOverlayTimeStatusRenderer;
                 if (tts && tts.style === "SHORTS") return true;
@@ -58,26 +61,26 @@
     function isEmptyShortsShelf(entry) {
         if (!entry || typeof entry !== "object") return false;
         var isr = entry.itemSectionRenderer;
-        var shelf = entry.shelfRenderer || (isr && Array.isArray(isr.contents) &&
+        var shelf = entry.shelfRenderer || (isr && isArray(isr.contents) &&
             isr.contents.length === 1 && isr.contents[0] && isr.contents[0].shelfRenderer);
 
         if (shelf && shelf.content && typeof shelf.content === "object") {
             var list = shelf.content.horizontalListRenderer || shelf.content.gridRenderer || shelf.content.expandedShelfContentsRenderer;
-            if (list && Array.isArray(list.items) && list.items.length === 0) return true;
+            if (list && isArray(list.items) && list.items.length === 0) return true;
         }
-        if (isr && Array.isArray(isr.contents) && isr.contents.length === 0) return true;
+        if (isr && isArray(isr.contents) && isr.contents.length === 0) return true;
 
         var rsr = entry.richSectionRenderer;
         if (rsr && rsr.content && rsr.content.richShelfRenderer) {
             var c = rsr.content.richShelfRenderer.contents;
-            if (Array.isArray(c) && c.length === 0) return true;
+            if (isArray(c) && c.length === 0) return true;
         }
         return false;
     }
 
     function pruneEmptyShortsShelves(node, depth) {
         if (!node || typeof node !== "object" || depth > 12) return;
-        if (Array.isArray(node)) {
+        if (isArray(node)) {
             var w = 0;
             for (var r = 0, len = node.length; r < len; r++) {
                 var el = node[r];
@@ -86,13 +89,13 @@
                 if (w !== r) node[w] = el;
                 w++;
             }
-            if (w !== node.length) node.splice(w, node.length - w);
+            if (w !== len) node.splice(w, len - w);
             return;
         }
         for (var k in node) {
-            if (SKIP_WALK_KEYS[k]) continue;
+            if (SKIP_WALK_KEYS[k] || !hasOwn.call(node, k)) continue;
             var child = node[k];
-            if (child && typeof child === "object" && Object.prototype.hasOwnProperty.call(node, k)) {
+            if (child && typeof child === "object") {
                 pruneEmptyShortsShelves(child, depth + 1);
             }
         }
@@ -151,6 +154,10 @@
     }
 
     if (typeof document !== "undefined" && typeof window !== "undefined") {
+        var SHORTS_URL_RE = /\/shorts(?:\/|\b|\?|#)|reelWatchEndpoint|isShorts|\breel\b/i;
+        var WATCH_URL_RE = /\/watch(?:\/|\b|\?|#)|[?&#]v=/i;
+        var VIDEO_ID_RE = /(?:\/shorts\/|[?&#]v=)([A-Za-z0-9_-]{11})/;
+
         var lastUserKeyAt = 0;
         var lastAdvanceAt = 0;
         var lastShortVid = "";
@@ -159,7 +166,14 @@
         var onVideoEndedRef = null;
         var onVideoTimeUpdateRef = null;
 
+        var cachedIsShort = false;
+        var cachedIsShortAt = 0;
+        var cachedIsShortVideo = null;
+
+        var cachedKeyDown = null;
+        var cachedKeyUp = null;
         var inSyntheticDown = false;
+
         if (typeof window.addEventListener === "function") {
             window.addEventListener("keydown", function (e) {
                 if (inSyntheticDown || (e && e.isTrusted === false)) return;
@@ -218,15 +232,15 @@
             return false;
         }
 
-        function isShortsPlayerActive(video) {
+        function computeIsShortsPlayerActive(video) {
             try {
                 if (typeof window.birdyIsCurrentShort === "function" && window.birdyIsCurrentShort()) {
                     return true;
                 }
-                var href = (location.href || "") + " " + (location.hash || "");
-                if (/\/shorts|reelWatchEndpoint|isShorts|reel/i.test(href)) return true;
+                var href = (typeof location !== "undefined" ? ((location.href || "") + " " + (location.hash || "")) : "");
+                if (SHORTS_URL_RE.test(href)) return true;
 
-                var isWatchUrl = /\/watch|[?&#]v=/.test(href);
+                var isWatchUrl = WATCH_URL_RE.test(href);
                 if (video && hasShortsAncestor(video)) return true;
                 if (isWatchUrl) return false;
 
@@ -245,6 +259,17 @@
             return false;
         }
 
+        function isShortsPlayerActive(video, force) {
+            var now = Date.now();
+            if (!force && video === cachedIsShortVideo && (now - cachedIsShortAt) < 400) {
+                return cachedIsShort;
+            }
+            cachedIsShortVideo = video;
+            cachedIsShortAt = now;
+            cachedIsShort = computeIsShortsPlayerActive(video);
+            return cachedIsShort;
+        }
+
         function getCurrentShortId() {
             try {
                 var player = findShortPlayer();
@@ -253,7 +278,8 @@
                     if (d && d.video_id) return String(d.video_id);
                 }
             } catch (e) {}
-            var m = /(?:\/shorts\/|[?&#]v=)([A-Za-z0-9_-]{11})/.exec((location.hash || "") + " " + (location.href || ""));
+            var href = typeof location !== "undefined" ? ((location.hash || "") + " " + (location.href || "")) : "";
+            var m = VIDEO_ID_RE.exec(href);
             return m ? m[1] : "";
         }
 
@@ -296,17 +322,25 @@
             return best || vids[0];
         }
 
+        function createArrowDownEvent(type) {
+            try {
+                var ev = new KeyboardEvent(type, { key: "ArrowDown", code: "ArrowDown", bubbles: true, cancelable: true });
+                try { Object.defineProperty(ev, "keyCode", { get: function () { return 40; } }); } catch (e) {}
+                try { Object.defineProperty(ev, "which", { get: function () { return 40; } }); } catch (e) {}
+                return ev;
+            } catch (e) {
+                return null;
+            }
+        }
+
         function fireDownKey() {
             inSyntheticDown = true;
             try {
+                if (!cachedKeyDown) cachedKeyDown = createArrowDownEvent("keydown");
+                if (!cachedKeyUp) cachedKeyUp = createArrowDownEvent("keyup");
                 var target = document.activeElement || document.body || window;
-                var types = ["keydown", "keyup"];
-                for (var i = 0; i < types.length; i++) {
-                    var ev = new KeyboardEvent(types[i], { key: "ArrowDown", code: "ArrowDown", bubbles: true, cancelable: true });
-                    try { Object.defineProperty(ev, "keyCode", { get: function () { return 40; } }); } catch (e) {}
-                    try { Object.defineProperty(ev, "which", { get: function () { return 40; } }); } catch (e) {}
-                    target.dispatchEvent(ev);
-                }
+                if (cachedKeyDown) target.dispatchEvent(cachedKeyDown);
+                if (cachedKeyUp) target.dispatchEvent(cachedKeyUp);
             } catch (e) {
             } finally {
                 inSyntheticDown = false;
@@ -317,9 +351,10 @@
             var now = Date.now();
             if (now - lastAdvanceAt < 2000) return;
             if (isAnyBirdyOverlayOpen()) return;
-            if (!isAutoScrollEnabled(false) || !isShortsPlayerActive(video)) return;
+            if (!isAutoScrollEnabled(false) || !isShortsPlayerActive(video, true)) return;
             lastAdvanceAt = now;
             prevShortTime = 0;
+            cachedIsShortAt = 0;
             youtv.report("shorts-autoscroll: advancing (" + reason + ")");
             fireDownKey();
         }
@@ -332,7 +367,7 @@
             var dur = times.dur;
             var cur = times.cur;
             var vid = getCurrentShortId();
-            var isShort = isShortsPlayerActive(video);
+            var isShort = isShortsPlayerActive(video, false);
             var now = Date.now();
 
             if (!isShort) {
@@ -356,7 +391,7 @@
             }
 
             if (isFinite(dur) && dur >= 1.2 && dur <= 190) {
-                if (!userRecentlyPressed && prevShortTime > 0.5 && cur >= dur - 0.35) {
+                if (!userRecentlyPressed && prevShortTime > 0.25 && cur >= dur - 0.35) {
                     triggerNextShort("end", video);
                     return;
                 }
@@ -365,24 +400,36 @@
             prevShortTime = cur;
         }
 
+        function unbindShortVideo() {
+            if (boundShortVideo && typeof boundShortVideo.removeEventListener === "function") {
+                try {
+                    if (onVideoEndedRef) boundShortVideo.removeEventListener("ended", onVideoEndedRef);
+                    if (onVideoTimeUpdateRef) boundShortVideo.removeEventListener("timeupdate", onVideoTimeUpdateRef);
+                } catch (e) {}
+            }
+            boundShortVideo = null;
+            onVideoEndedRef = null;
+            onVideoTimeUpdateRef = null;
+            prevShortTime = 0;
+            cachedIsShortVideo = null;
+            cachedIsShortAt = 0;
+        }
+
         function bindShortVideo() {
-            if (document.hidden || !isAutoScrollEnabled(false)) return;
+            if (document.hidden) return;
+            if (!isAutoScrollEnabled(false)) {
+                if (boundShortVideo) unbindShortVideo();
+                return;
+            }
             var video = findActiveVideo();
             if (!video) return;
 
             if (video !== boundShortVideo) {
-                if (boundShortVideo && typeof boundShortVideo.removeEventListener === "function") {
-                    try {
-                        if (onVideoEndedRef) boundShortVideo.removeEventListener("ended", onVideoEndedRef);
-                        if (onVideoTimeUpdateRef) boundShortVideo.removeEventListener("timeupdate", onVideoTimeUpdateRef);
-                    } catch (e) {}
-                }
-
+                unbindShortVideo();
                 boundShortVideo = video;
-                prevShortTime = 0;
 
                 onVideoEndedRef = function () {
-                    if (isAutoScrollEnabled(false) && isShortsPlayerActive(video)) {
+                    if (isAutoScrollEnabled(false) && isShortsPlayerActive(video, true)) {
                         triggerNextShort("ended", video);
                     }
                 };
@@ -399,10 +446,12 @@
         }
 
         window.birdyIsShortsPlayerActive = function () {
-            return isShortsPlayerActive(findActiveVideo());
+            return isShortsPlayerActive(findActiveVideo(), true);
         };
         window.birdySyncShortsAutoScroll = function () {
-            isAutoScrollEnabled(true);
+            if (!isAutoScrollEnabled(true) && boundShortVideo) {
+                unbindShortVideo();
+            }
         };
 
         setInterval(bindShortVideo, 500);

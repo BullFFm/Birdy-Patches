@@ -32,11 +32,12 @@
         var keyLen = keyFilters.length;
         if (itemLen === 0 && keyLen === 0) return 0;
 
+        var singleItemFilter = itemLen === 1 ? itemFilters[0] : null;
+        var singleItemRule = singleItemFilter ? singleItemFilter.rule.item : null;
         var visited = 0;
 
         function walk(node, depth) {
             if (!node || typeof node !== "object" || depth > 30) return;
-            if (isSealed && isSealed(node)) return;
             visited++;
 
             if (isArray(node)) {
@@ -49,7 +50,12 @@
 
                     // Fast path for primitives/nulls inside arrays
                     if (item && typeof item === "object") {
-                        if (itemLen > 0) {
+                        if (singleItemRule) {
+                            if (singleItemRule(item)) {
+                                singleItemFilter.removed++;
+                                continue;
+                            }
+                        } else if (itemLen > 0) {
                             var removeItem = false;
                             for (var f = 0; f < itemLen; f++) {
                                 if (itemFilters[f].rule.item(item)) {
@@ -71,24 +77,30 @@
                 }
 
                 // Use splice() instead of .length = write for Cobalt Proxy compatibility
-                if (write !== len) {
+                if (write !== len && (!isSealed || !isSealed(node))) {
                     node.splice(write, len - write);
                 }
                 return;
             }
 
             if (keyLen > 0) {
+                var nodeSealed = isSealed ? isSealed(node) : false;
                 for (var key in node) {
                     if (SKIP_BRANCHES[key] || !hasOwn.call(node, key)) continue;
                     var removeKey = false;
                     for (var kf = 0; kf < keyLen; kf++) {
                         if (keyFilters[kf].rule.key(key)) {
-                            try {
-                                delete node[key];
-                            } catch (e) {
-                                node[key] = undefined;
+                            if (!nodeSealed) {
+                                try {
+                                    delete node[key];
+                                    keyFilters[kf].removed++;
+                                } catch (e) {
+                                    try {
+                                        node[key] = undefined;
+                                        keyFilters[kf].removed++;
+                                    } catch (e2) {}
+                                }
                             }
-                            keyFilters[kf].removed++;
                             removeKey = true;
                             break;
                         }

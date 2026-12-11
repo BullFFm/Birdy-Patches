@@ -222,13 +222,14 @@
         if (!isFinite(l)) l = 45;
         return [((h % 360) + 360) % 360, Math.max(0, Math.min(100, s)), Math.max(15, Math.min(85, l))];
     }
-
     // ---- Storage helpers ----------------------------------------------------------------------
+    var rawParse = window.youtv.rawParse || JSON.parse;
+
     function getBool(key, def) {
         try {
             var raw = localStorage.getItem(STORAGE_PREFIX + key);
             if (raw !== null) {
-                var parsed = JSON.parse(raw);
+                var parsed = rawParse(raw);
                 if (parsed && typeof parsed.data === "boolean") return parsed.data;
             }
         } catch (e) {}
@@ -245,7 +246,7 @@
         try {
             var raw = localStorage.getItem(STORAGE_PREFIX + key);
             if (raw !== null) {
-                var parsed = JSON.parse(raw);
+                var parsed = rawParse(raw);
                 if (typeof parsed === "string") return parsed;
                 if (parsed && typeof parsed.data === "string") return parsed.data;
             }
@@ -264,7 +265,7 @@
         try {
             var raw = localStorage.getItem(STORAGE_PREFIX + "YOUTV_SPONSORBLOCK_" + upper + "_MODE");
             if (raw) {
-                var m = JSON.parse(raw);
+                var m = rawParse(raw);
                 if (m === "skip" || m === "prompt" || m === "off") return m;
             }
         } catch (e) {}
@@ -560,6 +561,7 @@
     var contentEl = null;
     var contentInnerEl = null;
     var sidebarTabs = [];
+    var lastSidebarLang = "";
     var currentRows = [];
     var focusedNodes = [];
     var restartBannerInserted = false;
@@ -592,6 +594,7 @@
     function createScreen() {
         if (screenEl) return;
         screenEl = document.createElement("div");
+        screenEl.id = "birdytv-settings-hub";
         screenEl.className = "birdy-yt-screen";
 
         var topbar = document.createElement("div");
@@ -632,6 +635,7 @@
     }
 
     function buildSidebarOnce() {
+        lastSidebarLang = (window.youtv && typeof window.youtv.locale === "function") ? window.youtv.locale() : "en";
         sidebarInnerEl.textContent = "";
         sidebarTabs = [];
 
@@ -1218,6 +1222,11 @@
                     if (window.farotvI18n && typeof window.farotvI18n.setLanguage === "function") {
                         window.farotvI18n.setLanguage(newLang);
                     }
+                    if (screenEl) {
+                        screenEl.dir = (window.farotvI18n && typeof window.farotvI18n.direction === "function")
+                            ? window.farotvI18n.direction()
+                            : "ltr";
+                    }
                     pendingRestart = true;
                     updateTopbarTexts();
                     buildSidebarOnce();
@@ -1238,7 +1247,7 @@
                             { id: "stock", text: t("about.fix_links.step1") },
                             { id: "birdy", text: t("about.fix_links.step2") }
                         ],
-                        "",
+                        "birdy",
                         function (choice) {
                             if (window.youtv && typeof window.youtv.report === "function") {
                                 window.youtv.report(choice === "stock" ? "@fixlinks_stock" : "@fixlinks_birdy");
@@ -1260,10 +1269,10 @@
             var repoSummary = document.createElement("span");
             repoSummary.className = "birdy-yt-row-summary";
             repoSummary.textContent = "BIRDY141/Birdy-Patches • " + ytVer;
-            repoLeft.appendChild(repoTitle);
+                        repoLeft.appendChild(repoTitle);
             repoLeft.appendChild(repoSummary);
             repoRow.appendChild(repoLeft);
-            frag.appendChild(repoRow);
+            appendRow(frag, repoRow);
         }
 
         if (pendingRestart || activeTabKey === "about") {
@@ -1274,9 +1283,11 @@
     }
     function setRowDisabled(row, disabled) {
         if (!row) return;
-        row._disabled = !!disabled;
+        var next = !!disabled;
+        if (row._disabled === next) return;
+        row._disabled = next;
         if (row.classList) {
-            row.classList.toggle("birdy-row-disabled", row._disabled);
+            row.classList.toggle("birdy-row-disabled", next);
         }
     }
 
@@ -1297,6 +1308,15 @@
     }
 
     function appendRow(frag, row) {
+        var idx = currentRows.length;
+        if (typeof row.addEventListener === "function") {
+            row.addEventListener("click", function () {
+                if (row._disabled) return;
+                focusArea = "content";
+                focusContentIndex = idx;
+                updateFocusUI();
+            }, true);
+        }
         frag.appendChild(row);
         currentRows.push(row);
     }
@@ -1886,17 +1906,22 @@
         if (e.stopImmediatePropagation) e.stopImmediatePropagation();
     }
 
+    function isBackKey(e, code) {
+        return code === 27 || code === 4 || code === 8 || code === 461 || code === 10009 ||
+            e.key === "Escape" || e.key === "GoBack" || e.key === "BrowserBack" || e.key === "Back";
+    }
+
     function onKeyDown(e) {
         if (!isHubOpen()) return;
         var code = e.keyCode || e.which;
 
         if (activeColorPicker) {
             var st = activeColorPicker.state;
-            if (code === 27 || code === 4 || code === 10009 ||
-                e.key === "Escape" || e.key === "GoBack" || e.key === "BrowserBack") {
+            if (isBackKey(e, code)) {
                 stopEvent(e);
                 closeColorPicker(false);
             } else if (code === 38) { // UP
+
                 stopEvent(e);
                 if (st.rowIdx > 0) {
                     st.rowIdx--;
@@ -1954,11 +1979,11 @@
         }
 
         if (activeDropdown) {
-            if (code === 27 || code === 4 || code === 10009 || code === 37 ||
-                e.key === "Escape" || e.key === "GoBack" || e.key === "BrowserBack") {
+            if (isBackKey(e, code) || code === 37) {
                 stopEvent(e);
                 closeDropdown();
             } else if (code === 38) { // UP
+
                 stopEvent(e);
                 if (activeDropdown.focusIdx > 0) {
                     activeDropdown.focusIdx--;
@@ -1980,9 +2005,10 @@
             return;
         }
 
-        // BACK: 27 (Escape), 4 (Android Back), 10009 (Tizen Back)
-        if (code === 27 || code === 4 || code === 10009 || e.key === "Escape" || e.key === "GoBack" || e.key === "BrowserBack") {
+        // BACK: 27 (Escape), 4 (Android Back), 8 (Backspace), 461 (webOS Back), 10009 (Tizen Back)
+        if (isBackKey(e, code)) {
             stopEvent(e);
+
             if (focusArea === "content") {
                 focusArea = "sidebar";
                 updateFocusUI();
@@ -2071,8 +2097,17 @@
         return !!(screenEl && screenEl.classList.contains("show"));
     }
 
+    var closeKeyTimer = null;
+
     function openHub(initialTab) {
+        if (closeKeyTimer) {
+            clearTimeout(closeKeyTimer);
+            closeKeyTimer = null;
+        }
         createScreen();
+        screenEl.dir = (window.farotvI18n && typeof window.farotvI18n.direction === "function")
+            ? window.farotvI18n.direction()
+            : "ltr";
         if (initialTab) {
             for (var i = 0; i < TABS.length; i++) {
                 if (TABS[i].key === initialTab) {
@@ -2084,8 +2119,11 @@
         }
         screenEl.classList.add("show");
         if (typeof window.birdySyncTheme === "function") window.birdySyncTheme();
-        updateTopbarTexts();
-        buildSidebarOnce();
+        var curLang = (window.youtv && typeof window.youtv.locale === "function") ? window.youtv.locale() : "en";
+        if (curLang !== lastSidebarLang || !sidebarTabs.length) {
+            updateTopbarTexts();
+            buildSidebarOnce();
+        }
         renderContent();
         focusArea = "sidebar";
         updateFocusUI();
@@ -2105,7 +2143,9 @@
         if (!screenEl) return;
         screenEl.classList.remove("show");
         window.removeEventListener("keydown", onKeyDown, true);
-        setTimeout(function () {
+        if (closeKeyTimer) clearTimeout(closeKeyTimer);
+        closeKeyTimer = setTimeout(function () {
+            closeKeyTimer = null;
             window.removeEventListener("keypress", stopEvent, true);
             window.removeEventListener("keyup", stopEvent, true);
         }, 250);

@@ -8,31 +8,31 @@
     var NEGATIVE_TTL = 2 * 60 * 1000;
     var CACHE_LIMIT = 100;
 
+    var hasOwn = Object.prototype.hasOwnProperty;
+    var isArray = Array.isArray;
+
     var cache = new Map();
     var inFlight = new Map();
     var numberFormatter = null;
     var formatterLocale = null;
-    var compactSupported = null;
 
     function compact(n) {
         try {
             var language = youtv.locale();
-            if (compactSupported !== false && (!numberFormatter || formatterLocale !== language)) {
+            if (formatterLocale !== language) {
+                formatterLocale = language;
+                numberFormatter = null;
                 var fmt = new Intl.NumberFormat(language, { notation: "compact", maximumFractionDigits: 1 });
                 var sample = fmt.format(1500);
-                if (sample === "1500" || sample === "1,500") {
-                    compactSupported = false;
-                } else {
-                    compactSupported = true;
+                if (sample !== "1500" && sample !== "1,500") {
                     numberFormatter = fmt;
-                    formatterLocale = language;
                 }
             }
-            if (compactSupported && numberFormatter) {
+            if (numberFormatter) {
                 return numberFormatter.format(n);
             }
         } catch (e) {
-            compactSupported = false;
+            numberFormatter = null;
         }
         if (n >= 1e9) return (Math.round(n / 1e8) / 10) + "B";
         if (n >= 1e6) return (Math.round(n / 1e5) / 10) + "M";
@@ -77,7 +77,7 @@
 
     function findLikeButtons(node, buttons, depth) {
         if (!node || typeof node !== "object" || depth > 36) return;
-        if (Array.isArray(node)) {
+        if (isArray(node)) {
             for (var i = 0; i < node.length; i++) {
                 findLikeButtons(node[i], buttons, depth + 1);
             }
@@ -112,8 +112,21 @@
                 return;
             }
         }
+        if (node.dislikeButtonRenderer) {
+            var db = node.dislikeButtonRenderer;
+            var dbId = db.target && db.target.videoId;
+            if (typeof dbId === "string" && dbId.length === 11) {
+                buttons.push({
+                    videoId: dbId,
+                    likeRenderer: null,
+                    dislikeRenderer: db,
+                    hidden: false
+                });
+                return;
+            }
+        }
         for (var key in node) {
-            if (SKIP_WALK_KEYS[key] || !Object.prototype.hasOwnProperty.call(node, key)) continue;
+            if (SKIP_WALK_KEYS[key] || !hasOwn.call(node, key)) continue;
             var child = node[key];
             if (child && typeof child === "object") {
                 findLikeButtons(child, buttons, depth + 1);
@@ -135,7 +148,7 @@
         summaryKey: "feature.ryd.summary",
         defaultEnabled: true,
         onResponse: function (response, settings, text) {
-            if (!youtv.mentions(text, ["likeButtonRenderer", "segmentedLikeDislikeButtonRenderer"])) return;
+            if (!youtv.mentions(text, ["likeButtonRenderer", "segmentedLikeDislikeButtonRenderer", "dislikeButtonRenderer"])) return;
             var buttons = [];
             findLikeButtons(response, buttons, 0);
             if (!buttons.length) return;
@@ -178,11 +191,12 @@
                                 putCache(videoId, -1, NEGATIVE_TTL);
                                 return;
                             }
-                            putCache(videoId, data.dislikes, CACHE_TTL);
+                            var cleanDislikes = Math.floor(data.dislikes);
+                            putCache(videoId, cleanDislikes, CACHE_TTL);
                             for (var t = 0; t < targets.length; t++) {
-                                apply(targets[t], data.dislikes);
+                                apply(targets[t], cleanDislikes);
                             }
-                            youtv.report("ryd: " + videoId + " " + data.dislikes + " dislikes");
+                            youtv.report("ryd: " + videoId + " " + cleanDislikes + " dislikes");
                         });
                     } catch (e) {
                         inFlight.delete(videoId);

@@ -106,7 +106,7 @@
             var value;
             try { value = namespace[names[i]]; } catch (e) { continue; }
             if (!value || typeof value !== "object") continue;
-            if (value instanceof Map) {
+            if (typeof value.has === "function" && typeof value.set === "function") {
                 if (!defaults && value.has("ENABLE_PREVIEWS_WITH_SOUND")) defaults = value;
             } else if (!registry && !Array.isArray(value) && value.ENABLE_PREVIEWS_WITH_SOUND === true) {
                 registry = value;
@@ -329,11 +329,18 @@
     }
 
     var icons = {};
-    function setIcons(map) { icons = map || {}; }
+    var thumbnailCache = Object.create(null);
+    function setIcons(map) {
+        icons = map || {};
+        thumbnailCache = Object.create(null);
+    }
     function settingThumbnail(setting) {
         var icon = (setting.extra && icons[setting.feature + "." + setting.extra]) || icons[setting.feature];
         if (!icon) return undefined;
-        return { thumbnails: [{ url: GSTATIC_PICTURE + icon }] };
+        if (!thumbnailCache[icon]) {
+            thumbnailCache[icon] = { thumbnails: [{ url: GSTATIC_PICTURE + icon }] };
+        }
+        return thumbnailCache[icon];
     }
 
     function injectSettingsCategory(response) {
@@ -436,13 +443,14 @@
     var nextRequest = 1;
 
     function request(url, callback) {
+        var cb = typeof callback === "function" ? callback : null;
         var existing = pendingUrls[url];
         if (existing && pending[existing]) {
-            pending[existing].callbacks.push(callback);
+            if (cb) pending[existing].callbacks.push(cb);
             return existing;
         }
         var id = nextRequest++;
-        var entry = { url: url, callbacks: [callback], timer: null };
+        var entry = { url: url, callbacks: cb ? [cb] : [], timer: null };
         pending[id] = entry;
         pendingUrls[url] = id;
         entry.timer = setTimeout(function () { deliver(id, 0, ""); }, 60000);
@@ -451,8 +459,9 @@
     }
 
     function translate(lang, text, callback) {
+        var cb = typeof callback === "function" ? callback : null;
         var id = nextRequest++;
-        var entry = { url: "", callbacks: [callback], timer: null };
+        var entry = { url: "", callbacks: cb ? [cb] : [], timer: null };
         pending[id] = entry;
         entry.timer = setTimeout(function () { deliver(id, 0, ""); }, 30000);
         report("@tx " + id + " " + lang + " " + JSON.stringify(text));
@@ -547,7 +556,6 @@
                     try { filterResponseTree(result, text); }
                     catch (e) { report("tree filters failed: " + e); }
                 }
-                continue;
             }
             if (typeof feature.definition.onResponse !== "function" || !feature.enabled()) continue;
             var featureStart = profiling ? clock() : 0;

@@ -5,6 +5,8 @@
 (function () {
     if (!window.youtv || !youtv.request) return;
 
+    var parseFn = youtv.rawParse || JSON.parse;
+
     var CATEGORIES = [
         { key: "sponsor", titleKey: "sponsor.sponsor.title", promptTitleKey: "sponsor.sponsor.prompt.title", labelKey: "sponsor.sponsor.label", actionKey: "sponsor.sponsor.action", default: true },
         { key: "selfpromo", titleKey: "sponsor.selfpromo.title", promptTitleKey: "sponsor.selfpromo.prompt.title", labelKey: "sponsor.selfpromo.label", actionKey: "sponsor.selfpromo.action", default: true },
@@ -65,7 +67,9 @@
     var segments = [];
     var VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
     function currentVideoId() {
-        var match = /(?:[?&#]v=|\/watch\/|\/shorts\/)([A-Za-z0-9_-]{11})/.exec((location.hash || "") + " " + (location.search || ""));
+        var locHash = (typeof location !== "undefined" && location.hash) ? location.hash : "";
+        var locSearch = (typeof location !== "undefined" && location.search) ? location.search : "";
+        var match = /(?:[?&#]v=|\/watch\/|\/shorts\/)([A-Za-z0-9_-]{11})/.exec(locHash + " " + locSearch);
         if (match) return match[1];
         try {
             var mp = document.getElementById ? document.getElementById("movie_player") : null;
@@ -86,7 +90,7 @@
         var rawMode = null;
         try {
             var raw = localStorage.getItem("yt.leanback.default::YOUTV_SPONSORBLOCK_" + key.toUpperCase() + "_MODE");
-            if (raw) rawMode = JSON.parse(raw);
+            if (raw) rawMode = parseFn(raw);
         } catch (e) {}
 
         var res = "off";
@@ -161,7 +165,7 @@
                 return;
             }
             var list;
-            try { list = youtv.rawParse(body); } catch (e) { return; }
+            try { list = parseFn(body); } catch (e) { return; }
             if (!Array.isArray(list)) return;
             var labels = {};
             var actions = {};
@@ -183,9 +187,10 @@
                 };
             });
             youtv.report("sponsorblock: " + segments.length + " segment(s) for " + id);
-            updateSeekbarMarkers(true);
+            updateSeekbarMarkers(true, null);
         });
     }
+
     // ---- Cobalt-safe style controller (<style> fallback when CSSStyleSheet is unsupported) ---
     function createStyleController(id) {
         try {
@@ -271,6 +276,7 @@
         }
         return null;
     }
+
     function getPlayerMount() {
         if (!document) return null;
         try {
@@ -386,7 +392,7 @@
             if (e.stopImmediatePropagation) e.stopImmediatePropagation();
             var target = activePromptSegment;
             hidePrompt();
-            var video = document.querySelector("video");
+            var video = document.querySelector ? document.querySelector("video") : null;
             if (video && isFinite(video.duration)) {
                 target.skipped = true;
                 video.currentTime = Math.min(target.end, video.duration - 0.1);
@@ -438,7 +444,7 @@
                 if (!activePromptSegment) return;
                 var target = activePromptSegment;
                 hidePrompt();
-                var video = document.querySelector("video");
+                var video = document.querySelector ? document.querySelector("video") : null;
                 if (video && isFinite(video.duration)) {
                     target.skipped = true;
                     video.currentTime = Math.min(target.end, video.duration - 0.1);
@@ -464,6 +470,7 @@
             window.addEventListener("keydown", onPromptKeyDown, true);
         }
     }
+
     // ---- seekbar colored markers --------------------------------------------------------------
     var lastMarkersKey = "";
     var lastBarSelector = "";
@@ -553,6 +560,7 @@
         } catch (e) {}
         return opacity;
     }
+
     var KNOWN_BAR_SELECTORS = [
         ".ytlr-multi-markers-player-bar-renderer-bar",
         ".progress-bar-line",
@@ -691,12 +699,12 @@
         return "linear-gradient(to right, " + stops.join(", ") + ")";
     }
 
-    function updateSeekbarMarkers(forceBarSearch) {
+    function updateSeekbarMarkers(forceBarSearch, videoEl) {
         if (!feature || !feature.enabled() || !seekbarFeature || !seekbarFeature.enabled()) {
             clearSeekbarMarkers();
             return;
         }
-        var video = document.querySelector ? document.querySelector("video") : null;
+        var video = videoEl || (document.querySelector ? document.querySelector("video") : null);
         if (!video || !isFinite(video.duration) || video.duration <= 0 || !segments.length) {
             clearSeekbarMarkers();
             return;
@@ -736,6 +744,7 @@
             lastMarkersKey = markersKey;
         }
     }
+
     // ---- 3-choice settings page enhancer (On, Prompt to skip, Off) ----------------------------
     function updateButtonCheckmarks(pane, catKey) {
         if (!pane || typeof pane.querySelectorAll !== "function") return;
@@ -762,6 +771,13 @@
 
     function enhanceSettingsPane() {
         if (!document || !document.body || typeof document.querySelectorAll !== "function") return;
+        if (typeof document.querySelector === "function" && !document.querySelector("ytlr-setting-boolean-renderer, [class*='setting']")) return;
+
+        var expectedTitles = [];
+        for (var c = 0; c < CATEGORIES.length; c++) {
+            expectedTitles.push(youtv.t(CATEGORIES[c].titleKey));
+        }
+
         var titles = document.querySelectorAll("h1, h2, h3, [class*='title'], [class*='heading']");
         var activeCat = null;
         var activeTitleEl = null;
@@ -770,15 +786,14 @@
             var el = titles[i];
             var txt = (el.textContent || "").trim();
             if (!txt) continue;
-            for (var c = 0; c < CATEGORIES.length; c++) {
-                var cat = CATEGORIES[c];
-                var expected = youtv.t(cat.titleKey);
+            for (var j = 0; j < CATEGORIES.length; j++) {
+                var expected = expectedTitles[j];
                 if (txt === expected || txt.indexOf(expected) !== -1 || expected.indexOf(txt) !== -1) {
                     var p = el.closest ? (el.closest("ytlr-setting-boolean-renderer, [class*='setting'], [class*='pane'], [class*='renderer']") || el.parentElement) : el.parentElement;
                     if (p && p.querySelectorAll) {
                         var btns = p.querySelectorAll("[role='button'], button");
                         if (btns.length >= 2) {
-                            activeCat = cat;
+                            activeCat = CATEGORIES[j];
                             activeTitleEl = el;
                             break;
                         }
@@ -851,7 +866,10 @@
 
             onBtn.addEventListener("keydown", function (e) {
                 var code = e.keyCode || e.which;
-                if (code === 40 && promptBtn.focus) {
+                if (code === 13 || code === 23) {
+                    setCategoryMode(currentKey, "skip");
+                    setTimeout(function () { updateButtonCheckmarks(pane, currentKey); }, 50);
+                } else if (code === 40 && promptBtn.focus) {
                     if (e.preventDefault) e.preventDefault();
                     if (e.stopPropagation) e.stopPropagation();
                     promptBtn.focus();
@@ -860,7 +878,10 @@
 
             offBtn.addEventListener("keydown", function (e) {
                 var code = e.keyCode || e.which;
-                if (code === 38 && promptBtn.focus) {
+                if (code === 13 || code === 23) {
+                    setCategoryMode(currentKey, "off");
+                    setTimeout(function () { updateButtonCheckmarks(pane, currentKey); }, 50);
+                } else if (code === 38 && promptBtn.focus) {
                     if (e.preventDefault) e.preventDefault();
                     if (e.stopPropagation) e.stopPropagation();
                     promptBtn.focus();
@@ -880,6 +901,7 @@
 
         updateButtonCheckmarks(pane, activeCat.key);
     }
+
     // ---- main playback tick -------------------------------------------------------------------
     setInterval(function () {
         if (typeof document !== "undefined" && document.hidden) return;
@@ -900,11 +922,11 @@
         }
 
         if (!videoId) return;
-        updateSeekbarMarkers(false);
+        var video = document.querySelector ? document.querySelector("video") : null;
+        updateSeekbarMarkers(false, video);
         if (isPromptShowing()) syncPromptPosition();
 
         if (!segments.length || !feature.enabled()) return;
-        var video = document.querySelector("video");
         if (!video || video.paused || !isFinite(video.duration)) {
             if (isPromptShowing()) hidePrompt();
             return;

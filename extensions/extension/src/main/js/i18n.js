@@ -14,12 +14,18 @@
     var listeners = [];
     var lastLanguage = null;
 
+    var lastRawSaved = null;
+    var lastParsedSaved = "";
+    var lastRawRequested = null;
+    var lastResolvedLocale = "en";
+
     function ensureCatalogsIndexed() {
         var current = window.__farotvTranslations;
         if (!current || current === sourceCatalogs) return;
         sourceCatalogs = current;
         normalizedCatalogs = Object.create(null);
         baseCatalogs = Object.create(null);
+        lastRawRequested = null;
 
         for (var rawKey in current) {
             if (!hasOwn.call(current, rawKey)) continue;
@@ -39,14 +45,18 @@
         try {
             var saved = localStorage.getItem("yt.leanback.default::YOUTV_LANGUAGE");
             if (saved !== null && saved !== "") {
-                var l = null;
-                try {
-                    var parsed = JSON.parse(saved);
-                    l = (typeof parsed === "string" ? parsed : (parsed && parsed.data));
-                } catch (parseErr) {
-                    l = String(saved).replace(/^["']+|["']+$/g, "").trim();
+                if (saved !== lastRawSaved) {
+                    lastRawSaved = saved;
+                    var l = null;
+                    try {
+                        var parsed = JSON.parse(saved);
+                        l = (typeof parsed === "string" ? parsed : (parsed && parsed.data));
+                    } catch (parseErr) {
+                        l = String(saved).replace(/^["']+|["']+$/g, "");
+                    }
+                    lastParsedSaved = (typeof l === "string" || typeof l === "number") ? String(l).trim() : "";
                 }
-                if (l && l !== "auto") return l;
+                if (lastParsedSaved && lastParsedSaved !== "auto") return lastParsedSaved;
             }
         } catch (ignored) {}
 
@@ -64,7 +74,11 @@
         var html = typeof document !== "undefined" ? document.documentElement : null;
         if (html && html.lang) return html.lang;
 
-        return (typeof navigator !== "undefined" && navigator.language) || "en";
+        if (typeof navigator !== "undefined") {
+            if (navigator.language) return navigator.language;
+            if (Array.isArray(navigator.languages) && navigator.languages[0]) return navigator.languages[0];
+        }
+        return "en";
     }
 
     function resolveCatalogLocale(requested) {
@@ -78,8 +92,16 @@
 
     function locale() {
         ensureCatalogsIndexed();
-        var requested = String(configuredLanguage()).toLowerCase().replace(/_/g, "-");
-        var language = resolveCatalogLocale(requested);
+        var rawReq = String(configuredLanguage());
+        var language;
+        if (rawReq === lastRawRequested) {
+            language = lastResolvedLocale;
+        } else {
+            lastRawRequested = rawReq;
+            var requested = rawReq.toLowerCase().replace(/_/g, "-").trim();
+            language = resolveCatalogLocale(requested);
+            lastResolvedLocale = language;
+        }
 
         if (lastLanguage !== language) {
             lastLanguage = language;
@@ -96,6 +118,7 @@
         var value = hasOwn.call(selected, key) ? selected[key] : fallbackCatalog[key];
         if (typeof value !== "string") return key;
         if (!values || value.indexOf("{") === -1) return value;
+        TOKEN_RE.lastIndex = 0;
         return value.replace(TOKEN_RE, function (token, name) {
             if (!hasOwn.call(values, name)) return token;
             var val = values[name];

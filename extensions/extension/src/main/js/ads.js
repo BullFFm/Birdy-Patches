@@ -1,4 +1,4 @@
-// Block ads (Final production build v9 for Smart TV / Cobalt):
+// Block ads (Final production build v10 for Smart TV / Cobalt):
 // - video ads: remove the ad schedule from player responses before the player reads it;
 // - sponsored tiles in feeds ("Patrocinado"): remove ad slot items from every list.
 // Based on utv-runtime's "adblock" patch (MIT License, Copyright (c) 2026 Dylan Duff) and
@@ -7,8 +7,6 @@
     if (!window.youtv) return;
 
     var hasOwn = Object.prototype.hasOwnProperty;
-
-    var AD_KEYS = ["adPlacements", "adSlots", "playerAds", "adBreakHeartbeatParams", "adSafetyReason"];
 
     var AD_ITEM_KEYS = [
         "adSlotRenderer", "inFeedAdLayoutRenderer", "promotedVideoRenderer",
@@ -79,7 +77,9 @@
         if (!root) return;
         try {
             if (!qrAdStyleEl) {
-                qrAdStyleEl = document.getElementById("birdy-qr-ad-style");
+                qrAdStyleEl = typeof document.getElementById === "function"
+                    ? document.getElementById("birdy-qr-ad-style")
+                    : null;
                 if (!qrAdStyleEl) {
                     qrAdStyleEl = document.createElement("style");
                     qrAdStyleEl.id = "birdy-qr-ad-style";
@@ -93,13 +93,11 @@
 
     function stripAds(value) {
         var hit = false;
-        for (var i = 0; i < AD_KEYS.length; i++) {
-            var key = AD_KEYS[i];
-            if (value[key] !== undefined) {
-                delete value[key];
-                hit = true;
-            }
-        }
+        if (value.adPlacements !== undefined) { delete value.adPlacements; hit = true; }
+        if (value.adSlots !== undefined) { delete value.adSlots; hit = true; }
+        if (value.playerAds !== undefined) { delete value.playerAds; hit = true; }
+        if (value.adBreakHeartbeatParams !== undefined) { delete value.adBreakHeartbeatParams; hit = true; }
+        if (value.adSafetyReason !== undefined) { delete value.adSafetyReason; hit = true; }
         var nested = value.playerResponse;
         if (nested && typeof nested === "object" && stripAds(nested)) {
             hit = true;
@@ -139,7 +137,7 @@
             return false;
         }
         for (var key in node) {
-            if (!hasOwn.call(node, key) || SKIP_WALK_KEYS[key]) continue;
+            if (SKIP_WALK_KEYS[key] || !hasOwn.call(node, key)) continue;
             var child = node[key];
             if (child && typeof child === "object") {
                 if (hasMembersOnlyBadge(child, depth + 1)) return true;
@@ -203,7 +201,7 @@
             return;
         }
         for (var key in node) {
-            if (!hasOwn.call(node, key) || SKIP_WALK_KEYS[key]) continue;
+            if (SKIP_WALK_KEYS[key] || !hasOwn.call(node, key)) continue;
             var child = node[key];
             if (child && typeof child === "object") {
                 pruneEmptyShelves(child, depth + 1);
@@ -216,12 +214,13 @@
         if (item.isAd === true) return true;
 
         for (var key in item) {
-            if (!hasOwn.call(item, key)) continue;
+            if (SKIP_WALK_KEYS[key] || !hasOwn.call(item, key)) continue;
             if (AD_ITEM_MAP[key] === true) return true;
             if (!cachedHideMembersOnly && SAFE_CARD_KEYS[key] === true) return false;
         }
 
-        var ep = (item.command && item.command.reelWatchEndpoint) || item.reelWatchEndpoint;
+        var cmd = item.command || item.navigationEndpoint || item.onSelectCommand;
+        var ep = (cmd && cmd.reelWatchEndpoint) || item.reelWatchEndpoint;
         if (ep && (ep.adParams || ep.adBreakParams || ep.adPlaybackContext || ep.adClientParams)) return true;
 
         var overlay = item.reelPlayerOverlayRenderer;
@@ -274,6 +273,7 @@
         var SPONSORED_RE = /^(Sponsored|Ad|Anuncio|Patrocinado|إعلان|ممول|مُموَّل|Реклама|Спонсор|Спонсировано)$/i;
         var QR_ATTR_RE = /qr[_-]?code|chart\.googleapis|shopping|pause[_-]?ad|companion[_-]?ad|timely[_-]?shelf/i;
         var QR_TEXT_RE = /↗| scan | qr /i;
+        var NON_PLAYER_HASH_RE = /^#\/(browse|home|search|library|subscriptions|settings)/i;
 
         var IGNORE_ANCESTORS =
             "#birdy-yt-settings-screen, #birdy-browse-overlay, #birdy-speed-drawer, #birdy-clock-overlay, #birdy-quick-nav-bar, " +
@@ -350,10 +350,16 @@
             } catch (e) {}
         }
 
-        function isShortsActive() {
-            return (typeof window.birdyIsShortsPlayerActive === "function" && window.birdyIsShortsPlayerActive()) ||
-                (typeof window.birdyIsCurrentShort === "function" && window.birdyIsCurrentShort());
+        var cachedIsWatch = false;
+        var cachedIsNonPlayer = false;
+        function updateRouteCache() {
+            var h = typeof location !== "undefined" ? (location.hash || "") : "";
+            var p = typeof location !== "undefined" ? (location.pathname || "") : "";
+            cachedIsWatch = !!((h && (h.indexOf("watch") !== -1 || h.indexOf("WATCH") !== -1)) ||
+                (p && (p.indexOf("watch") !== -1 || p.indexOf("WATCH") !== -1)));
+            cachedIsNonPlayer = !cachedIsWatch && NON_PLAYER_HASH_RE.test(h);
         }
+        updateRouteCache();
 
         function getActiveShortsOverlay() {
             var candidates = document.querySelectorAll(SHORTS_OVERLAY_SELECTOR);
@@ -373,6 +379,14 @@
                 }
             }
             return len === 1 ? candidates[0] : null;
+        }
+
+        function isShortsActive() {
+            if ((typeof window.birdyIsShortsPlayerActive === "function" && window.birdyIsShortsPlayerActive()) ||
+                (typeof window.birdyIsCurrentShort === "function" && window.birdyIsCurrentShort())) {
+                return true;
+            }
+            return !cachedIsWatch && !cachedIsNonPlayer && !!getActiveShortsOverlay();
         }
 
         function checkTagTexts(root, tagName) {
@@ -492,15 +506,6 @@
             } catch (e) {}
         }
 
-        var cachedIsWatch = false;
-        function updateRouteCache() {
-            var h = typeof location !== "undefined" ? location.hash : "";
-            var p = typeof location !== "undefined" ? location.pathname : "";
-            cachedIsWatch = !!((h && (h.indexOf("watch") !== -1 || h.indexOf("WATCH") !== -1)) ||
-                (p && (p.indexOf("watch") !== -1 || p.indexOf("WATCH") !== -1)));
-        }
-        updateRouteCache();
-
         function runDomCleaner() {
             if (document.hidden) return;
             updateRouteCache();
@@ -551,9 +556,6 @@
         function scheduleDomCleaner(mutations) {
             if (domTimer || document.hidden) return;
 
-            var adsOn = !!(adsFeature && adsFeature.enabled());
-            if (!adsOn && !lastQrAdCssState && !hadHiddenQr) return;
-
             if (mutations && mutations.length > 0 && mutations.length <= 15) {
                 var onlyPlayerTick = true;
                 for (var i = mutations.length - 1; i >= 0; i--) {
@@ -566,6 +568,12 @@
                 }
                 if (onlyPlayerTick) return;
             }
+
+            var adsOn = !!(adsFeature && adsFeature.enabled());
+            if (!adsOn && !lastQrAdCssState && !hadHiddenQr) return;
+
+            updateRouteCache();
+            if (adsOn && cachedIsNonPlayer && !hadHiddenQr) return;
 
             var shorts = isShortsActive();
             if (adsOn && !shorts && !cachedIsWatch && !hadHiddenQr) return;

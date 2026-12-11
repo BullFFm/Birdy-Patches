@@ -33,22 +33,25 @@
     function isPromoKey(key) {
         var len = key.length;
         if (len < 13) return false;
-        if (key.slice(-8) !== "Renderer" && key.slice(-9) !== "ViewModel") return false;
+        var last = key.charCodeAt(len - 1);
+        if (last !== 114 && last !== 108) return false; // 'r' (Renderer) or 'l' (ViewModel)
+        if (last === 114 ? key.slice(-8) !== "Renderer" : key.slice(-9) !== "ViewModel") return false;
 
-        var cached = rendererMatches[key];
+        var cacheKey = ":" + key;
+        var cached = rendererMatches[cacheKey];
         if (cached !== undefined) return cached;
         if (rendererMatchCount >= 1024) {
             rendererMatches = Object.create(null);
             rendererMatchCount = 0;
         }
         rendererMatchCount++;
-        return (rendererMatches[key] = PROMO.test(key));
+        return (rendererMatches[cacheKey] = PROMO.test(key));
     }
 
     function promoKey(object) {
         if (!object || typeof object !== "object" || Array.isArray(object)) return null;
         for (var key in object) {
-            if (hasOwn.call(object, key) && isPromoKey(key)) return key;
+            if (!SKIP_WALK_KEYS[key] && hasOwn.call(object, key) && isPromoKey(key)) return key;
         }
         return null;
     }
@@ -59,9 +62,11 @@
             (obj.command && obj.command.openPopupAction && obj.command.openPopupAction.popup);
         if (promoKey(popup)) return true;
 
-        var dialog = obj.showDialogCommand && obj.showDialogCommand.panelLoadingStrategy &&
-            obj.showDialogCommand.panelLoadingStrategy.inlineContent;
-        if (promoKey(dialog)) return true;
+        var dlgCmd = obj.showDialogCommand || (obj.command && obj.command.showDialogCommand);
+        if (dlgCmd) {
+            var dialog = (dlgCmd.panelLoadingStrategy && dlgCmd.panelLoadingStrategy.inlineContent) || dlgCmd.dialog;
+            if (promoKey(dialog)) return true;
+        }
 
         var exec = obj.commandExecutorCommand || (obj.command && obj.command.commandExecutorCommand);
         if (exec && Array.isArray(exec.commands)) {
@@ -116,7 +121,7 @@
                 if (w !== r) node[w] = el;
                 w++;
             }
-            if (w !== node.length) node.length = w;
+            if (w !== len) node.splice(w, len - w);
             return;
         }
         for (var k in node) {

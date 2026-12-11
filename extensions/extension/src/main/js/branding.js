@@ -1,4 +1,4 @@
-// Branding (Final production build v8 for Smart TV / Cobalt):
+// Branding (Final production build v9 for Smart TV / Cobalt):
 // Replaces the YouTube wordmark (top bar, sign-in screen) with the app's own (BirdyTV by
 // default) and unifies YouTube red accents into Birdy Red.
 // Only active when the "Custom branding" patch set window.__youtvBranding to the app name.
@@ -108,11 +108,15 @@
         '</text></svg>';
     var url = "data:image/svg+xml," + encodeURIComponent(svg);
 
-    var RED = /rgba?\(\s*225\s*,\s*0\s*,\s*45(?:\s*,\s*(?:\d*\.\d+|\d+))?\s*\)|rgb\(\s*255\s*,\s*0\s*,\s*(?:51|0)\s*\)|rgb\(\s*255\s*,\s*39\s*,\s*145\s*\)|#ff0033|#f03|#ff0000|#f00|#ff2791/gi;
+    var RED = /rgba?\(\s*225\s*,\s*0\s*,\s*45(?:\s*,\s*(?:\d*\.\d+|\d+))?\s*\)|rgb\(\s*255\s*,\s*0\s*,\s*(?:51|0)\s*\)|rgb\(\s*255\s*,\s*39\s*,\s*145\s*\)|#ff0033\b|#f03\b|#ff0000\b|#f00\b|#ff2791\b/gi;
+    var RED_PINK_RE = /39\s*,\s*145|2791/i;
+    var RED_ALPHA_RE = /225\s*,\s*0\s*,\s*45\s*,\s*(\d*\.\d+|\d+)/;
+
     function redAccent(value) {
+        RED.lastIndex = 0;
         return value.replace(RED, function (m) {
-            if (/39\s*,\s*145|2791/i.test(m)) return "#FF3741";
-            var alpha = /225\s*,\s*0\s*,\s*45\s*,\s*(\d*\.\d+|\d+)/.exec(m);
+            if (RED_PINK_RE.test(m)) return "#FF3741";
+            var alpha = RED_ALPHA_RE.exec(m);
             return alpha ? "rgba(255, 32, 40, " + alpha[1] + ")" : "#FF2028";
         });
     }
@@ -212,14 +216,12 @@
                 pendingRules.pop();
             }
         }
-        function recordSlice() {
-            if (!metrics) return;
-            var elapsed = now() - started;
-            metrics.slices++; metrics.rules += count; metrics.ms += elapsed;
-            metrics.maxSliceMs = Math.max(metrics.maxSliceMs, elapsed);
-        }
         if (pendingRules.length) {
-            recordSlice();
+            if (metrics) {
+                var e1 = now() - started;
+                metrics.slices++; metrics.rules += count; metrics.ms += e1;
+                if (e1 > metrics.maxSliceMs) metrics.maxSliceMs = e1;
+            }
             setTimeout(scanSlice, 0);
             return;
         }
@@ -234,7 +236,11 @@
             }
         }
         scanning = false;
-        recordSlice();
+        if (metrics) {
+            var e2 = now() - started;
+            metrics.slices++; metrics.rules += count; metrics.ms += e2;
+            if (e2 > metrics.maxSliceMs) metrics.maxSliceMs = e2;
+        }
         if (rescan) { rescan = false; recolor(true); }
     }
 
@@ -286,9 +292,12 @@
             for (var i = 0; i < mutations.length; i++) {
                 var m = mutations[i];
                 var targetEl = m.target && (m.target.nodeType === 1 ? m.target : m.target.parentElement);
-                if (targetEl && targetEl.tagName === "STYLE") {
-                    resetSheetCache(targetEl);
-                    needForce = true;
+                if (targetEl) {
+                    if (targetEl.tagName === "TITLE") continue;
+                    if (targetEl.tagName === "STYLE") {
+                        resetSheetCache(targetEl);
+                        needForce = true;
+                    }
                 }
                 var added = m.addedNodes;
                 for (var j = 0; j < added.length; j++) {
