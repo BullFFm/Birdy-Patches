@@ -202,20 +202,17 @@ public final class TvScripts {
                 String payload = TvScriptsPayload.SCRIPT;
                 StringBuilder sb = new StringBuilder(payload.length() + 192);
                 if (diagnosticsEnabled()) {
-                    sb.append("window.__farotvDiagnostics=true;
-");
+                    sb.append("window.__farotvDiagnostics=true;\n");
                 }
                 String name = getBrandingName();
                 if (name != null && !name.isEmpty()) {
-                    sb.append("window.__youtvBranding="")
+                    sb.append("window.__youtvBranding=\"")
                       .append(escapeJsString(name))
-                      .append("";
-");
+                      .append("\";\n");
                 }
                 String youtube = appVersion();
                 if (!youtube.isEmpty()) {
-                    sb.append("window.__youtubeVersion="").append(youtube).append("";
-");
+                    sb.append("window.__youtubeVersion=\"").append(youtube).append("\";\n");
                 }
                 sb.append(payload);
                 local = sb.toString();
@@ -230,17 +227,16 @@ public final class TvScripts {
         for (int i = 0; i < input.length(); i++) {
             char c = input.charAt(i);
             switch (c) {
-                case '\': out.append("\\"); break;
-                case '"':  out.append("\""); break;
-                case '
-': out.append("\n"); break;
-                case '': out.append("\r"); break;
-                case '	': out.append("\t"); break;
-                case ' ': out.append("\u2028"); break;
-                case ' ': out.append("\u2029"); break;
+                case '\\': out.append("\\\\"); break;
+                case '"':  out.append("\\\""); break;
+                case '\n': out.append("\\n"); break;
+                case '\r': out.append("\\r"); break;
+                case '\t': out.append("\\t"); break;
+                case '\u2028': out.append("\\u2028"); break;
+                case '\u2029': out.append("\\u2029"); break;
                 default:
                     if (c < 0x20) {
-                        out.append(String.format("\u%04x", (int) c));
+                        out.append(String.format("\\u%04x", (int) c));
                     } else {
                         out.append(c);
                     }
