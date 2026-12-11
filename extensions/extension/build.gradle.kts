@@ -110,7 +110,7 @@ androidComponents.onVariants { variant ->
     ) {
         scripts.set(layout.projectDirectory.dir("src/main/js"))
         locales.set(layout.projectDirectory.dir("src/main/locales"))
-        version.set(project.version.toString())
+        version.set(rootProject.version.toString())
     }
     variant.sources.java?.addGeneratedSourceDirectory(task, GenerateTvScriptsPayload::outputDirectory)
 }
