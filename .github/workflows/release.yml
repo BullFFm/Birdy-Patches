@@ -58,6 +58,7 @@ jobs:
 
       - name: Attest
         if: steps.release.outputs.new_release_published == 'true'
+        continue-on-error: true
         uses: actions/attest-build-provenance@v4
         with:
           subject-name: 'Morphe Patches ${{ steps.release.outputs.new_release_git_tag }}'
@@ -120,6 +121,7 @@ jobs:
           node -e "require('fs').writeFileSync('recovery-notes.md', require('./patches-bundle.json').description)"
           gh release create "$RECOVERY_TAG" "patches/build/libs/patches-${RECOVERY_TAG#v}.mpp" --verify-tag --prerelease --title "$RECOVERY_TAG" --notes-file recovery-notes.md
       - name: Atestar paquete recuperado
+        continue-on-error: true
         uses: actions/attest-build-provenance@v4
         with:
           subject-name: 'Morphe Patches ${{ inputs.recover_release }}'
