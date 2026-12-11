@@ -72,7 +72,9 @@ jobs:
         run: |
           VERSION_ARG=""
           if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            VERSION_ARG="-Pversion=${GITHUB_REF_NAME#v}"
+            CLEAN_VER="${GITHUB_REF_NAME#v}"
+            sed -i "s/^version=.*/version=$CLEAN_VER/" gradle.properties
+            VERSION_ARG="-Pversion=$CLEAN_VER"
           fi
           ./gradlew :patches:buildAndroid $VERSION_ARG --no-daemon
 
@@ -143,7 +145,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MORPHE_SIGNING_KEY: ${{ secrets.MORPHE_SIGNING_KEY }}
-        run: ./gradlew :patches:buildAndroid -Pversion=${RECOVERY_TAG#v} --no-daemon
+        run: |
+          CLEAN_VER="${RECOVERY_TAG#v}"
+          sed -i "s/^version=.*/version=$CLEAN_VER/" gradle.properties
+          ./gradlew :patches:buildAndroid -Pversion="$CLEAN_VER" --no-daemon
       - name: Публикация пакета для существующего тега
         shell: bash
         run: |
