@@ -1,4 +1,5 @@
 group = "app.tvpatches"
+version = rootProject.version
 
 patches {
     about {
