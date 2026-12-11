@@ -14,6 +14,7 @@
  * Licensed under GPLv3, see the NOTICE file.
  */
 #include <dlfcn.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,35 +32,52 @@ static const char *const ENVS[] = {
 
 /* Fake prop_info handles: addresses inside this array. */
 static char markers[COUNT];
+static char cached_values[COUNT][PROP_VALUE_MAX];
+static size_t cached_lengths[COUNT];
+static void (*real_read_callback)(
+        const prop_info *, void (*)(void *, const char *, const char *, uint32_t), void *);
+static pthread_once_t init_once = PTHREAD_ONCE_INIT;
 
-static const char *override_value(const char *name, int *index) {
-    if (name == NULL) return NULL;
+static void init_shim(void) {
     for (int i = 0; i < COUNT; i++) {
-        if (strcmp(name, NAMES[i]) == 0) {
-            const char *value = getenv(ENVS[i]);
-            if (value != NULL && value[0] != '\0') {
-                if (index) *index = i;
-                return value;
-            }
-            return NULL;
+        const char *value = getenv(ENVS[i]);
+        if (value != NULL && value[0] != '\0') {
+            size_t len = strlen(value);
+            if (len >= PROP_VALUE_MAX) len = PROP_VALUE_MAX - 1;
+            memcpy(cached_values[i], value, len);
+            cached_values[i][len] = '\0';
+            cached_lengths[i] = len;
         }
     }
-    return NULL;
+    /* Declared only from API 26 on (minSdk here is 24), so resolve it at run time. */
+    *(void **) &real_read_callback = dlsym(RTLD_DEFAULT, "__system_property_read_callback");
+}
+
+static int find_override_index(const char *name) {
+    if (name == NULL) return -1;
+    pthread_once(&init_once, init_shim);
+    for (int i = 0; i < COUNT; i++) {
+        if (strcmp(name, NAMES[i]) == 0) {
+            return cached_lengths[i] > 0 ? i : -1;
+        }
+    }
+    return -1;
 }
 
 EXPORT int ytvshim_property_get_(const char *name, char *value) {
-    const char *fake = override_value(name, NULL);
-    if (fake != NULL) {
-        strncpy(value, fake, PROP_VALUE_MAX - 1);
-        value[PROP_VALUE_MAX - 1] = '\0';
-        return (int) strlen(value);
+    if (value == NULL) return 0;
+    int idx = find_override_index(name);
+    if (idx >= 0) {
+        size_t len = cached_lengths[idx];
+        memcpy(value, cached_values[idx], len + 1);
+        return (int) len;
     }
     return __system_property_get(name, value);
 }
 
 EXPORT const prop_info *ytvshim_property_find_(const char *name) {
-    int index;
-    if (override_value(name, &index) != NULL) return (const prop_info *) &markers[index];
+    int idx = find_override_index(name);
+    if (idx >= 0) return (const prop_info *) &markers[idx];
     return __system_property_find(name);
 }
 
@@ -67,18 +85,15 @@ EXPORT void ytvshim_property_read_callback_(
         const prop_info *pi,
         void (*callback)(void *cookie, const char *name, const char *value, uint32_t serial),
         void *cookie) {
+    if (callback == NULL) return;
+    pthread_once(&init_once, init_shim);
     const char *p = (const char *) pi;
     if (p >= markers && p < markers + COUNT) {
         int i = (int) (p - markers);
-        const char *value = getenv(ENVS[i]);
-        callback(cookie, NAMES[i], value != NULL ? value : "", 0);
+        callback(cookie, NAMES[i], cached_values[i], 0);
         return;
     }
-    /* Declared only from API 26 on (minSdk here is 24), so resolve it at run time. */
-    static void (*real)(const prop_info *, void (*)(void *, const char *, const char *, uint32_t), void *);
-    if (real == NULL) {
-        *(void **) &real = dlsym(RTLD_DEFAULT, "__system_property_read_callback");
-        if (real == NULL) return;
+    if (real_read_callback != NULL) {
+        real_read_callback(pi, callback, cookie);
     }
-    real(pi, callback, cookie);
 }
