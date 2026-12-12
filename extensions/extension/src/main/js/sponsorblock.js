@@ -703,16 +703,13 @@
         } catch (e) {}
         try {
             sbBarSheet.replaceSync(
-                sel + " { position: relative !important; }
-" +
+                sel + " { position: relative !important; }\n" +
                 sel + pseudo + " { content: '' !important; position: absolute !important; left: 0 !important; right: 0 !important;" +
                 " top: calc(50% + 2.5px) !important; height: 6px !important;" +
                 " -webkit-transform: translateY(-50%) !important; transform: translateY(-50%) !important;" +
                 " background-image: var(--birdy-sb-gradient, none) !important; background-size: 100% 100% !important; background-repeat: no-repeat !important;" +
-                " pointer-events: none !important; border-radius: 9999px !important; z-index: 1 !important; }
-" +
-                "html.birdy-sb-bar-focused " + sel + pseudo + " { top: 50% !important; height: 100% !important; }
-" +
+                " pointer-events: none !important; border-radius: 9999px !important; z-index: 1 !important; }\n" +
+                "html.birdy-sb-bar-focused " + sel + pseudo + " { top: 50% !important; height: 100% !important; }\n" +
                 "ytlr-progress-bar [idomkey*='playhead'], ytlr-progress-bar [idomkey*='scrubber'], ytlr-progress-bar [idomkey*='thumb']," +
                 " ytlr-progress-bar [class*='playhead'], ytlr-progress-bar [class*='scrubber'], ytlr-progress-bar [class*='thumb'] { z-index: 10 !important; }"
             );
