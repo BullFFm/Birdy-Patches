@@ -1,108 +1,127 @@
+/*
+ * libytvshim.so - answers some system property reads of YouTube TV's native engine
+ * (libchrobalt.so) with other values, so YouTube treats the TV as a supported device.
+ *
+ * The "Spoof device" patch renames, inside libchrobalt.so:
+ *   - the dependency libandroid.so            -> libytvshim.so (this library; it depends on libandroid.so)
+ *   - __system_property_get                   -> ytvshim_property_get_
+ *   - __system_property_find                  -> ytvshim_property_find_
+ *   - __system_property_read_callback         -> ytvshim_property_read_callback_
+ *
+ * Values come from environment variables set by the Java extension before the engine starts
+ * (YTV_BRAND, YTV_MODEL, YTV_MANUFACTURER, YTV_CHIPSET). Unset or empty: the real value is used.
+ *
+ * Licensed under GPLv3, see the NOTICE file.
+ */
 #include <dlfcn.h>
-#include <pthread.h>
+#include <stdatomic.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/system_properties.h>
 
 #define EXPORT __attribute__((visibility("default")))
+#define COUNT 4
 
-static const char *const NAMES[] = {
+typedef void (*prop_cb_t)(void *cookie, const char *name, const char *value, uint32_t serial);
+typedef void (*prop_read_cb_fn)(const prop_info *pi, prop_cb_t callback, void *cookie);
+
+static const char *const NAMES[COUNT] = {
     "ro.product.brand",
     "ro.product.model",
     "ro.product.manufacturer",
     "ro.board.platform",
 };
 
-static const char *const ENVS[] = {
+static const char *const ENVS[COUNT] = {
     "YTV_BRAND",
     "YTV_MODEL",
     "YTV_MANUFACTURER",
     "YTV_CHIPSET",
 };
 
-#define COUNT (sizeof(NAMES) / sizeof(NAMES[0]))
-_Static_assert(COUNT == (sizeof(ENVS) / sizeof(ENVS[0])), "NAMES and ENVS size mismatch");
-
+/* Fake prop_info handles: addresses inside this array. */
 static char markers[COUNT];
-static char cached_values[COUNT][PROP_VALUE_MAX];
-static size_t cached_lengths[COUNT];
 
-typedef void (*read_callback_t)(
-    const prop_info *, void (*)(void *, const char *, const char *, uint32_t), void *);
+static _Atomic(const char *) cached_values[COUNT];
+static atomic_bool env_loaded = false;
 
-static read_callback_t real_read_callback = NULL;
-static pthread_once_t init_once = PTHREAD_ONCE_INIT;
-
-static void init_shim(void) {
-    for (size_t i = 0; i < COUNT; i++) {
-        const char *value = getenv(ENVS[i]);
-        if (value != NULL && value[0] != '\0') {
-            size_t len = strnlen(value, PROP_VALUE_MAX - 1);
-            memcpy(cached_values[i], value, len);
-            cached_values[i][len] = '\0';
-            cached_lengths[i] = len;
+static void ensure_env_cached(void) {
+    if (atomic_load_explicit(&env_loaded, memory_order_acquire)) return;
+    for (int i = 0; i < COUNT; i++) {
+        const char *val = getenv(ENVS[i]);
+        if (val != NULL && val[0] != '\0') {
+            atomic_store_explicit(&cached_values[i], val, memory_order_relaxed);
+        } else {
+            atomic_store_explicit(&cached_values[i], NULL, memory_order_relaxed);
         }
     }
-    void *sym = dlsym(RTLD_NEXT, "__system_property_read_callback");
-    if (sym == NULL) {
-        sym = dlsym(RTLD_DEFAULT, "__system_property_read_callback");
-    }
-    memcpy(&real_read_callback, &sym, sizeof(real_read_callback));
+    atomic_store_explicit(&env_loaded, true, memory_order_release);
 }
 
-static inline int find_override_index(const char *name) {
-    if (name == NULL) return -1;
-    pthread_once(&init_once, init_shim);
-
-    /* Быстрый отсев: все целевые свойства начинаются с "ro." */
-    if (name[0] != 'r' || name[1] != 'o' || name[2] != '.') {
-        return -1;
-    }
-
-    for (size_t i = 0; i < COUNT; i++) {
-        if (cached_lengths[i] > 0 && strcmp(name, NAMES[i]) == 0) {
-            return (int)i;
+static const char *override_value(const char *name, int *index) {
+    if (name == NULL) return NULL;
+    ensure_env_cached();
+    for (int i = 0; i < COUNT; i++) {
+        if (strcmp(name, NAMES[i]) == 0) {
+            const char *val = atomic_load_explicit(&cached_values[i], memory_order_relaxed);
+            if (val != NULL) {
+                if (index) *index = i;
+                return val;
+            }
+            return NULL;
         }
     }
-    return -1;
+    return NULL;
 }
 
 EXPORT int ytvshim_property_get_(const char *name, char *value) {
-    if (value == NULL) return 0;
-    int idx = find_override_index(name);
-    if (idx >= 0) {
-        size_t len = cached_lengths[idx];
-        memcpy(value, cached_values[idx], len + 1);
-        return (int)len;
+    const char *fake = override_value(name, NULL);
+    if (fake != NULL) {
+        size_t len = strlen(fake);
+        size_t max_len = PROP_VALUE_MAX > 0 ? (size_t) (PROP_VALUE_MAX - 1) : 0;
+        if (len > max_len) len = max_len;
+        if (value != NULL) {
+            if (len > 0) memcpy(value, fake, len);
+            value[len] = '\0';
+        }
+        return (int) len;
     }
     return __system_property_get(name, value);
 }
 
 EXPORT const prop_info *ytvshim_property_find_(const char *name) {
-    int idx = find_override_index(name);
-    if (idx >= 0) {
-        return (const prop_info *)&markers[idx];
+    int index = -1;
+    if (override_value(name, &index) != NULL && index >= 0 && index < COUNT) {
+        return (const prop_info *) &markers[index];
     }
     return __system_property_find(name);
 }
 
 EXPORT void ytvshim_property_read_callback_(
         const prop_info *pi,
-        void (*callback)(void *cookie, const char *name, const char *value, uint32_t serial),
+        prop_cb_t callback,
         void *cookie) {
-    if (callback == NULL) return;
-    pthread_once(&init_once, init_shim);
-
-    /* Безопасное сравнение указателей без UB */
-    for (size_t i = 0; i < COUNT; i++) {
-        if (pi == (const prop_info *)&markers[i]) {
-            callback(cookie, NAMES[i], cached_values[i], 0);
-            return;
-        }
+    const char *p = (const char *) pi;
+    if (p >= markers && p < markers + COUNT) {
+        if (callback == NULL) return;
+        int i = (int) (p - markers);
+        ensure_env_cached();
+        const char *value = atomic_load_explicit(&cached_values[i], memory_order_relaxed);
+        callback(cookie, NAMES[i], value != NULL ? value : "", 0);
+        return;
     }
 
-    if (real_read_callback != NULL) {
-        real_read_callback(pi, callback, cookie);
+    /* Declared only from API 26 on (minSdk here is 24), so resolve it at run time. */
+    static _Atomic(prop_read_cb_fn) real_fn = NULL;
+    prop_read_cb_fn real = atomic_load_explicit(&real_fn, memory_order_acquire);
+    if (real == NULL) {
+        void *sym = dlsym(RTLD_DEFAULT, "__system_property_read_callback");
+        real = (prop_read_cb_fn) sym;
+        atomic_store_explicit(&real_fn, real, memory_order_release);
+    }
+    if (real != NULL) {
+        real(pi, callback, cookie);
     }
 }
