@@ -245,8 +245,7 @@ public final class GmsCoreSupportPatch {
                 install(activity, asset[1], percent -> MAIN_HANDLER.post(() -> {
                     if (percent < 0 || progress == null || !isActivityUsable(activity)) return;
                     bar.set(percent);
-                    progress.message.setText(asset[0] + "
-" + percent + " %");
+                    progress.message.setText(asset[0] + "\n" + percent + " %");
                 }));
                 MAIN_HANDLER.post(() -> {
                     if (progress != null) progress.dismiss();
