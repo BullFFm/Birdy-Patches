@@ -27,7 +27,6 @@
         } catch (e) {}
     })();
 
-    var rawParse = window.youtv.rawParse || JSON.parse;
     var STORAGE_PREFIX = "yt.leanback.default::";
     var QUEUE_STORAGE_KEY = STORAGE_PREFIX + "BIRDY_VIDEO_QUEUE";
     var QUEUE_BTN_SETTING_KEY = STORAGE_PREFIX + "YOUTV_PLAYER_SHOW_QUEUE";
@@ -42,6 +41,7 @@
     var subsFeed = [];
     var libraryFeed = [];
     var libraryShelves = [];
+    var watchLaterFetched = false;
     var capturedBrowseUrl = "";
     var capturedApiHeaders = Object.create(null);
     var capturedInnerTubeContext = null;
@@ -100,7 +100,7 @@
                             this._birdyUrl.indexOf("/youtubei/v1/") !== -1 &&
                             typeof body === "string" && body.indexOf('"context"') !== -1 &&
                             body.length < 32768) {
-                            var parsed = rawParse(body);
+                            var parsed = JSON.parse(body);
                             if (parsed && parsed.context) capturedInnerTubeContext = parsed.context;
                         }
                     } catch (e) {}
@@ -130,7 +130,7 @@
                             var body = init && init.body;
                             if (!capturedInnerTubeContext && typeof body === "string" &&
                                 body.indexOf('"context"') !== -1 && body.length < 32768) {
-                                var parsedF = rawParse(body);
+                                var parsedF = JSON.parse(body);
                                 if (parsedF && parsedF.context) capturedInnerTubeContext = parsedF.context;
                             }
                         }
@@ -594,7 +594,7 @@
             try { localStorage.removeItem(QUEUE_STORAGE_KEY); } catch (e0) {}
             var raw = sessionStorage.getItem(QUEUE_STORAGE_KEY);
             if (!raw) return [];
-            var arr = rawParse(raw);
+            var arr = JSON.parse(raw);
             return Array.isArray(arr) ? arr : [];
         } catch (e) {
             return [];
@@ -741,6 +741,153 @@
         }
     }
 
+    // ---- Extract Video Info from a Focused Tile Element ---------------------------------------
+    function extractVideoFromTile(el) {
+        if (!el || typeof el.closest !== "function") return null;
+        if (el.closest("#birdytv-settings-hub, #birdy-queue-drawer, #birdy-queue-action-backdrop, #birdy-dim-drawer, #birdy-custom-speed-drawer, ytlr-transport-controls")) {
+            return null;
+        }
+        var tile = el.closest("ytlr-tile-renderer, ytlr-video-renderer, ytlr-compact-video-renderer, ytlr-grid-video-renderer, [idomkey='tile'], ytlr-button") || el;
+        // Must be inside a tile / shelf / pivot (More videos) / browse list — not a nav/settings button
+        var inTileContext = !!(tile.closest && tile.closest(
+            "ytlr-tile-renderer, ytlr-pivot, ytlr-watch-next, ytlr-shelf-renderer, ytlr-grid-renderer, ytlr-browse-section-list-renderer, ytlr-search-results"
+        ));
+        if (!inTileContext) return null;
+
+        // 1. Best signal: thumbnail URL /vi/<11-char videoId>/
+        var vid = null;
+        var imgs = tile.querySelectorAll ? tile.querySelectorAll("img, [style*='ytimg'], [style*='/vi/']") : [];
+        for (var i = 0; i < imgs.length; i++) {
+            var src = (imgs[i].getAttribute && imgs[i].getAttribute("src")) ||
+                (imgs[i].style && imgs[i].style.backgroundImage) || "";
+            var m = /\/vi(?:_webp)?\/([A-Za-z0-9_-]{11})\//.exec(src);
+            if (m) {
+                vid = m[1];
+                break;
+            }
+        }
+        if (!vid && tile.innerHTML) {
+            var mh = /\/vi(?:_webp)?\/([A-Za-z0-9_-]{11})\//.exec(tile.innerHTML);
+            if (mh) vid = mh[1];
+        }
+
+        if (vid && metaById[vid]) {
+            return metaById[vid];
+        }
+
+        // 2. Fallback: match by tile title text against indexed metadata
+        var rawText = (tile.textContent || "").replace(/\s+/g, " ").trim();
+        var aria = (tile.getAttribute && tile.getAttribute("aria-label")) || "";
+        var candidates = [aria, rawText];
+        var titleNodes = tile.querySelectorAll ? tile.querySelectorAll("yt-formatted-string, ytlr-formatted-string, [idomkey='title'], h3, span") : [];
+        for (var t = 0; t < titleNodes.length; t++) {
+            var tt = (titleNodes[t].textContent || "").replace(/\s+/g, " ").trim();
+            if (tt && tt.length >= 3) candidates.push(tt);
+        }
+        for (var c = 0; c < candidates.length; c++) {
+            var key = (candidates[c] || "").trim().toLowerCase();
+            if (key && metaByTitle[key]) return metaByTitle[key];
+        }
+
+        if (vid) {
+            var fallbackTitle = (aria || rawText || vid).slice(0, 80);
+            return { videoId: vid, title: fallbackTitle, channel: "" };
+        }
+        return null;
+    }
+
+    // ---- Long-Press Action Menu (Play Next / Add to Queue / Play Now) -------------------------
+    var actionBackdrop = null;
+    var actionButtons = [];
+    var actionFocusIdx = 0;
+    var actionTargetVideo = null;
+
+    function closeActionMenu() {
+        if (!actionBackdrop) return;
+        try {
+            if (actionBackdrop.parentNode) actionBackdrop.parentNode.removeChild(actionBackdrop);
+        } catch (e) {}
+        actionBackdrop = null;
+        actionButtons = [];
+        actionTargetVideo = null;
+    }
+
+    function updateActionFocus(idx) {
+        if (!actionButtons.length) return;
+        actionFocusIdx = Math.max(0, Math.min(actionButtons.length - 1, idx));
+        for (var i = 0; i < actionButtons.length; i++) {
+            var b = actionButtons[i];
+            var foc = i === actionFocusIdx;
+            b.style.background = foc ? "#ffffff" : "rgba(255,255,255,0.08)";
+            b.style.color = foc ? "#0f0f0f" : "#f1f1f1";
+            b.style.fontWeight = foc ? "700" : "500";
+        }
+    }
+
+    function openActionMenu(item) {
+        if (!item || !item.videoId || typeof document === "undefined") return;
+        closeActionMenu();
+        closeQueueDrawer();
+        actionTargetVideo = item;
+        var root = document.body || document.documentElement;
+        if (!root) return;
+
+        var backdrop = document.createElement("div");
+        backdrop.id = "birdy-queue-action-backdrop";
+        backdrop.className = "birdy-dim-backdrop";
+        backdrop.style.cssText =
+            "position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,0.6);" +
+            "display:flex;align-items:center;justify-content:center;";
+
+        var card = document.createElement("div");
+        card.style.cssText =
+            "width:560px;max-width:86vw;background:#161616;border:1px solid rgba(255,255,255,0.12);" +
+            "border-radius:24px;box-shadow:0 24px 70px rgba(0,0,0,0.92);padding:32px;" +
+            "display:flex;flex-direction:column;gap:12px;box-sizing:border-box;" +
+            "font-family:Roboto,'YouTube Sans',Arial,sans-serif;";
+
+        var header = document.createElement("div");
+        header.textContent = item.title || item.videoId;
+        header.style.cssText =
+            "font-size:24px;font-weight:700;color:#ffffff;padding:0 6px 12px;" +
+            "border-bottom:1px solid rgba(255,255,255,0.1);line-height:1.3;" +
+            "display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;";
+        card.appendChild(header);
+
+        var actions = [
+            { label: youtv.t("queue.action.play_next") || "Play next", run: function () { addPlayNext(item); } },
+            { label: youtv.t("queue.action.add") || "Add to queue", run: function () { addToEnd(item); } },
+            { label: youtv.t("queue.action.play_now") || "Play now", run: function () { playVideoItem(item); } }
+        ];
+
+        actionButtons = [];
+        for (var i = 0; i < actions.length; i++) {
+            (function (act) {
+                var btn = document.createElement("div");
+                btn.textContent = act.label;
+                btn.style.cssText =
+                    "display:flex;align-items:center;min-height:68px;padding:0 24px;" +
+                    "border-radius:16px;font-size:22px;cursor:pointer;box-sizing:border-box;" +
+                    "transition:background 0.12s,color 0.12s;";
+                btn._run = act.run;
+                btn.addEventListener("click", function (ev) {
+                    if (ev.preventDefault) ev.preventDefault();
+                    if (ev.stopPropagation) ev.stopPropagation();
+                    act.run();
+                    closeActionMenu();
+                });
+                card.appendChild(btn);
+                actionButtons.push(btn);
+            })(actions[i]);
+        }
+
+        backdrop.appendChild(card);
+        root.appendChild(backdrop);
+        actionBackdrop = backdrop;
+        updateActionFocus(0);
+        youtv.report("queue: opened long-press menu for " + item.videoId);
+    }
+
     // ---- Queue Viewer Drawer (Play / Remove with Right / Clear Queue) -------------------------
     var queueBackdrop = null;
     var queueRows = [];
@@ -768,12 +915,13 @@
         }
         var target = queueRows[queueFocusIdx];
         if (target && typeof target.scrollIntoView === "function") {
-            try { target.scrollIntoView({ block: "nearest", behavior: "smooth" }); } catch (e) {}
+            try { target.scrollIntoView({ block: "nearest" }); } catch (e) {}
         }
     }
 
     function openQueueDrawer() {
         if (typeof document === "undefined") return;
+        closeActionMenu();
         closeBrowseOverlay();
         closeQueueDrawer();
         var root = document.body || document.documentElement;
@@ -992,10 +1140,10 @@
         return changed;
     }
 
-    function postInnerTubeApi(endpointPath, extraBody, cb) {
+    function sendInnerTubeRequest(endpointPath, extraBody, cb) {
         var ctx = getInnerTubeContext();
         if (!ctx || typeof XMLHttpRequest === "undefined") {
-            if (cb) cb("No context", null);
+            if (cb) cb("No InnerTube context", null);
             return;
         }
         var key = "";
@@ -1004,7 +1152,10 @@
             if (m) key = decodeURIComponent(m[1]);
             else if (window.ytcfg && typeof window.ytcfg.get === "function") key = window.ytcfg.get("INNERTUBE_API_KEY") || "";
         } catch (e) {}
-        var url = "/youtubei/v1/" + endpointPath + (key ? ("?key=" + encodeURIComponent(key) + "&prettyPrint=false") : "?prettyPrint=false");
+        var url = endpointPath === "browse"
+            ? getInnerTubeBrowseUrl()
+            : ("/youtubei/v1/" + endpointPath + (key ? ("?key=" + encodeURIComponent(key) + "&prettyPrint=false") : "?prettyPrint=false"));
+
         try {
             var xhr = new XMLHttpRequest();
             xhr.open("POST", url, true);
@@ -1021,15 +1172,42 @@
             }
             xhr.onload = function () {
                 if (xhr.status >= 200 && xhr.status < 300) {
-                    var parsed = null;
-                    try { parsed = rawParse(xhr.responseText); } catch (e2) {}
-                    if (cb) cb(null, parsed);
+                    if (!xhr.responseText) {
+                        if (cb) cb(null, null);
+                        return;
+                    }
+                    try {
+                        var parsed = JSON.parse(xhr.responseText);
+                        if (endpointPath === "browse" && isLongPressMenuEnabled()) {
+                            try { injectMenuInPanelResponse(parsed); } catch (eInj) {}
+                        }
+                        if (cb) cb(null, parsed);
+                    } catch (e2) {
+                        if (endpointPath === "browse") youtv.report("browse-overlay: parse err " + e2);
+                        if (cb) cb("Parse error", null);
+                    }
                 } else {
+                    if (endpointPath === "browse") {
+                        var bIdLog = extraBody && extraBody.browseId ? (" for " + extraBody.browseId) : "";
+                        youtv.report("browse-overlay: HTTP " + xhr.status + bIdLog);
+                    }
                     if (cb) cb("HTTP " + xhr.status, null);
                 }
             };
-            xhr.onerror = function () { if (cb) cb("Network error", null); };
-            xhr.ontimeout = function () { if (cb) cb("Timeout", null); };
+            xhr.onerror = function () {
+                if (endpointPath === "browse") {
+                    var bIdLog = extraBody && extraBody.browseId ? (" for " + extraBody.browseId) : "";
+                    youtv.report("browse-overlay: network err" + bIdLog);
+                }
+                if (cb) cb("Network error", null);
+            };
+            xhr.ontimeout = function () {
+                if (endpointPath === "browse") {
+                    var bIdLog = extraBody && extraBody.browseId ? (" for " + extraBody.browseId) : "";
+                    youtv.report("browse-overlay: timeout" + bIdLog);
+                }
+                if (cb) cb("Timeout", null);
+            };
             var payload = { context: ctx };
             if (extraBody && typeof extraBody === "object") {
                 for (var k in extraBody) {
@@ -1038,8 +1216,13 @@
             }
             xhr.send(JSON.stringify(payload));
         } catch (e3) {
+            if (endpointPath === "browse") youtv.report("browse-overlay: send err " + e3);
             if (cb) cb(String(e3), null);
         }
+    }
+
+    function postInnerTubeApi(endpointPath, extraBody, cb) {
+        sendInnerTubeRequest(endpointPath, extraBody, cb);
     }
 
     function extractLongPressMeta(cmd) {
@@ -1070,6 +1253,19 @@
         if (tokens.length >= 1) out.notInterestedToken = tokens[0];
         if (tokens.length >= 2) out.dontRecommendToken = tokens[1];
         return out;
+    }
+
+    function makeMenuSvgIcon(pathD) {
+        var NS = "http://www.w3.org/2000/svg";
+        var svg = document.createElementNS(NS, "svg");
+        svg.setAttribute("viewBox", "0 0 24 24");
+        svg.setAttribute("width", "28");
+        svg.setAttribute("height", "28");
+        svg.style.cssText = "flex-shrink:0;fill:currentColor;display:block;";
+        var path = document.createElementNS(NS, "path");
+        path.setAttribute("d", pathD);
+        svg.appendChild(path);
+        return svg;
     }
 
     function removeVideoFromActiveFeed(videoId, matchChannel) {
@@ -1484,57 +1680,12 @@
     }
 
     function fetchInnerTubeBrowse(browseId, cb) {
-        var ctx = getInnerTubeContext();
-        if (!ctx || typeof XMLHttpRequest === "undefined") {
+        if (!getInnerTubeContext() || typeof XMLHttpRequest === "undefined") {
             youtv.report("browse-overlay: no InnerTube context for " + browseId);
-            cb("No InnerTube context", null);
+            if (cb) cb("No InnerTube context", null);
             return;
         }
-        var url = getInnerTubeBrowseUrl();
-        try {
-            var xhr = new XMLHttpRequest();
-            xhr.open("POST", url, true);
-            xhr.withCredentials = true;
-            xhr.timeout = 10000;
-            var hasContentType = false;
-            for (var h in capturedApiHeaders) {
-                if (!Object.prototype.hasOwnProperty.call(capturedApiHeaders, h)) continue;
-                if (h.toLowerCase() === "content-type") hasContentType = true;
-                try { xhr.setRequestHeader(h, capturedApiHeaders[h]); } catch (e0) {}
-            }
-            if (!hasContentType) {
-                try { xhr.setRequestHeader("Content-Type", "application/json"); } catch (e1) {}
-            }
-            xhr.onload = function () {
-                if (xhr.status >= 200 && xhr.status < 300 && xhr.responseText) {
-                    try {
-                        var parsedData = rawParse(xhr.responseText);
-                        if (isLongPressMenuEnabled()) {
-                            try { injectMenuInPanelResponse(parsedData); } catch (eInj) {}
-                        }
-                        cb(null, parsedData);
-                    } catch (e2) {
-                        youtv.report("browse-overlay: parse err " + e2);
-                        cb("Parse error", null);
-                    }
-                } else {
-                    youtv.report("browse-overlay: HTTP " + xhr.status + " for " + browseId);
-                    cb("HTTP " + xhr.status, null);
-                }
-            };
-            xhr.onerror = function () {
-                youtv.report("browse-overlay: network err for " + browseId);
-                cb("Network error", null);
-            };
-            xhr.ontimeout = function () {
-                youtv.report("browse-overlay: timeout for " + browseId);
-                cb("Timeout", null);
-            };
-            xhr.send(JSON.stringify({ context: ctx, browseId: browseId }));
-        } catch (e) {
-            youtv.report("browse-overlay: send err " + e);
-            cb(String(e), null);
-        }
+        sendInnerTubeRequest("browse", { browseId: browseId }, cb);
     }
 
     function fetchLibraryShelves(cb) {
@@ -1940,6 +2091,7 @@
     function openBrowseOverlay(initialTab) {
         if (typeof document === "undefined") return;
         try {
+            closeActionMenu();
             closeQueueDrawer();
             closeBrowseOverlay();
             var root = document.body || document.documentElement;
@@ -2101,8 +2253,7 @@
         while (cur && cur !== document.documentElement && steps < 6) {
             var aria = (cur.getAttribute && cur.getAttribute("aria-label") || "").trim().toLowerCase();
             if (aria === "next" || aria === "next video" || aria === "siguiente" || aria === "siguiente video" ||
-                aria === "التالي" || aria === "الفيديو التالي" || aria === "suivant" || aria === "vidéo suivante" ||
-                aria === "далее" || aria === "следующее" || aria === "следующее видео") {
+                aria === "التالي" || aria === "الفيديو التالي" || aria === "suivant" || aria === "vidéo suivante") {
                 return true;
             }
             var idom = (cur.getAttribute && (cur.getAttribute("idomkey") || cur.getAttribute("data-idomkey")) || "").toLowerCase();
@@ -2183,10 +2334,6 @@
             }
         }, true);
 
-        function isBackKey(code) {
-            return code === 27 || code === 8 || code === 4 || code === 461 || code === 10009;
-        }
-
         document.addEventListener("keydown", function (e) {
             var code = e.keyCode || e.which;
 
@@ -2208,13 +2355,13 @@
                     } else if (code === 40) {
                         browsePopupWaitKeyup = false;
                         updateBrowsePopupFocus(browsePopupIdx + 1);
-                    } else if (isBackKey(code) || code === 37) {
+                    } else if (code === 27 || code === 8 || code === 4 || code === 37) {
                         closeBrowsePopup();
                     }
                     return;
                 }
 
-                if (isBackKey(code)) {
+                if (code === 27 || code === 8 || code === 4) {
                     clearBrowseOkTimer();
                     if (browsePlaylistStack) {
                         browsePlaylistStack = null;
@@ -2373,7 +2520,7 @@
                             if (picked) playVideoItem(picked);
                         }
                     }
-                } else if (isBackKey(code) || code === 37) {
+                } else if (code === 27 || code === 8 || code === 4 || code === 37) {
                     closeQueueDrawer();
                 }
                 return;

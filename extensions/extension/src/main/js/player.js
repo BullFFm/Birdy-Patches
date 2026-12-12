@@ -25,39 +25,124 @@
     ];
     var LISTS = ["promotedActions", "engagementActions", "settingActions"];
 
+    var SPONSORSHIP_RE = /sponsorship/i;
+    var SHOP_RE = /shopping|product|merch|storefront|local_mall/i;
+    var FOCUS_CLASS_RE = /focus/i;
+    var RGBA_RE = /rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\s*\)/;
+    var SETTINGS_QUALITY_RE = /(Quality|Calidad|Qualit[eé]|الجودة)/i;
+    var SETTINGS_CAPTIONS_RE = /(Captions|Subtitles|Subt[ií]tulos|Sous-titres|الترجمة)/i;
+    var SETTINGS_SPEED_RE = /(Speed|Playback speed|Velocidad|Vitesse|السرعة)/i;
+    var SETTINGS_AUDIO_RE = /(Audio|Pista de audio|Piste audio|الصوت)/i;
+    var SETTINGS_STATS_RE = /(Stats for nerds|Estad[ií]sticas|Statistiques|إحصاءات)/i;
+    var QUICK_SEARCH_RE = /^(Search|Buscar|Rechercher|بحث)$/i;
+    var QUICK_HOME_RE = /^(Home|Inicio|Accueil|الصفحة الرئيسية)$/i;
+    var SLEEP_PREFIX_RE = /^Sleep\s/;
+    var NON_WATCH_HASH_RE = /^#\/(shorts|browse|search|settings)/i;
+    var SPEED_TYPE_RE = /SPEED|PLAYBACK_RATE/i;
+    var SPEED_ICON_RE = /SPEED|SLOW_MOTION/i;
+    var VIS_STATE_RE = /State$/;
+
+    var BUTTON_TYPE_SETS = {};
+    var BUTTON_ICON_SETS = {};
+    for (var bi = 0; bi < BUTTONS.length; bi++) {
+        var bSpec = BUTTONS[bi];
+        if (bSpec.types) {
+            var tMap = {};
+            for (var ti = 0; ti < bSpec.types.length; ti++) {
+                tMap[P + bSpec.types[ti]] = true;
+            }
+            BUTTON_TYPE_SETS[bSpec.key] = tMap;
+        }
+        if (bSpec.icons) {
+            var iMap = {};
+            for (var ii = 0; ii < bSpec.icons.length; ii++) {
+                iMap[bSpec.icons[ii]] = true;
+            }
+            BUTTON_ICON_SETS[bSpec.key] = iMap;
+        }
+    }
+
+    var cachedVp = { vw: 1920, vh: 1080, at: 0 };
+    function getViewportSize() {
+        var now = Date.now();
+        if (now - cachedVp.at < 50) return cachedVp;
+        cachedVp.vw = (typeof window !== "undefined" && window.innerWidth) ? window.innerWidth : 1920;
+        cachedVp.vh = (typeof window !== "undefined" && window.innerHeight) ? window.innerHeight : 1080;
+        cachedVp.at = now;
+        return cachedVp;
+    }
+
     function iconOf(item) {
         var button = item.button || {};
-        var renderer = button[Object.keys(button)[0]] || {};
-        return (renderer.icon && renderer.icon.iconType) || (renderer.defaultIcon && renderer.defaultIcon.iconType) || "";
+        var keys = Object.keys(button);
+        if (!keys.length) return "";
+        var renderer = button[keys[0]] || {};
+        return (renderer.icon && renderer.icon.iconType) ||
+            (renderer.defaultIcon && renderer.defaultIcon.iconType) || "";
+    }
+
+    function hasSponsorshipHint(button) {
+        if (!button) return false;
+        if (button.sponsorshipsOfferButtonRenderer) return true;
+        var keys = Object.keys(button);
+        for (var i = 0; i < keys.length; i++) {
+            if (SPONSORSHIP_RE.test(keys[i])) return true;
+        }
+        return false;
+    }
+
+    function hasShopHint(button) {
+        if (!button) return false;
+        var keys = Object.keys(button);
+        for (var i = 0; i < keys.length; i++) {
+            if (SHOP_RE.test(keys[i])) return true;
+        }
+        return false;
     }
 
     function matches(spec, item) {
         var type = item.type || "";
-        if (spec.types && spec.types.some(function (t) { return type === P + t; })) return true;
+        var tMap = BUTTON_TYPE_SETS[spec.key];
+        if (tMap && tMap[type]) return true;
+
         var button = item.button || {};
         if (spec.key === "subscribe" && button.subscribeButtonRenderer) return true;
-        if (spec.key === "join" && (button.sponsorshipsOfferButtonRenderer || /sponsorship/i.test(JSON.stringify(button)))) return true;
-        if (spec.key === "shop" && /shopping|product|merch|storefront|local_mall/i.test(JSON.stringify(button))) return true;
+        if (spec.key === "join" && hasSponsorshipHint(button)) return true;
+        if (spec.key === "shop" && hasShopHint(button)) return true;
+
         var icon = iconOf(item);
-        return !!icon && !!spec.icons && spec.icons.indexOf(icon) !== -1;
+        var iMap = BUTTON_ICON_SETS[spec.key];
+        return !!(icon && iMap && iMap[icon]);
     }
 
     function filterControls(controls, settings) {
         var removed = 0;
-        LISTS.forEach(function (list) {
+        for (var l = 0; l < LISTS.length; l++) {
+            var list = LISTS[l];
             var items = controls[list];
-            if (!Array.isArray(items)) return;
-            controls[list] = items.filter(function (item) {
-                if (!item || !item.button) return true;
+            if (!Array.isArray(items)) continue;
+            var filtered = [];
+            for (var k = 0; k < items.length; k++) {
+                var item = items[k];
+                if (!item || !item.button) {
+                    filtered.push(item);
+                    continue;
+                }
+                var matched = false;
                 for (var i = 0; i < BUTTONS.length; i++) {
                     if (settings.get(BUTTONS[i].key) && matches(BUTTONS[i], item)) {
-                        removed++;
-                        return false;
+                        matched = true;
+                        break;
                     }
                 }
-                return true;
-            });
-        });
+                if (matched) {
+                    removed++;
+                } else {
+                    filtered.push(item);
+                }
+            }
+            controls[list] = filtered;
+        }
         return removed;
     }
 
@@ -66,33 +151,16 @@
     var lastCssKey = "";
     var currentPlayerCss = "";
     var currentThemeCss = "";
-    var playerStyleTag = null;
     function flushPlayerSheet() {
-        var cssText = currentThemeCss ? (currentPlayerCss + " " + currentThemeCss) : currentPlayerCss;
         try {
             if (!sheet && typeof CSSStyleSheet === "function" && document && document.adoptedStyleSheets) {
                 sheet = new CSSStyleSheet();
                 document.adoptedStyleSheets = document.adoptedStyleSheets.concat([sheet]);
             }
-            if (sheet) {
-                sheet.replaceSync(cssText);
-                return;
-            }
-        } catch (e) {}
-        try {
-            if (typeof document !== "undefined" && typeof document.createElement === "function") {
-                var root = document.head || document.documentElement;
-                if (root) {
-                    if (!playerStyleTag) {
-                        playerStyleTag = document.createElement("style");
-                        playerStyleTag.id = "birdy-player-css";
-                        root.appendChild(playerStyleTag);
-                    }
-                    playerStyleTag.textContent = cssText;
-                }
-            }
-        } catch (e2) {
-            youtv.report("player: stylesheet failed: " + e2);
+            if (!sheet) return;
+            sheet.replaceSync(currentThemeCss ? (currentPlayerCss + " " + currentThemeCss) : currentPlayerCss);
+        } catch (e) {
+            youtv.report("player: stylesheet failed: " + e);
         }
     }
     function applyPlayerCss(hideRelated, hideEndscreen, hideWatermark) {
@@ -173,10 +241,9 @@
     // ---- Volume Boost (+100% via native Android LoudnessEnhancer) -----------------------------
     var BOOST_STATE_KEY = "yt.leanback.default::YOUTV_PLAYER_BOOST_ACTIVE";
     var volumeBoostActive = false;
-    var rawParse = window.youtv.rawParse || JSON.parse;
     try {
         var rawBoost = localStorage.getItem(BOOST_STATE_KEY);
-        if (rawBoost && rawParse(rawBoost).data === true) {
+        if (rawBoost && JSON.parse(rawBoost).data === true) {
             volumeBoostActive = true;
             youtv.report("@boost 1");
         }
@@ -193,21 +260,27 @@
         syncPlayerButtonStates();
     }
 
-    function injectBoostButton(controls) {
+    function hasActionItem(controls, itemId) {
         var targetList = Array.isArray(controls.engagementActions) ? controls.engagementActions
             : (Array.isArray(controls.settingActions) ? controls.settingActions : null);
-        if (!targetList) return;
+        if (!targetList) return null;
         for (var i = 0; i < targetList.length; i++) {
             var br = targetList[i] && targetList[i].button && targetList[i].button.buttonRenderer;
-            if (br && br.itemId === "BIRDY_BOOST_BUTTON") return;
+            if (br && br.itemId === itemId) return null;
         }
+        return targetList;
+    }
+
+    function injectBoostButton(controls) {
+        var targetList = hasActionItem(controls, "BIRDY_BOOST_BUTTON");
+        if (!targetList) return;
         targetList.push({
             type: "TRANSPORT_CONTROLS_BUTTON_TYPE_UNKNOWN",
             button: {
                 buttonRenderer: {
                     itemId: "BIRDY_BOOST_BUTTON",
                     icon: { iconType: "HISTORY" },
-                    text: { runs: [{ text: youtv.t("player.btn.boost") || "Boost" }] },
+                    text: { runs: [{ text: "Boost" }] },
                     tooltip: "Volume Boost",
                     accessibility: { label: "Volume Boost" },
                     accessibilityData: { accessibilityData: { label: "Volume Boost" } }
@@ -237,7 +310,7 @@
         try {
             var raw = localStorage.getItem(SLEEP_STATE_KEY);
             if (!raw) return;
-            var st = rawParse(raw);
+            var st = JSON.parse(raw);
             if (st && st.deadline > Date.now() && st.preset > 0) {
                 sleepDeadline = st.deadline;
                 sleepPresetMins = st.preset;
@@ -261,15 +334,14 @@
     function cycleSleepTimer() {
         var idx = SLEEP_PRESETS.indexOf(sleepPresetMins);
         var nextMins = SLEEP_PRESETS[(idx + 1) % SLEEP_PRESETS.length];
+        var nextDeadline = nextMins > 0 ? (Date.now() + nextMins * 60 * 1000) : 0;
         sleepPresetMins = nextMins;
+        sleepDeadline = nextDeadline;
+        saveSleepState();
         if (nextMins > 0) {
-            sleepDeadline = Date.now() + nextMins * 60 * 1000;
-            saveSleepState();
             youtv.report("player: sleep timer set for " + nextMins + " min");
             showPlayerToast((youtv.t("player.sleep_timer.set") || "Sleep Timer: {minutes} min").replace("{minutes}", String(nextMins)));
         } else {
-            sleepDeadline = 0;
-            saveSleepState();
             youtv.report("player: sleep timer cancelled");
             showPlayerToast(youtv.t("player.sleep_timer.off_toast") || "Sleep Timer: Off");
         }
@@ -277,15 +349,9 @@
     }
 
     function injectSleepButton(controls) {
-        var targetList = Array.isArray(controls.engagementActions) ? controls.engagementActions
-            : (Array.isArray(controls.settingActions) ? controls.settingActions : null);
+        var targetList = hasActionItem(controls, "BIRDY_SLEEP_BUTTON");
         if (!targetList) return;
-        for (var i = 0; i < targetList.length; i++) {
-            var br = targetList[i] && targetList[i].button && targetList[i].button.buttonRenderer;
-            if (br && br.itemId === "BIRDY_SLEEP_BUTTON") return;
-        }
-        var sleepWord = youtv.t("player.btn.sleep") || "Sleep";
-        var labelText = (sleepPresetMins > 0 && sleepDeadline > Date.now()) ? (sleepWord + " " + sleepPresetMins + "m") : sleepWord;
+        var labelText = (sleepPresetMins > 0 && sleepDeadline > Date.now()) ? ("Sleep " + sleepPresetMins + "m") : "Sleep";
         targetList.push({
             type: "TRANSPORT_CONTROLS_BUTTON_TYPE_UNKNOWN",
             button: {
@@ -306,7 +372,7 @@
         while (cur && cur !== document.documentElement) {
             if (cur.getAttribute && cur.getAttribute("aria-label") === "Sleep Timer") return true;
             var t = cur.textContent ? cur.textContent.trim() : "";
-            if (t === "Sleep" || /^Sleep\s/.test(t)) return true;
+            if (t === "Sleep" || SLEEP_PREFIX_RE.test(t)) return true;
             cur = cur.parentElement;
         }
         return false;
@@ -563,20 +629,15 @@
     }
 
     function injectDimToggleButton(controls) {
-        var targetList = Array.isArray(controls.engagementActions) ? controls.engagementActions
-            : (Array.isArray(controls.settingActions) ? controls.settingActions : null);
+        var targetList = hasActionItem(controls, "BIRDY_DIM_BUTTON");
         if (!targetList) return;
-        for (var i = 0; i < targetList.length; i++) {
-            var br = targetList[i] && targetList[i].button && targetList[i].button.buttonRenderer;
-            if (br && br.itemId === "BIRDY_DIM_BUTTON") return;
-        }
         targetList.push({
             type: "TRANSPORT_CONTROLS_BUTTON_TYPE_UNKNOWN",
             button: {
                 buttonRenderer: {
                     itemId: "BIRDY_DIM_BUTTON",
                     icon: { iconType: "HISTORY" },
-                    text: { runs: [{ text: youtv.t("player.btn.dim") || "Dim" }] },
+                    text: { runs: [{ text: "Dim" }] },
                     tooltip: "Screen Dimming Toggle",
                     accessibility: { label: "Screen Dimming Toggle" },
                     accessibilityData: { accessibilityData: { label: "Screen Dimming Toggle" } }
@@ -587,6 +648,20 @@
 
     var dimSettingsRowFocused = false;
     var dimSettingsLastNativeBtn = null;
+
+    function isPlayerSettingsMenuPanel(panel) {
+        if (!panel || !panel.textContent) return false;
+        if (panel.closest && panel.closest("#birdytv-settings-hub, #birdy-dim-drawer, #birdy-custom-speed-drawer")) return false;
+        var txt = panel.textContent;
+        if (txt.length > 2500) return false;
+        var hits = 0;
+        if (SETTINGS_QUALITY_RE.test(txt)) hits++;
+        if (SETTINGS_CAPTIONS_RE.test(txt)) hits++;
+        if (SETTINGS_SPEED_RE.test(txt)) hits++;
+        if (SETTINGS_AUDIO_RE.test(txt)) hits++;
+        if (SETTINGS_STATS_RE.test(txt)) hits++;
+        return hits >= 2;
+    }
 
     function updateDimSettingsRowVisual() {
         var row = typeof document !== "undefined" ? document.getElementById("birdy-dim-settings-row") : null;
@@ -645,20 +720,22 @@
                     b.classList.toggle("birdy-dim-menu-focused", isNodeFocused(b) || b.classList.contains("focused"));
                 }
                 b.setAttribute("data-birdy-dim-val", valText);
-                // Hide any native trailing checkbox / glyph / icon child on the right side of the row
                 try {
-                    var bRect = b.getBoundingClientRect ? b.getBoundingClientRect() : null;
-                    if (bRect && bRect.width > 120 && b.querySelectorAll) {
-                        var kids = b.querySelectorAll("*");
-                        for (var k = 0; k < kids.length; k++) {
-                            var kid = kids[k];
-                            var kt = (kid.textContent || "").trim().toLowerCase();
-                            if (kt && (kt.indexOf(label) !== -1 || kt.indexOf("screen dimming") !== -1)) continue;
-                            var kr = kid.getBoundingClientRect ? kid.getBoundingClientRect() : null;
-                            if (kr && kr.width > 0 && kr.height > 0 && kr.left > bRect.left + bRect.width * 0.55) {
-                                kid.style.setProperty("display", "none", "important");
-                                kid.style.setProperty("opacity", "0", "important");
-                                kid.style.setProperty("visibility", "hidden", "important");
+                    if (!b._birdyDimKidsHidden && b.querySelectorAll) {
+                        var bRect = b.getBoundingClientRect ? b.getBoundingClientRect() : null;
+                        if (bRect && bRect.width > 120) {
+                            b._birdyDimKidsHidden = true;
+                            var kids = b.querySelectorAll("*");
+                            for (var k = 0; k < kids.length; k++) {
+                                var kid = kids[k];
+                                var kt = (kid.textContent || "").trim().toLowerCase();
+                                if (kt && (kt.indexOf(label) !== -1 || kt.indexOf("screen dimming") !== -1)) continue;
+                                var kr = kid.getBoundingClientRect ? kid.getBoundingClientRect() : null;
+                                if (kr && kr.width > 0 && kr.height > 0 && kr.left > bRect.left + bRect.width * 0.55) {
+                                    kid.style.setProperty("display", "none", "important");
+                                    kid.style.setProperty("opacity", "0", "important");
+                                    kid.style.setProperty("visibility", "hidden", "important");
+                                }
                             }
                         }
                     }
@@ -693,20 +770,15 @@
     }
 
     function injectQueueButton(controls) {
-        var targetList = Array.isArray(controls.engagementActions) ? controls.engagementActions
-            : (Array.isArray(controls.settingActions) ? controls.settingActions : null);
+        var targetList = hasActionItem(controls, "BIRDY_QUEUE_BUTTON");
         if (!targetList) return;
-        for (var i = 0; i < targetList.length; i++) {
-            var br = targetList[i] && targetList[i].button && targetList[i].button.buttonRenderer;
-            if (br && br.itemId === "BIRDY_QUEUE_BUTTON") return;
-        }
         targetList.push({
             type: "TRANSPORT_CONTROLS_BUTTON_TYPE_UNKNOWN",
             button: {
                 buttonRenderer: {
                     itemId: "BIRDY_QUEUE_BUTTON",
                     icon: { iconType: "HISTORY" },
-                    text: { runs: [{ text: youtv.t("queue.drawer.title") || "Queue" }] },
+                    text: { runs: [{ text: "Queue" }] },
                     tooltip: "Video Queue",
                     accessibility: { label: "Video Queue" },
                     accessibilityData: { accessibilityData: { label: "Video Queue" } }
@@ -726,10 +798,17 @@
     var quickNavHiddenFocus = [];
     var quickNavDimmedStyles = [];
     var quickNavPrevActiveEl = null;
+    var quickNavStripTimers = [];
+
+    function clearQuickNavStripTimers() {
+        while (quickNavStripTimers.length) {
+            clearTimeout(quickNavStripTimers.pop());
+        }
+    }
 
     function isLightBgColor(bg) {
         if (!bg || bg === "transparent" || bg === "rgba(0, 0, 0, 0)") return false;
-        var m = bg.match(/rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\s*\)/);
+        var m = RGBA_RE.exec(bg);
         if (!m) return false;
         var a = m[4] !== undefined ? parseFloat(m[4]) : 1;
         return a >= 0.7 && parseInt(m[1], 10) >= 210 && parseInt(m[2], 10) >= 210 && parseInt(m[3], 10) >= 210;
@@ -746,7 +825,7 @@
             if (el.classList) {
                 for (var c = el.classList.length - 1; c >= 0; c--) {
                     var cls = el.classList[c];
-                    if (/focus/i.test(cls) && cls.indexOf("birdy-") !== 0) {
+                    if (FOCUS_CLASS_RE.test(cls) && cls.indexOf("birdy-") !== 0) {
                         removedClasses.push(cls);
                         el.classList.remove(cls);
                     }
@@ -759,7 +838,6 @@
                 quickNavHiddenFocus.push({ el: el, classes: removedClasses, hadAttr: hadAttr, attrVal: attrVal });
             }
         }
-        // Class-name-independent fallback: dim any player button whose computed background is white (focused)
         try {
             if (typeof window.getComputedStyle === "function") {
                 var btns = document.querySelectorAll("ytlr-button, ytlr-toggle-button-renderer, [role='button']");
@@ -815,11 +893,11 @@
     }
 
     function restoreNativeFocusVisuals() {
+        clearQuickNavStripTimers();
         var pv = typeof document !== "undefined" ? document.querySelector("ytlr-pivot") : null;
         for (var i = 0; i < quickNavHiddenFocus.length; i++) {
             var rec = quickNavHiddenFocus[i];
             try {
-                // Never restore stale .zylon-focus onto a suggested video tile inside ytlr-pivot
                 if (pv && rec.el && pv.contains(rec.el)) continue;
                 if (rec.classes && rec.el.classList) {
                     for (var c = 0; c < rec.classes.length; c++) rec.el.classList.add(rec.classes[c]);
@@ -885,9 +963,10 @@
             document.documentElement.classList.toggle("birdy-quick-nav-active", !!quickNavFocused);
         }
         if (quickNavFocused) {
+            clearQuickNavStripTimers();
             suppressNativeFocusVisuals(quickNavHiddenFocus.length > 0);
-            setTimeout(function () { if (quickNavFocused) suppressNativeFocusVisuals(true); }, 150);
-            setTimeout(function () { if (quickNavFocused) suppressNativeFocusVisuals(true); }, 300);
+            quickNavStripTimers.push(setTimeout(function () { if (quickNavFocused) suppressNativeFocusVisuals(true); }, 150));
+            quickNavStripTimers.push(setTimeout(function () { if (quickNavFocused) suppressNativeFocusVisuals(true); }, 300));
         } else if (quickNavHiddenFocus.length) {
             restoreNativeFocusVisuals();
         }
@@ -909,13 +988,12 @@
         try {
             var h = String(location.hash || "").toLowerCase();
             if (h && h.indexOf("search") !== -1) return true;
-            var vw = window.innerWidth || 1920;
-            var vh = window.innerHeight || 1080;
+            var vp = getViewportSize();
             var els = document.querySelectorAll("ytlr-search-page, ytlr-search-container, ytlr-search-text-box, ytlr-keyboard, ytlr-search-keyboard");
             for (var i = 0; i < els.length; i++) {
                 var r = els[i].getBoundingClientRect();
                 if (r.width <= 80 || r.height <= 80) continue;
-                if (r.right <= 20 || r.left >= vw - 20 || r.bottom <= 20 || r.top >= vh - 20) continue;
+                if (r.right <= 20 || r.left >= vp.vw - 20 || r.bottom <= 20 || r.top >= vp.vh - 20) continue;
                 var cs = window.getComputedStyle ? window.getComputedStyle(els[i]) : null;
                 if (cs && (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity) < 0.05)) continue;
                 return true;
@@ -926,12 +1004,13 @@
 
     function wakePlayerControlsHud() {
         try {
+            var vp = getViewportSize();
             var tc = document.querySelector("ytlr-transport-controls, ytlr-transport-controls-renderer");
             if (tc && window.getComputedStyle) {
                 var cs = window.getComputedStyle(tc);
                 var r = tc.getBoundingClientRect();
-                if (cs.display !== "none" && cs.visibility !== "hidden" && parseFloat(cs.opacity) > 0.5 && r.height > 20 && r.top < (window.innerHeight || 1080) - 20) {
-                    return; // Player controls are already visible
+                if (cs.display !== "none" && cs.visibility !== "hidden" && parseFloat(cs.opacity) > 0.5 && r.height > 20 && r.top < vp.vh - 20) {
+                    return;
                 }
             }
             quickNavBypassUp = true;
@@ -991,7 +1070,6 @@
             youtv.report("@search");
             return;
         }
-        // Home: open our in-player Home & Subscriptions overlay right on top of the playing video!
         if (window.birdyQueue && typeof window.birdyQueue.openBrowseOverlay === "function") {
             window.birdyQueue.openBrowseOverlay("home");
             return;
@@ -1030,8 +1108,7 @@
             if (quickNavEl.style.visibility !== "hidden") quickNavEl.style.visibility = "hidden";
             return;
         }
-        var vw = window.innerWidth || 1920;
-        var vh = window.innerHeight || 1080;
+        var vp = getViewportSize();
         var r = pivot.getBoundingClientRect();
         var op = 1;
         if (typeof window.getComputedStyle === "function") {
@@ -1048,7 +1125,7 @@
             }
         }
         var topY = Math.round(r.top + 12);
-        var onScreen = op >= 0.05 && r.width > 40 && r.height > 40 && topY < vh - 10 && (topY + 72) > 0 && r.left < vw - 10;
+        var onScreen = op >= 0.05 && r.width > 40 && r.height > 40 && topY < vp.vh - 10 && (topY + 72) > 0 && r.left < vp.vw - 10;
         if (!onScreen) {
             if (quickNavEl.style.visibility !== "hidden") quickNavEl.style.visibility = "hidden";
             return;
@@ -1078,10 +1155,9 @@
             "font-family:Roboto,'YouTube Sans',Arial,sans-serif;";
 
         var defs = [
-            { kind: "search", label: youtv.t("player.quick_nav.search") || "Search" },
-            { kind: "home", label: youtv.t("browse.tab.home") || "Home" }
+            { kind: "search", label: "Search" },
+            { kind: "home", label: "Home" }
         ];
-        
         quickNavBtns = [];
         for (var i = 0; i < defs.length; i++) {
             (function (def) {
@@ -1156,8 +1232,10 @@
 
     var ctrlUiSheet = null;
     function ensureCtrlUiSheet() {
-        if (ctrlUiSheet || typeof document === "undefined") return;
-        var css = (
+        if (ctrlUiSheet || typeof CSSStyleSheet !== "function" || !document || !document.adoptedStyleSheets) return;
+        try {
+            ctrlUiSheet = new CSSStyleSheet();
+            ctrlUiSheet.replaceSync(
                 "[aria-label='Volume Boost'], [aria-label='Sleep Timer'], [aria-label='Screen Dimming Toggle'], [aria-label='Screen Dimming Menu'], [aria-label='Video Queue'], .birdy-custom-icon-btn { position: relative !important; }\n" +
                 "[aria-label='Volume Boost'] yt-icon, [aria-label='Volume Boost'] [idomkey='icon'], [aria-label='Volume Boost'] svg," +
                 " [aria-label='Sleep Timer'] yt-icon, [aria-label='Sleep Timer'] [idomkey='icon'], [aria-label='Sleep Timer'] svg," +
@@ -1223,25 +1301,9 @@
                 " font: 500 22px Roboto, 'YouTube Sans', Arial, sans-serif; color: rgba(255, 255, 255, 0.72);" +
                 " pointer-events: none; z-index: 8; white-space: nowrap; }\n" +
                 "[aria-label='Screen Dimming Menu'].focused::after, [aria-label='Screen Dimming Menu']:focus::after, .birdy-dim-menu-row.birdy-dim-menu-focused::after, .birdy-dim-menu-row.focused::after { color: #0f0f0f !important; }"
-        );
-        try {
-            if (typeof CSSStyleSheet === "function" && document.adoptedStyleSheets) {
-                ctrlUiSheet = new CSSStyleSheet();
-                ctrlUiSheet.replaceSync(css);
-                document.adoptedStyleSheets = document.adoptedStyleSheets.concat([ctrlUiSheet]);
-                return;
-            }
+            );
+            document.adoptedStyleSheets = document.adoptedStyleSheets.concat([ctrlUiSheet]);
         } catch (e) {}
-        try {
-            var root = document.head || document.documentElement;
-            if (root && typeof document.createElement === "function") {
-                var el = document.createElement("style");
-                el.id = "birdy-ctrl-ui-css";
-                el.textContent = css;
-                root.appendChild(el);
-                ctrlUiSheet = el;
-            }
-        } catch (e2) {}
     }
 
     function isNodeFocused(btn) {
@@ -1262,16 +1324,11 @@
         for (var i = 0; i < els.length; i++) {
             var el = els[i];
             var btn = (el.closest && el.closest("ytlr-button, ytlr-button-renderer")) || el;
-            var isFoc = isNodeFocused(btn);
-            var nextState = wantText + "|" + (isActive ? "1" : "0") + "|" + (isFoc ? "1" : "0") + "|" + (countdownText || "");
-            if (btn._birdyBtnState === nextState) continue;
-            btn._birdyBtnState = nextState;
-
             if (btn && btn.classList) {
                 btn.classList.add("birdy-custom-icon-btn");
                 btn.classList.toggle("birdy-" + kind + "-on", !!isActive);
                 btn.classList.toggle("birdy-" + kind + "-off", !isActive);
-                btn.classList.toggle("birdy-btn-focused", isFoc);
+                btn.classList.toggle("birdy-btn-focused", isNodeFocused(btn));
                 if (countdownText) {
                     btn.classList.add("birdy-sleep-countdown");
                     btn.setAttribute("data-birdy-countdown", countdownText);
@@ -1291,42 +1348,50 @@
     }
 
     function syncPlayerButtonStates() {
-        var boostTxt = youtv.t("player.btn.boost") || "Boost";
-        updateControlButtonDom("Volume Boost", "boost", volumeBoostActive, boostTxt, boostTxt, "");
+        updateControlButtonDom("Volume Boost", "boost", volumeBoostActive, "Boost", "Boost", "");
         var rem = sleepDeadline - Date.now();
         var sleepOn = sleepPresetMins > 0 && rem > 0;
         var remStr = sleepOn ? formatRemaining(rem) : "";
-        var sleepTxt = youtv.t("player.btn.sleep") || "Sleep";
         updateControlButtonDom(
             "Sleep Timer",
             "sleep",
             sleepOn,
-            sleepTxt + " " + remStr,
-            sleepTxt,
+            "Sleep " + remStr,
+            "Sleep",
             remStr
         );
-        var dimTxt = youtv.t("player.btn.dim") || "Dim";
         updateControlButtonDom(
             "Screen Dimming Toggle",
             "dim",
             dimActive,
-            dimTxt,
-            dimTxt,
+            "Dim",
+            "Dim",
             ""
         );
         var qCount = (window.birdyQueue && typeof window.birdyQueue.count === "function") ? window.birdyQueue.count() : 0;
-        var queueTxt = youtv.t("queue.drawer.title") || "Queue";
         updateControlButtonDom(
             "Video Queue",
             "queue",
             qCount > 0,
-            qCount > 0 ? (queueTxt + " (" + qCount + ")") : queueTxt,
-            queueTxt,
+            qCount > 0 ? ("Queue (" + qCount + ")") : "Queue",
+            "Queue",
             qCount > 0 ? String(qCount) : ""
         );
         syncDimInsideSettingsMenu();
     }
     if (typeof window !== "undefined") window.birdySyncQueueButton = syncPlayerButtonStates;
+
+    var keySyncTimer = null;
+    function scheduleKeySync() {
+        if (keySyncTimer) return;
+        keySyncTimer = setTimeout(function () {
+            keySyncTimer = null;
+            syncPlayerButtonStates();
+            syncDimInsideSettingsMenu();
+            syncQuickNavBar();
+            syncBirdyClock(false);
+        }, 65);
+    }
 
     var lastHorizontalArrow = 39;
     if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
@@ -1335,21 +1400,14 @@
         window.addEventListener("keydown", function (ev) {
             var kc = ev && (ev.keyCode || ev.which);
             if (kc === 37 || kc === 39) lastHorizontalArrow = kc;
-            setTimeout(syncPlayerButtonStates, 30);
-            setTimeout(syncDimInsideSettingsMenu, 120);
-            kickQuickNavTracking(420);
-            setTimeout(syncQuickNavBar, 80);
+            kickQuickNavTracking(360);
+            scheduleKeySync();
         }, true);
     }
 
     function injectPipButton(controls) {
-        var targetList = Array.isArray(controls.engagementActions) ? controls.engagementActions
-            : (Array.isArray(controls.settingActions) ? controls.settingActions : null);
+        var targetList = hasActionItem(controls, "BIRDY_PIP_BUTTON");
         if (!targetList) return;
-        for (var i = 0; i < targetList.length; i++) {
-            var br = targetList[i] && targetList[i].button && targetList[i].button.buttonRenderer;
-            if (br && br.itemId === "BIRDY_PIP_BUTTON") return;
-        }
         var pipAction = {
             setClientSettingEndpoint: {
                 settingDatas: [{ clientSettingEnum: { item: "BIRDY_ENTER_PIP_REQUEST" }, boolValue: true }]
@@ -1407,18 +1465,17 @@
                 if (window.birdyQueue && typeof window.birdyQueue.openDrawer === "function") window.birdyQueue.openDrawer();
             }
         }, true);
+
         function isNativeOverlayOrSearchOpen() {
             try {
                 var h = String(location.hash || "").toLowerCase();
                 if (h && h.indexOf("watch") === -1) return true;
                 if (document.getElementById("birdy-custom-speed-drawer") || document.getElementById("birdy-dim-drawer")) return true;
-                var vw = window.innerWidth || 1920;
-                var vh = window.innerHeight || 1080;
-                // If our injected Screen Dimming row in Video Settings is visible on-screen, Settings menu is open!
+                var vp = getViewportSize();
                 var dimRow = document.querySelector("[aria-label='Screen Dimming Menu'], .birdy-dim-menu-row");
                 if (dimRow && dimRow.getBoundingClientRect) {
                     var dr = dimRow.getBoundingClientRect();
-                    if (dr.width > 80 && dr.height > 20 && dr.right > 20 && dr.left < vw - 20 && dr.bottom > 20 && dr.top < vh - 20) {
+                    if (dr.width > 80 && dr.height > 20 && dr.right > 20 && dr.left < vp.vw - 20 && dr.bottom > 20 && dr.top < vp.vh - 20) {
                         var dcs = window.getComputedStyle ? window.getComputedStyle(dimRow) : null;
                         if (!dcs || (dcs.display !== "none" && dcs.visibility !== "hidden" && parseFloat(dcs.opacity) >= 0.05)) return true;
                     }
@@ -1432,7 +1489,7 @@
                     var el = els[i];
                     var r = el.getBoundingClientRect();
                     if (r.width <= 80 || r.height <= 80) continue;
-                    if (r.right <= 20 || r.left >= vw - 20 || r.bottom <= 20 || r.top >= vh - 20) continue;
+                    if (r.right <= 20 || r.left >= vp.vw - 20 || r.bottom <= 20 || r.top >= vp.vh - 20) continue;
                     var cs = window.getComputedStyle ? window.getComputedStyle(el) : null;
                     if (cs && (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity) < 0.05)) continue;
                     return true;
@@ -1444,8 +1501,7 @@
         document.addEventListener("keydown", function (e) {
             var code = e.keyCode || e.which;
             if (document.getElementById("birdy-queue-drawer-backdrop") || document.getElementById("birdy-browse-overlay-backdrop")) return;
-            // Handle custom Quick Actions pill bar focus & D-pad navigation (ONLY when Search / native overlays are NOT open)
-            if (quickNavEl && quickNavEl.style.visibility === "visible") {
+            if (quickNavEl && quickNavEl.style.display === "flex") {
                 if (isNativeOverlayOrSearchOpen()) {
                     quickNavPivotDepth = 0;
                     if (quickNavFocused) {
@@ -1475,7 +1531,7 @@
                         if (e.stopImmediatePropagation) e.stopImmediatePropagation();
                         return;
                     }
-                    if (code === 27 || code === 8 || code === 4 || code === 461 || code === 10009) {
+                    if (code === 27 || code === 8 || code === 4) {
                         quickNavFocused = false;
                         quickNavFromPivot = false;
                         updateQuickNavVisuals();
@@ -1512,18 +1568,15 @@
                         setTimeout(function () { quickNavBypassDown = false; }, 140);
                         return;
                     }
-                } else if (code === 27 || code === 8 || code === 4 || code === 461 || code === 10009) {
+                } else if (code === 27 || code === 8 || code === 4) {
                     quickNavPivotDepth = 0;
                 } else if (code === 40 && !quickNavBypassDown) {
                     var pv = document.querySelector("ytlr-pivot");
                     var qRectD = quickNavEl && quickNavEl.getBoundingClientRect ? quickNavEl.getBoundingClientRect() : null;
-                    var vhD = window.innerHeight || 1080;
-                    var vwD = window.innerWidth || 1920;
-                    // 1. If ANY element inside ytlr-pivot (Suggested videos) is focused, NEVER steal Down!
+                    var vpD = getViewportSize();
                     var pivFocD = pv ? pv.querySelector(".zylon-focus, .focused, [focused]") : null;
                     var pivotHasFocus = !!pivFocD;
                     if (pivotHasFocus) {
-                        // Track how many rows down the user scrolled inside ytlr-pivot (only increment if a row exists below)
                         var fdr = pivFocD.getBoundingClientRect ? pivFocD.getBoundingClientRect() : null;
                         var hasBelow = false;
                         if (fdr) {
@@ -1538,15 +1591,13 @@
                         }
                         if (hasBelow) quickNavPivotDepth++;
                     }
-                    // 2. Quick nav bar is only reachable via Down when quickNavEl itself is ACTUALLY visible on-screen
-                    //    (not faded out during fullscreen video!) AND focus is NOT on the seekbar.
                     var barVisible = isElementTreeVisible(quickNavEl);
                     var aeD = document.activeElement;
                     var onSeekbar = !!(aeD && aeD.closest && aeD.closest(
                         "[idomkey='progress-bar'], [idomkey='slider'], ytlr-progress-bar, ytlr-multi-markers-player-bar-renderer, ytlr-scrubber, [role='slider']"
                     ));
                     var barInPlayerPosition = !!(barVisible && !onSeekbar &&
-                        qRectD && qRectD.height > 20 && qRectD.top > vhD * 0.42 && qRectD.top < vhD - 10);
+                        qRectD && qRectD.height > 20 && qRectD.top > vpD.vh * 0.42 && qRectD.top < vpD.vh - 10);
                     if (!pivotHasFocus && barInPlayerPosition) {
                         quickNavPivotDepth = 0;
                         var focList = document.querySelectorAll(".zylon-focus, .focused, [focused]");
@@ -1560,9 +1611,8 @@
                             }
                             var fr = fn.getBoundingClientRect ? fn.getBoundingClientRect() : null;
                             if (!fr || fr.width < 10 || fr.height < 10) continue;
-                            if (fr.right <= 10 || fr.left >= vwD - 10 || fr.bottom <= 10 || fr.top >= vhD - 10) continue;
-                            // Right-side Settings / Quality / Captions / Audio / Comments rows are wide (>320px) on the right side
-                            if (fr.width > 320 && fr.left > vwD * 0.42) {
+                            if (fr.right <= 10 || fr.left >= vpD.vw - 10 || fr.bottom <= 10 || fr.top >= vpD.vh - 10) continue;
+                            if (fr.width > 320 && fr.left > vpD.vw * 0.42) {
                                 inWideMenuRow = true;
                                 break;
                             }
@@ -1605,11 +1655,10 @@
                             }
                         }
                     }
+                    var vpU = getViewportSize();
                     var inPivotFirstRow = !!(focUpNode && quickNavPivotDepth === 0 && !hasRowAbove && qRect && qRect.height > 0 &&
-                        qRect.top >= -20 && qRect.top < (window.innerHeight || 1080));
+                        qRect.top >= -20 && qRect.top < vpU.vh);
                     if (inPivotFirstRow) {
-                        // Immediately activate quick-nav focus synchronously (0ms) so Play/Pause never flashes white,
-                        // while letting Up pass through so YouTube TV smoothly slides back up to the player layout.
                         quickNavBypassUp = true;
                         quickNavFocused = true;
                         quickNavFromPivot = false;
@@ -1619,11 +1668,11 @@
                             if (quickNavFocused) suppressNativeFocusVisuals(true);
                         };
                         if (typeof requestAnimationFrame === "function") requestAnimationFrame(reStrip);
-                        setTimeout(reStrip, 35);
-                        setTimeout(function () {
+                        quickNavStripTimers.push(setTimeout(reStrip, 35));
+                        quickNavStripTimers.push(setTimeout(function () {
                             quickNavBypassUp = false;
                             reStrip();
-                        }, 110);
+                        }, 110));
                         return;
                     }
                 }
@@ -1639,7 +1688,7 @@
                 } else if (code === 13 || code === 23 || code === 66) {
                     setScreenDimLevel(DIM_LEVELS[dimDrawerFocusIdx]);
                     closeDimDrawer();
-                } else if (code === 27 || code === 8 || code === 4 || code === 37 || code === 461 || code === 10009) {
+                } else if (code === 27 || code === 8 || code === 4 || code === 37) {
                     closeDimDrawer();
                 }
                 return;
@@ -1661,7 +1710,7 @@
                         if (e.stopPropagation) e.stopPropagation();
                         openDimDrawer();
                         return;
-                    } else if (code === 27 || code === 8 || code === 4 || code === 37 || code === 461 || code === 10009) {
+                    } else if (code === 27 || code === 8 || code === 4 || code === 37) {
                         dimSettingsRowFocused = false;
                         if (dimSettingsRow.parentNode) dimSettingsRow.parentNode.removeChild(dimSettingsRow);
                     } else if (code === 40) {
@@ -1669,7 +1718,7 @@
                         if (e.stopPropagation) e.stopPropagation();
                         return;
                     }
-                } else if (code === 27 || code === 8 || code === 4 || code === 461 || code === 10009) {
+                } else if (code === 27 || code === 8 || code === 4) {
                     dimSettingsRowFocused = false;
                     if (dimSettingsRow.parentNode) dimSettingsRow.parentNode.removeChild(dimSettingsRow);
                 } else if (code === 40 && dimSettingsLastNativeBtn) {
@@ -1689,7 +1738,6 @@
             }
             if (code === 13 || code === 23 || code === 66) {
                 var allFoc = document.querySelectorAll(".focused, [focused], [aria-selected='true']");
-                var focEl = allFoc && allFoc.length ? allFoc[allFoc.length - 1] : null;
                 var focusedPip = document.querySelector("[aria-label='Picture-in-Picture'].focused, .focused [aria-label='Picture-in-Picture']");
                 if (isPipElement(document.activeElement) || focusedPip) {
                     youtv.report("@enterpip");
@@ -1742,21 +1790,23 @@
     }
 
     function unlockSpeedButton(controls) {
-        LISTS.forEach(function (list) {
+        for (var l = 0; l < LISTS.length; l++) {
+            var list = LISTS[l];
             var items = controls[list];
-            if (!Array.isArray(items)) return;
+            if (!Array.isArray(items)) continue;
             for (var i = 0; i < items.length; i++) {
                 var item = items[i];
                 if (!item || !item.button) continue;
                 var type = item.type || "";
-                var br = item.button.buttonRenderer || item.button[Object.keys(item.button)[0]];
+                var keys = Object.keys(item.button);
+                var br = item.button.buttonRenderer || (keys.length ? item.button[keys[0]] : null);
                 if (!br) continue;
-                if (/SPEED|PLAYBACK_RATE/i.test(type) || /SPEED|SLOW_MOTION/i.test(iconOf(item))) {
+                if (SPEED_TYPE_RE.test(type) || SPEED_ICON_RE.test(iconOf(item))) {
                     if (br.isDisabled) br.isDisabled = false;
                     if (br.disabledServiceEndpoint) delete br.disabledServiceEndpoint;
                 }
             }
-        });
+        }
     }
 
     var playerFeature = youtv.feature({
@@ -1778,7 +1828,6 @@
             { key: "hide_watermark", titleKey: "player.hide_watermark.title", summaryKey: "player.hide_watermark.summary", default: false }
         ]),
         onResponse: function (response, settings) {
-            // Always disable YouTube TV's "Video paused. Continue watching?" (youThere) idle prompt
             if (Array.isArray(response.messages)) {
                 response.messages = response.messages.filter(function (m) {
                     return !(m && (m.youThereRenderer || m.youThereData));
@@ -1811,57 +1860,12 @@
             if (settings.get("show_pip")) injectPipButton(controls);
             if (settings.get("show_boost")) injectBoostButton(controls);
             if (settings.get("show_sleep")) injectSleepButton(controls);
-            if (settings.get("show_dim_menu")) injectDimMenuItem(controls, response);
+            if (settings.get("show_dim_menu")) injectDimMenuItem(controls);
             if (settings.get("show_dim_btn")) injectDimToggleButton(controls);
             if (settings.get("show_queue")) injectQueueButton(controls);
             if (removed) youtv.report("player: removed " + removed + " button(s)");
         }
     });
-
-    // Runtime loop for Sleep Timer, CSS sync, and active button visual state
-    if (typeof setInterval === "function" && typeof document !== "undefined") {
-        setInterval(function () {
-            if (!playerFeature) return;
-            if (!document.hidden) {
-                var enabled = playerFeature.enabled();
-                applyPlayerCss(
-                    enabled && !!playerFeature.settings.get("related"),
-                    enabled && !!playerFeature.settings.get("hide_endscreen"),
-                    enabled && !!playerFeature.settings.get("hide_watermark")
-                );
-                applyDimOverlay();
-                if (enabled && playerFeature.settings.get("show_dim_menu")) {
-                    syncDimInsideSettingsMenu();
-                }
-                syncQuickNavBar();
-                syncPlayerButtonStates();
-                // Keep YouTube's Last Active Client Time fresh so "Continue watching?" never pauses playback
-                var playingVid = document.querySelector ? document.querySelector("video") : null;
-                if (playingVid && !playingVid.paused) {
-                    try { window._lact = Date.now(); } catch (eLact) {}
-                }
-                var youThere = document.querySelector ? document.querySelector("ytlr-you-there-renderer") : null;
-                if (youThere) {
-                    var yesBtn = youThere.querySelector("ytlr-button, [role='button'], button");
-                    if (yesBtn && typeof yesBtn.click === "function") {
-                        try { yesBtn.click(); } catch (eYt) {}
-                    }
-                }
-            }
-            if (sleepDeadline > 0 && Date.now() >= sleepDeadline) {
-                sleepDeadline = 0;
-                sleepPresetMins = 0;
-                saveSleepState();
-                var video = document.querySelector ? document.querySelector("video") : null;
-                if (video && !video.paused) {
-                    try { video.pause(); } catch (e) {}
-                }
-                showPlayerToast(youtv.t("player.sleep_timer.paused") || "Sleep Timer: Playback paused");
-                youtv.report("player: sleep timer paused playback");
-                syncPlayerButtonStates();
-            }
-        }, 1000);
-    }
 
     // Background play: reload video at current position when Android recreates the video surface
     window.birdyBackgroundPlayResume = function () {
@@ -1891,27 +1895,35 @@
     if (typeof window !== "undefined" && !window.birdyBackgroundPlaySetActive) {
         var docProto = typeof Document !== "undefined" ? Document.prototype : null;
         var origVis = {};
-        if (docProto) ["visibilityState", "hidden", "webkitVisibilityState", "webkitHidden"].forEach(function (name) {
-            var d = Object.getOwnPropertyDescriptor(docProto, name);
-            if (!d || !d.get) return;
-            origVis[name] = d.get;
+        if (docProto) {
+            var visProps = ["visibilityState", "hidden", "webkitVisibilityState", "webkitHidden"];
+            for (var vpIdx = 0; vpIdx < visProps.length; vpIdx++) {
+                (function (name) {
+                    var d = Object.getOwnPropertyDescriptor(docProto, name);
+                    if (!d || !d.get) return;
+                    origVis[name] = d.get;
+                    try {
+                        Object.defineProperty(document, name, {
+                            configurable: true,
+                            get: function () {
+                                if (window.__birdyBackgroundActive) return VIS_STATE_RE.test(name) ? "visible" : false;
+                                return origVis[name].call(document);
+                            }
+                        });
+                    } catch (e) {}
+                })(visProps[vpIdx]);
+            }
+        }
+        var bgEvents = ["visibilitychange", "webkitvisibilitychange", "blur", "pagehide", "freeze"];
+        var blockBgEvent = function (e) {
+            if (window.__birdyBackgroundActive && e && e.stopImmediatePropagation) e.stopImmediatePropagation();
+        };
+        for (var beIdx = 0; beIdx < bgEvents.length; beIdx++) {
             try {
-                Object.defineProperty(document, name, {
-                    configurable: true,
-                    get: function () {
-                        if (window.__birdyBackgroundActive) return /State$/.test(name) ? "visible" : false;
-                        return origVis[name].call(document);
-                    }
-                });
+                document.addEventListener(bgEvents[beIdx], blockBgEvent, true);
+                window.addEventListener(bgEvents[beIdx], blockBgEvent, true);
             } catch (e) {}
-        });
-        ["visibilitychange", "webkitvisibilitychange", "blur", "pagehide", "freeze"].forEach(function (type) {
-            var block = function (e) { if (window.__birdyBackgroundActive) e.stopImmediatePropagation(); };
-            try {
-                document.addEventListener(type, block, true);
-                window.addEventListener(type, block, true);
-            } catch (e) {}
-        });
+        }
         window.birdyBackgroundPlaySetActive = function (active) {
             window.__birdyBackgroundActive = !!active;
         };
@@ -1919,24 +1931,34 @@
 
     var BG_PLAY_KEY = "yt.leanback.default::YOUTV_VIDEO_BACKGROUND_PLAY";
     var SEEK_STEP_KEY = "yt.leanback.default::YOUTV_VIDEO_SEEK_STEP";
+    var cachedSeekStepSec = 0;
+    var seekStepDirty = true;
+    var cachedBgPlayEnabled = false;
+    var bgPlayDirty = true;
 
     function readSeekStepSeconds() {
+        if (!seekStepDirty) return cachedSeekStepSec;
+        seekStepDirty = false;
+        cachedSeekStepSec = 0;
         try {
             var raw = localStorage.getItem(SEEK_STEP_KEY);
             if (!raw) return 0;
-            var p = rawParse(raw);
+            var p = JSON.parse(raw);
             var val = typeof p === "string" ? p : (p && typeof p.data === "string" ? p.data : "");
             if (!val || val === "default") return 0;
             var n = parseInt(val, 10);
-            return (n > 0 && n <= 120) ? n : 0;
-        } catch (e) { return 0; }
+            cachedSeekStepSec = (n > 0 && n <= 120) ? n : 0;
+        } catch (e) {
+            cachedSeekStepSec = 0;
+        }
+        return cachedSeekStepSec;
     }
 
     function shouldInterceptSeek() {
         if (typeof document === "undefined") return false;
         if (document.querySelector(".birdy-yt-screen.show, .birdy-yt-dropdown-backdrop, .birdy-speed-backdrop, .birdy-dim-backdrop")) return false;
         var hash = (typeof location !== "undefined" && location.hash) ? location.hash : "";
-        if (/^#\/(shorts|browse|search|settings)/i.test(hash)) return false;
+        if (NON_WATCH_HASH_RE.test(hash)) return false;
         var active = document.activeElement;
         if (active && active.closest) {
             if (active.closest("[idomkey='progress-bar'], [idomkey='slider'], ytlr-progress-bar, ytlr-scrubber")) {
@@ -1982,7 +2004,6 @@
             var video = document.querySelector("video");
             if (!video || !isFinite(video.duration) || video.duration <= 0) return;
 
-            // Long-press (holding Left/Right) must scrub the seekbar natively, never count as a double-tap.
             if (e.repeat || !seekKeyReleased) {
                 lastSeekCode = 0;
                 lastSeekAt = 0;
@@ -1996,8 +2017,6 @@
             lastSeekCode = code;
             lastSeekAt = now;
 
-            // When controls are hidden (not on seekbar), swallow the 1st tap too so YouTube TV
-            // does not pop open the seekbar / play-pause overlay on double-tap.
             if (!isDoubleTap) {
                 if (!isFocusedOnSeekbar()) {
                     suppressNextSeekKeyupCode = code;
@@ -2044,25 +2063,29 @@
             }
         }, true);
     }
+
     var backgroundPlayReported = null;
     function readBgPlayEnabled() {
+        if (!bgPlayDirty) return cachedBgPlayEnabled;
+        bgPlayDirty = false;
+        cachedBgPlayEnabled = false;
         try {
             var raw = localStorage.getItem(BG_PLAY_KEY);
             if (!raw) return false;
-            var p = rawParse(raw);
-            return p === true || (p && p.data === true);
-        } catch (e) { return false; }
+            var p = JSON.parse(raw);
+            cachedBgPlayEnabled = p === true || (p && p.data === true);
+        } catch (e) {
+            cachedBgPlayEnabled = false;
+        }
+        return cachedBgPlayEnabled;
     }
     function syncBgPlaySetting() {
+        bgPlayDirty = true;
         var bgOn = readBgPlayEnabled();
         if (bgOn !== backgroundPlayReported) {
             backgroundPlayReported = bgOn;
             youtv.report("@bgplay " + (bgOn ? "1" : "0"));
         }
-    }
-    if (typeof window !== "undefined" && !window.__birdyBackgroundPlayTimer && typeof setInterval === "function") {
-        syncBgPlaySetting();
-        window.__birdyBackgroundPlayTimer = setInterval(syncBgPlaySetting, 1000);
     }
 
     // ---- Appearance: On-screen TV Clock (menus + active player controls; hidden in fullscreen video) ---
@@ -2085,18 +2108,18 @@
         try {
             var r1 = localStorage.getItem(CLOCK_KEY);
             if (r1) {
-                var p1 = rawParse(r1);
+                var p1 = JSON.parse(r1);
                 cachedClockEnabled = p1 === true || (p1 && p1.data === true);
             }
             if (!cachedClockEnabled) return;
             var r2 = localStorage.getItem(CLOCK_ALWAYS_KEY);
             if (r2) {
-                var p2 = rawParse(r2);
+                var p2 = JSON.parse(r2);
                 cachedClockAlways = p2 === true || (p2 && p2.data === true);
             }
             var r3 = localStorage.getItem(CLOCK_FMT_KEY);
             if (r3) {
-                var p3 = rawParse(r3);
+                var p3 = JSON.parse(r3);
                 var val = typeof p3 === "string" ? p3 : (p3 && typeof p3.data === "string" ? p3.data : "12h");
                 cachedClockFmt = val === "24h" ? "24h" : "12h";
             }
@@ -2137,11 +2160,10 @@
 
     function isElementTreeVisible(el) {
         if (!el || !el.getBoundingClientRect) return false;
-        var vw = window.innerWidth || 1920;
-        var vh = window.innerHeight || 1080;
+        var vp = getViewportSize();
         var r = el.getBoundingClientRect();
         if (r.width <= 20 || r.height <= 20) return false;
-        if (r.right <= 10 || r.left >= vw - 10 || r.bottom <= 10 || r.top >= vh - 10) return false;
+        if (r.right <= 10 || r.left >= vp.vw - 10 || r.bottom <= 10 || r.top >= vp.vh - 10) return false;
         var cur = el;
         var hops = 0;
         while (cur && cur !== document.documentElement && hops < 7) {
@@ -2165,7 +2187,6 @@
         if (isClockAlwaysOn()) return true;
         if (typeof document === "undefined") return false;
         try {
-            // Always show in BirdyTV Settings Hub, Search, or any open menu/overlay
             var hub = document.getElementById("birdytv-settings-hub");
             if (hub && hub.style.display !== "none" && hub.offsetParent !== null) return true;
             if (document.getElementById("birdy-queue-drawer-backdrop") ||
@@ -2175,10 +2196,9 @@
             }
             var h = String(location.hash || "").toLowerCase();
             var isVideoPage = h.indexOf("watch") !== -1 || h.indexOf("shorts") !== -1;
-            if (!isVideoPage) return true; // Home, Subscriptions, Library, Search, Settings menus
+            if (!isVideoPage) return true;
             if (isSearchVisibleNow()) return true;
             if (quickNavFocused) return true;
-            // On video playback: show ONLY when player controls or suggested videos or native menu are visible
             var tc = document.querySelector("ytlr-transport-controls, ytlr-transport-controls-renderer");
             if (tc && isElementTreeVisible(tc)) return true;
             var pv = document.querySelector("ytlr-pivot");
@@ -2237,14 +2257,6 @@
 
     if (typeof window !== "undefined") {
         window.birdySyncClock = function () { syncBirdyClock(true); };
-        if (!window.__birdyClockTimer && typeof setInterval === "function") {
-            syncBirdyClock(true);
-            window.__birdyClockTimer = setInterval(function () { syncBirdyClock(false); }, 350);
-            if (typeof window.addEventListener === "function") {
-                window.addEventListener("hashchange", function () { setTimeout(function () { syncBirdyClock(false); }, 120); });
-                window.addEventListener("keydown", function () { setTimeout(function () { syncBirdyClock(false); }, 90); }, true);
-            }
-        }
     }
 
     // ---- Appearance: Dark Gradient App Themes (Presets + Custom Color) ------------------------
@@ -2257,15 +2269,23 @@
         forest: [152, 68, 36]
     };
 
+    var themeCache = {};
+    var themeDirty = true;
     function readThemeString(key, def) {
+        if (!themeDirty && Object.prototype.hasOwnProperty.call(themeCache, key)) {
+            return themeCache[key];
+        }
+        var res = def;
         try {
             var raw = localStorage.getItem(key);
-            if (!raw) return def;
-            var p = rawParse(raw);
-            if (typeof p === "string") return p;
-            if (p && typeof p.data === "string") return p.data;
+            if (raw) {
+                var p = JSON.parse(raw);
+                if (typeof p === "string") res = p;
+                else if (p && typeof p.data === "string") res = p.data;
+            }
         } catch (e) {}
-        return def;
+        themeCache[key] = res;
+        return res;
     }
 
     function parseThemeHsl(raw) {
@@ -2314,14 +2334,12 @@
             var h = String(location.hash || "").toLowerCase();
             if (h.indexOf("watch") !== -1 || h.indexOf("shorts") !== -1 || h.indexOf("reel") !== -1) return true;
             if (typeof window.birdyIsShortsPlayerActive === "function" && window.birdyIsShortsPlayerActive()) return true;
-            // Only treat <video> as fullscreen playback if it covers the viewport (ignore small Home/Subs preview tiles)
             if (typeof document !== "undefined" && typeof document.querySelector === "function") {
-                var vw = window.innerWidth || 1920;
-                var vh = window.innerHeight || 1080;
+                var vp = getViewportSize();
                 var v = document.querySelector("video");
                 if (v && !v.paused && v.readyState >= 2) {
                     var r = v.getBoundingClientRect ? v.getBoundingClientRect() : null;
-                    if (r && r.width >= vw * 0.85 && r.height >= vh * 0.85) return true;
+                    if (r && r.width >= vp.vw * 0.85 && r.height >= vp.vh * 0.85) return true;
                 }
             }
         } catch (e) {}
@@ -2332,10 +2350,13 @@
 
     function restoreClearedThemeSurfaces() {
         for (var i = 0; i < clearedThemeSurfaces.length; i++) {
-            var el = clearedThemeSurfaces[i];
+            var rec = clearedThemeSurfaces[i];
+            var el = rec && rec.el;
             if (el && el.style) {
-                el.style.removeProperty("background-color");
-                el.style.removeProperty("background-image");
+                if (rec.bgColor) el.style.backgroundColor = rec.bgColor;
+                else el.style.removeProperty("background-color");
+                if (rec.bgImage) el.style.backgroundImage = rec.bgImage;
+                else el.style.removeProperty("background-image");
             }
         }
         clearedThemeSurfaces = [];
@@ -2343,7 +2364,7 @@
 
     function isOpaqueYtSurfaceBg(bg) {
         if (!bg || bg === "transparent" || bg === "rgba(0, 0, 0, 0)") return false;
-        var m = /^rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\s*\)/.exec(bg);
+        var m = RGBA_RE.exec(bg);
         if (!m) return false;
         var r = parseInt(m[1], 10);
         var g = parseInt(m[2], 10);
@@ -2353,18 +2374,24 @@
         return r <= 42 && g <= 42 && b <= 42;
     }
 
+    function findClearedSurfaceIndex(el) {
+        for (var i = 0; i < clearedThemeSurfaces.length; i++) {
+            if (clearedThemeSurfaces[i].el === el) return i;
+        }
+        return -1;
+    }
+
     function clearYtOpaqueSurfaces() {
         if (typeof document === "undefined" || typeof window.getComputedStyle !== "function") return;
         if (isVideoPlaybackRoute()) return;
-        var vw = window.innerWidth || 1920;
-        var vh = window.innerHeight || 1080;
+        var vp = getViewportSize();
 
         var seen = [];
         var samplePts = [
-            [Math.round(vw * 0.08), Math.round(vh * 0.88)],
-            [Math.round(vw * 0.92), Math.round(vh * 0.88)],
-            [Math.round(vw * 0.50), Math.round(vh * 0.12)],
-            [Math.round(vw * 0.50), Math.round(vh * 0.50)]
+            [Math.round(vp.vw * 0.08), Math.round(vp.vh * 0.88)],
+            [Math.round(vp.vw * 0.92), Math.round(vp.vh * 0.88)],
+            [Math.round(vp.vw * 0.50), Math.round(vp.vh * 0.12)],
+            [Math.round(vp.vw * 0.50), Math.round(vp.vh * 0.50)]
         ];
         if (typeof document.elementsFromPoint === "function") {
             for (var p = 0; p < samplePts.length; p++) {
@@ -2391,9 +2418,10 @@
             if (el.classList && el.classList.contains("birdy-yt-screen")) continue;
             if (el.closest && el.closest(".birdy-yt-screen, ytlr-watch-default, ytlr-shorts-page")) continue;
 
+            if (findClearedSurfaceIndex(el) !== -1) continue;
             if (!el.getBoundingClientRect) continue;
             var rect = el.getBoundingClientRect();
-            if (rect.width < vw * 0.55 || rect.height < vh * 0.55) continue;
+            if (rect.width < vp.vw * 0.55 || rect.height < vp.vh * 0.55) continue;
 
             var cs = window.getComputedStyle(el);
             if (!cs) continue;
@@ -2401,9 +2429,15 @@
             var hasGradBg = cs.backgroundImage && cs.backgroundImage !== "none" &&
                 (cs.backgroundImage.indexOf("gradient") !== -1);
             if (hasDarkBg || hasGradBg) {
+                if (findClearedSurfaceIndex(el) === -1) {
+                    clearedThemeSurfaces.push({
+                        el: el,
+                        bgColor: el.style ? el.style.backgroundColor : "",
+                        bgImage: el.style ? el.style.backgroundImage : ""
+                    });
+                }
                 el.style.setProperty("background-color", "transparent", "important");
                 el.style.setProperty("background-image", "none", "important");
-                if (clearedThemeSurfaces.indexOf(el) === -1) clearedThemeSurfaces.push(el);
             }
         }
     }
@@ -2459,7 +2493,6 @@
             ? document.querySelector("ytlr-app")
             : null;
 
-        // Default theme = zero CSS / zero overhead
         if (theme === "default") {
             if (styleEl) styleEl.textContent = "";
             if (currentThemeCss) {
@@ -2474,15 +2507,12 @@
         var colors = buildThemeColors(theme, hsl);
         var grad = "linear-gradient(135deg, " + colors.top + " 0%, " + colors.mid + " 46%, " + colors.base + " 100%)";
 
-        // Always style BirdyTV Settings Hub
         if (hubScreen && hubScreen.style) {
             hubScreen.style.setProperty("background", grad, "important");
             hubScreen.style.setProperty("background-color", colors.base, "important");
             hubScreen.style.setProperty("background-image", grad, "important");
         }
 
-        // CRITICAL for Cobalt: hardware <video> renders BEHIND the webview via punch-through transparency!
-        // Never paint an opaque background on html/body/ytlr-app while fullscreen video/Shorts playback is active.
         if (inVideo) {
             if (styleEl) styleEl.textContent = "";
             if (currentThemeCss) {
@@ -2537,6 +2567,7 @@
             currentThemeCss = css;
             flushPlayerSheet();
         }
+        if (!previewOverride) themeDirty = false;
     }
 
     if (typeof window !== "undefined") {
@@ -2545,18 +2576,86 @@
         syncBirdyTheme();
         if (typeof window.addEventListener === "function") {
             window.addEventListener("hashchange", function () {
+                seekStepDirty = true;
+                bgPlayDirty = true;
+                clockSettingsDirty = true;
+                themeDirty = true;
                 if (readThemeString(THEME_KEY, "default") !== "default") {
                     syncBirdyTheme();
                     setTimeout(function () { syncBirdyTheme(); }, 250);
                 }
             });
+            window.addEventListener("storage", function (ev) {
+                if (!ev || !ev.key) {
+                    seekStepDirty = true;
+                    bgPlayDirty = true;
+                    clockSettingsDirty = true;
+                    return;
+                }
+                if (ev.key === SEEK_STEP_KEY) seekStepDirty = true;
+                else if (ev.key === BG_PLAY_KEY) bgPlayDirty = true;
+                else if (ev.key === CLOCK_KEY || ev.key === CLOCK_ALWAYS_KEY || ev.key === CLOCK_FMT_KEY) {
+                    clockSettingsDirty = true;
+                } else if (ev.key === THEME_KEY || ev.key === THEME_HSL_KEY) {
+                    themeDirty = true;
+                }
+            });
         }
-        if (typeof setInterval === "function") {
-            setInterval(function () {
+    }
+
+    // Unified runtime loop (500ms tick for clock/theme/bgplay; 1000ms for sleep timer & player sync)
+    if (typeof setInterval === "function" && typeof document !== "undefined") {
+        syncBgPlaySetting();
+        syncBirdyClock(true);
+        var tickCount = 0;
+        setInterval(function () {
+            tickCount++;
+            if (tickCount % 2 === 1) {
+                syncBgPlaySetting();
+                syncBirdyClock(false);
                 if (readThemeString(THEME_KEY, "default") !== "default") {
                     syncBirdyTheme();
                 }
-            }, 600);
-        }
+            }
+            if (tickCount % 2 === 0 && playerFeature) {
+                if (!document.hidden) {
+                    var enabled = playerFeature.enabled();
+                    applyPlayerCss(
+                        enabled && !!playerFeature.settings.get("related"),
+                        enabled && !!playerFeature.settings.get("hide_endscreen"),
+                        enabled && !!playerFeature.settings.get("hide_watermark")
+                    );
+                    applyDimOverlay();
+                    if (enabled && playerFeature.settings.get("show_dim_menu")) {
+                        syncDimInsideSettingsMenu();
+                    }
+                    syncQuickNavBar();
+                    syncPlayerButtonStates();
+                    var playingVid = document.querySelector ? document.querySelector("video") : null;
+                    if (playingVid && !playingVid.paused) {
+                        try { window._lact = Date.now(); } catch (eLact) {}
+                    }
+                    var youThere = document.querySelector ? document.querySelector("ytlr-you-there-renderer") : null;
+                    if (youThere) {
+                        var yesBtn = youThere.querySelector("ytlr-button, [role='button'], button");
+                        if (yesBtn && typeof yesBtn.click === "function") {
+                            try { yesBtn.click(); } catch (eYt) {}
+                        }
+                    }
+                }
+                if (sleepDeadline > 0 && Date.now() >= sleepDeadline) {
+                    sleepDeadline = 0;
+                    sleepPresetMins = 0;
+                    saveSleepState();
+                    var video = document.querySelector ? document.querySelector("video") : null;
+                    if (video && !video.paused) {
+                        try { video.pause(); } catch (e) {}
+                    }
+                    showPlayerToast(youtv.t("player.sleep_timer.paused") || "Sleep Timer: Playback paused");
+                    youtv.report("player: sleep timer paused playback");
+                    syncPlayerButtonStates();
+                }
+            }
+        }, 500);
     }
 })();

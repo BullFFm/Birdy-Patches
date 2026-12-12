@@ -35,6 +35,7 @@
         { key: "hide_watermark", titleKey: "player.hide_watermark.title", summaryKey: "player.hide_watermark.summary", defaultVal: false },
         { key: "related", titleKey: "player.related.title", summaryKey: "player.related.summary", defaultVal: false }
     ];
+
     var PLAYER_HIDE_BUTTONS = [
         { key: "channel", titleKey: "player.channel.title" },
         { key: "description", titleKey: "player.description.title" },
@@ -76,6 +77,7 @@
             return { id: q.id, text: t(q.labelKey) };
         });
     }
+
     var CAPTION_LANGS = [
         { id: "en", text: "English" },
         { id: "ar", text: "Arabic (العربية)" },
@@ -111,25 +113,21 @@
         ].concat(CAPTION_LANGS);
     }
 
-    function speedOptionsList() {
-        var norm = t("player.speed.normal");
-        if (!norm || norm === "player.speed.normal") norm = "Normal";
-        return [
-            { id: "1", text: "1x (" + norm + ")" },
-            { id: "0.25", text: "0.25x" },
-            { id: "0.5", text: "0.5x" },
-            { id: "0.75", text: "0.75x" },
-            { id: "1.25", text: "1.25x" },
-            { id: "1.5", text: "1.5x" },
-            { id: "1.75", text: "1.75x" },
-            { id: "2", text: "2x" },
-            { id: "2.25", text: "2.25x" },
-            { id: "2.5", text: "2.5x" },
-            { id: "3", text: "3x" },
-            { id: "3.5", text: "3.5x" },
-            { id: "4", text: "4x" }
-        ];
-    }
+    var SPEED_OPTIONS = [
+        { id: "1", text: "1x (Normal)" },
+        { id: "0.25", text: "0.25x" },
+        { id: "0.5", text: "0.5x" },
+        { id: "0.75", text: "0.75x" },
+        { id: "1.25", text: "1.25x" },
+        { id: "1.5", text: "1.5x" },
+        { id: "1.75", text: "1.75x" },
+        { id: "2", text: "2x" },
+        { id: "2.25", text: "2.25x" },
+        { id: "2.5", text: "2.5x" },
+        { id: "3", text: "3x" },
+        { id: "3.5", text: "3.5x" },
+        { id: "4", text: "4x" }
+    ];
 
     function codecOptionsList() {
         return [
@@ -148,6 +146,7 @@
             { id: "30", text: t("video.seek_step.seconds", { seconds: "30" }) }
         ];
     }
+
     function languageOptionsList() {
         return [
             { id: "auto", text: t("about.language.auto") },
@@ -190,7 +189,9 @@
         { h: 240, s: 75, l: 48 },  // Indigo
         { h: 274, s: 74, l: 46 },  // Purple
         { h: 322, s: 78, l: 46 }   // Magenta
-    ];    function hslToHex(h, s, l) {
+    ];
+
+    function hslToHex(h, s, l) {
         var sat = s / 100;
         var lig = l / 100;
         var c = (1 - Math.abs(2 * lig - 1)) * sat;
@@ -222,42 +223,55 @@
         if (!isFinite(l)) l = 45;
         return [((h % 360) + 360) % 360, Math.max(0, Math.min(100, s)), Math.max(15, Math.min(85, l))];
     }
+
     // ---- Storage helpers ----------------------------------------------------------------------
-    var rawParse = window.youtv.rawParse || JSON.parse;
+    var storageCache = Object.create(null);
+
+    function readParsedStorage(key) {
+        var fullKey = STORAGE_PREFIX + key;
+        try {
+            var raw = localStorage.getItem(fullKey);
+            var entry = storageCache[fullKey];
+            if (!entry || entry.raw !== raw) {
+                var parsed;
+                if (raw !== null) {
+                    parsed = JSON.parse(raw);
+                }
+                entry = storageCache[fullKey] = { raw: raw, parsed: parsed };
+            }
+            return entry.parsed;
+        } catch (e) {}
+        return undefined;
+    }
+
+    function writeCachedStorage(key, valToSerialize) {
+        var fullKey = STORAGE_PREFIX + key;
+        try {
+            var raw = JSON.stringify(valToSerialize);
+            localStorage.setItem(fullKey, raw);
+            storageCache[fullKey] = { raw: raw, parsed: valToSerialize };
+        } catch (e) {}
+    }
 
     function getBool(key, def) {
-        try {
-            var raw = localStorage.getItem(STORAGE_PREFIX + key);
-            if (raw !== null) {
-                var parsed = rawParse(raw);
-                if (parsed && typeof parsed.data === "boolean") return parsed.data;
-            }
-        } catch (e) {}
+        var parsed = readParsedStorage(key);
+        if (parsed && typeof parsed.data === "boolean") return parsed.data;
         return def !== undefined ? def : true;
     }
 
     function setBool(key, val) {
-        try {
-            localStorage.setItem(STORAGE_PREFIX + key, JSON.stringify({ data: !!val }));
-        } catch (e) {}
+        writeCachedStorage(key, { data: !!val });
     }
 
     function getString(key, def) {
-        try {
-            var raw = localStorage.getItem(STORAGE_PREFIX + key);
-            if (raw !== null) {
-                var parsed = rawParse(raw);
-                if (typeof parsed === "string") return parsed;
-                if (parsed && typeof parsed.data === "string") return parsed.data;
-            }
-        } catch (e) {}
+        var parsed = readParsedStorage(key);
+        if (typeof parsed === "string") return parsed;
+        if (parsed && typeof parsed.data === "string") return parsed.data;
         return def !== undefined ? def : "";
     }
 
     function setString(key, val) {
-        try {
-            localStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(String(val)));
-        } catch (e) {}
+        writeCachedStorage(key, String(val));
     }
 
     function getSponsorMode(key) {
@@ -265,7 +279,7 @@
         try {
             var raw = localStorage.getItem(STORAGE_PREFIX + "YOUTV_SPONSORBLOCK_" + upper + "_MODE");
             if (raw) {
-                var m = rawParse(raw);
+                var m = JSON.parse(raw);
                 if (m === "skip" || m === "prompt" || m === "off") return m;
             }
         } catch (e) {}
@@ -275,6 +289,7 @@
         if (isAuto) return "skip";
         return "off";
     }
+
     function setSponsorMode(key, mode) {
         var upper = key.toUpperCase();
         try {
@@ -314,7 +329,6 @@
             ["rect", { x: "2", y: "4", width: "20", height: "16", rx: "3" }],
             ["polygon", { points: "10 9 16 12 10 15 10 9", fill: "currentColor", stroke: "none" }]
         ],
-
         video: [
             ["rect", { x: "2", y: "3", width: "20", height: "14", rx: "2" }],
             ["line", { x1: "8", y1: "21", x2: "16", y2: "21" }],
@@ -379,189 +393,162 @@
     }
 
     // ---- Styles (YouTube TV Settings UI) ------------------------------------------------------
-    var CSS_TEXT =
-        ".birdy-yt-screen {" +
-        " position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; z-index: 2147483647;" +
-        " background: #0f0f0f; color: #f5f5f5; display: none; flex-direction: column;" +
-        " font-family: Roboto, 'YouTube Sans', Arial, sans-serif; box-sizing: border-box; }" +
-        ".birdy-yt-screen.show { display: flex; }" +
-        ".birdy-yt-topbar {" +
-        " display: flex; align-items: center; justify-content: space-between; height: 96px; box-sizing: border-box;" +
-        " padding: 2rem 3.5rem 1rem; border-bottom: 1px solid rgba(255, 255, 255, 0.08); flex-shrink: 0; }" +
-        ".birdy-yt-page-title { font-size: 2.2rem; font-weight: 700; margin: 0; color: #ffffff; letter-spacing: -0.01em; }" +
-        ".birdy-yt-hint { font-size: 0.96rem; color: rgba(255, 255, 255, 0.5); font-weight: 500; }" +
-        ".birdy-yt-main {" +
-        " display: flex; height: calc(100vh - 96px); box-sizing: border-box;" +
-        " padding: 1.25rem 3.5rem 2rem; gap: 2.5rem; overflow: hidden; }" +
-        ".birdy-yt-sidebar {" +
-        " position: relative; width: 20rem; min-width: 20rem; flex: 0 0 20rem; height: 100%; box-sizing: border-box; flex-shrink: 0;" +
-        " overflow: hidden; border-right: 1px solid rgba(255, 255, 255, 0.08);" +
-        " padding: 0.25rem 1.5rem 2rem 0; }" +
-        ".birdy-yt-sec {" +
-        " font-size: 0.78rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase;" +
-        " color: rgba(255, 255, 255, 0.45); padding: 0.35rem 1rem 0.55rem; flex-shrink: 0; }";
-    CSS_TEXT +=
-        ".birdy-yt-cat {" +
-        " display: flex; align-items: center; gap: 1rem; padding: 0.85rem 1.25rem; border-radius: 18px;" +
-        " font-size: 1.15rem; font-weight: 500; color: #b8b8b8; background: rgba(255, 255, 255, 0.05); margin-bottom: 8px; border: none; cursor: pointer; flex-shrink: 0; transition: background 0.12s, color 0.12s; }" +
-        ".birdy-yt-cat-label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }" +
-        ".birdy-yt-cat-icon { width: 1.4rem; height: 1.4rem; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }" +
-        ".birdy-yt-cat-icon svg { width: 1.25rem; height: 1.25rem; }" +
-        ".birdy-yt-cat.active { background: rgba(255, 255, 255, 0.12); color: #ffffff; font-weight: 600; }" +
-        ".birdy-yt-cat.birdy-focus { background: #ffffff !important; color: #0f0f0f !important; font-weight: 700 !important; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45); transform: none !important; }" +
-        ".birdy-yt-cat.birdy-focus svg { stroke: #0f0f0f !important; fill: none !important; }" +
-        ".birdy-yt-cat.birdy-focus svg [fill='currentColor'] { fill: #0f0f0f !important; }" +
-        ".birdy-yt-cat.birdy-focus svg polygon { fill: #0f0f0f !important; }" +
-        ".birdy-yt-content {" +
-        " position: relative; flex: 1; height: 100%; box-sizing: border-box;" +
-        " overflow: hidden; padding: 0.25rem 0.5rem 2rem 0; }" +
-        ".birdy-yt-list-inner {" +
-        " position: relative; display: flex; flex-direction: column; gap: 0.55rem;" +
-        " transition: transform 140ms ease-out; }" +
-        ".birdy-yt-cat-header {" +
-        " font-size: 1.6rem; font-weight: 700; color: #ffffff; margin: 0 0 0.75rem; padding: 0 0.25rem; flex-shrink: 0; }" +
-        ".birdy-yt-subsec {" +
-        " font-size: 0.8rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase;" +
-        " color: rgba(255, 255, 255, 0.45); padding: 0.75rem 0.5rem 0.2rem; flex-shrink: 0; }";
-    CSS_TEXT +=
-        ".birdy-yt-restart-banner {" +
-        " margin: 0 0 0.6rem; padding: 0.85rem 1.25rem; border-radius: 16px;" +
-        " background: rgba(62, 166, 255, 0.12); border: 1px solid rgba(62, 166, 255, 0.4);" +
-        " color: #7cc4ff; font-size: 1rem; font-weight: 600; flex-shrink: 0; }" +
-        ".birdy-yt-row {" +
-        " display: flex; align-items: center; justify-content: space-between; gap: 1.5rem;" +
-        " min-height: 84px; padding: 1.1rem 1.6rem; border-radius: 20px; background: rgba(255, 255, 255, 0.08); border: none;" +
-        " margin-bottom: 8px; color: #f5f5f5; flex-shrink: 0; cursor: pointer; transition: background 0.12s, color 0.12s, box-shadow 0.12s; box-sizing: border-box; }" +
-        ".birdy-yt-row.birdy-focus { background: #ffffff !important; color: #0f0f0f !important; box-shadow: 0 4px 20px rgba(0, 0, 0, 0.45) !important; transform: none !important; }" +
-        ".birdy-yt-row[data-type='3way'].birdy-focus { background: #ffffff !important; color: #0f0f0f !important; box-shadow: 0 4px 20px rgba(0, 0, 0, 0.45) !important; }" +
-        ".birdy-yt-row-left { display: flex; flex-direction: column; gap: 0.22rem; flex: 1; min-width: 0; }" +
-        ".birdy-yt-row-title-wrap { display: flex; align-items: center; gap: 0.7rem; }" +
-        ".birdy-yt-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }" +
-        ".birdy-yt-row-title { font-size: 1.14rem; font-weight: 500; color: inherit; }" +
-        ".birdy-yt-row.birdy-focus .birdy-yt-row-title { font-weight: 700; color: #0f0f0f !important; }" +
-        ".birdy-yt-row-summary { font-size: 0.92rem; color: rgba(255, 255, 255, 0.55); line-height: 1.35; }" +
-        ".birdy-yt-row.birdy-focus .birdy-yt-row-summary { color: #383838 !important; }" +
-        ".birdy-yt-row[data-type='3way'].birdy-focus .birdy-yt-row-summary { color: #383838 !important; }" +
-        ".birdy-yt-switch-wrap { display: flex; align-items: center; gap: 0.85rem; flex-shrink: 0; }";
-    CSS_TEXT +=
-        ".birdy-yt-switch-state { font-size: 0.94rem; font-weight: 500; color: rgba(255, 255, 255, 0.55); min-width: 64px; text-align: right; }" +
-        ".birdy-yt-switch-state.on { color: #ffffff; font-weight: 600; }" +
-        ".birdy-yt-row.birdy-focus .birdy-yt-switch-state { color: #0f0f0f !important; font-weight: 700; }" +
-        ".birdy-yt-switch {" +
-        " position: relative; width: 48px; height: 28px; border-radius: 9999px; flex-shrink: 0;" +
-        " background: rgba(255, 255, 255, 0.16); border: 2px solid rgba(255, 255, 255, 0.35); padding: 0; cursor: pointer; outline: none; transition: background 0.12s, border-color 0.12s; }" +
-        ".birdy-yt-switch.on { background: #ffffff !important; border-color: #ffffff !important; }" +
-        ".birdy-yt-switch::after {" +
-        " content: ''; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px;" +
-        " border-radius: 50%; background: #ffffff; transition: transform 0.14s ease-out, background 0.14s; }" +
-        ".birdy-yt-switch.on::after { transform: translateX(20px); background: #0f0f0f !important; }" +
-        ".birdy-yt-row.birdy-focus .birdy-yt-switch { background: rgba(0, 0, 0, 0.12) !important; border-color: rgba(0, 0, 0, 0.35) !important; }" +
-        ".birdy-yt-row.birdy-focus .birdy-yt-switch::after { background: #0f0f0f !important; }" +
-        ".birdy-yt-row.birdy-focus .birdy-yt-switch.on { background: #ffffff !important; border: 2px solid #0f0f0f !important; }" +
-        ".birdy-yt-row.birdy-focus .birdy-yt-switch.on::after { background: #0f0f0f !important; }" +
-        ".birdy-yt-pills { display: flex; align-items: center; gap: 0.55rem; flex-shrink: 0; }" +
-        ".birdy-yt-pill {" +
-        " padding: 0.55rem 1.25rem; border-radius: 9999px; font-size: 0.94rem; font-weight: 600;" +
-        " background: rgba(255, 255, 255, 0.08); color: #d0d0d0; border: 1px solid rgba(255, 255, 255, 0.18); cursor: pointer; outline: none; transition: background 0.12s, color 0.12s, border-color 0.12s; }";
-    CSS_TEXT +=
-        ".birdy-yt-pill.selected { background: #ffffff !important; color: #0f0f0f !important; font-weight: 700 !important; border-color: #ffffff !important; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35) !important; }" +
-        ".birdy-yt-row.birdy-focus .birdy-yt-pill { background: rgba(0, 0, 0, 0.08) !important; color: #222222 !important; border-color: rgba(0, 0, 0, 0.22) !important; }" +
-        ".birdy-yt-row.birdy-focus .birdy-yt-pill.selected { background: #0f0f0f !important; color: #ffffff !important; border-color: #0f0f0f !important; font-weight: 700 !important; }" +
-        ".birdy-yt-pill.birdy-focus { background: #0f0f0f !important; color: #ffffff !important; font-weight: 700 !important; border-color: #0f0f0f !important; box-shadow: 0 0 0 2px #ffffff, 0 4px 14px rgba(0, 0, 0, 0.4) !important; transform: none !important; }" +
-        ".birdy-yt-btn {" +
-        " padding: 0.95rem 1.85rem; border-radius: 18px; font-size: 1.06rem; font-weight: 600;" +
-        " background: rgba(255, 255, 255, 0.1); color: #f5f5f5; border: none; cursor: pointer;" +
-        " outline: none; align-self: flex-start; margin: 0.75rem 0 0 0.25rem; flex-shrink: 0; }" +
-        ".birdy-yt-btn.birdy-focus { background: #ffffff !important; color: #0f0f0f !important; font-weight: 700 !important; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35); }" +
-        ".birdy-yt-select {" +
-        " display: inline-flex; align-items: center; gap: 0.65rem; padding: 0.6rem 1.25rem;" +
-        " border-radius: 14px; font-size: 0.98rem; font-weight: 600;" +
-        " background: rgba(255, 255, 255, 0.12); color: #f5f5f5; border: none;" +
-        " flex-shrink: 0; cursor: pointer; }" +
-        ".birdy-yt-row.birdy-focus .birdy-yt-select {" +
-        " background: #0f0f0f !important; color: #ffffff !important; border: none !important; }";
-    CSS_TEXT +=
-        ".birdy-yt-dropdown-backdrop {" +
-        " position: fixed; inset: 0; z-index: 2147483647; background: rgba(0, 0, 0, 0.55);" +
-        " display: flex; align-items: center; justify-content: center; }" +
-        ".birdy-yt-dropdown-menu {" +
-        " width: 580px; max-width: 90vw; max-height: 80vh; background: #0f0f0f;" +
-        " border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 24px;" +
-        " box-shadow: 0 24px 70px rgba(0, 0, 0, 0.98); padding: 32px;" +
-        " display: flex; flex-direction: column; gap: 1rem; box-sizing: border-box; }" +
-        ".birdy-yt-dropdown-title {" +
-        " font-size: 1.6rem; font-weight: 700; color: #ffffff; padding: 0.25rem 0.5rem 0.8rem;" +
-        " border-bottom: 1px solid rgba(255, 255, 255, 0.08); margin: 0; flex-shrink: 0; }" +
-        ".birdy-yt-dropdown-viewport {" +
-        " position: relative; overflow: hidden; max-height: 60vh; flex: 1; }" +
-        ".birdy-yt-dropdown-opt {" +
-        " display: flex; align-items: center; justify-content: space-between; width: 100%;" +
-        " min-height: 68px; padding: 0 24px; border-radius: 18px; font-size: 1.15rem; font-weight: 500;" +
-        " background: rgba(255, 255, 255, 0.08); color: #f1f1f1; border: none;" +
-        " cursor: pointer; text-align: left; box-sizing: border-box; margin-bottom: 8px; transition: background 0.12s, color 0.12s; }" +
-        ".birdy-yt-dropdown-opt.selected { color: #ffffff; font-weight: 600; }" +
-        ".birdy-yt-dropdown-opt.birdy-focus {" +
-        " background: #ffffff !important; color: #0f0f0f !important; font-weight: 700 !important;" +
-        " box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4); transform: none !important; }";
-
-    CSS_TEXT +=
-        ".birdy-yt-dropdown-opt.birdy-focus svg { fill: #0f0f0f !important; }" +
-        ".birdy-yt-dropdown-opt-text { display: flex; flex-direction: column; gap: 0.25rem; padding: 0.7rem 0; }" +
-        ".birdy-yt-dropdown-opt-hint { font-size: 0.88rem; font-weight: 400; color: #aaaaaa; line-height: 1.3; }" +
-        ".birdy-yt-dropdown-opt.birdy-focus .birdy-yt-dropdown-opt-hint { color: #333333 !important; }" +
-        ".birdy-row-disabled { opacity: 0.34 !important; pointer-events: none !important; filter: grayscale(0.75); }" +
-        ".birdy-cp-menu { width: 760px; max-width: 90vw; background: rgba(24,24,28,0.96); border: 1px solid rgba(255,255,255,0.14); border-radius: 22px; padding: 28px 32px; box-sizing: border-box; display: flex; flex-direction: column; gap: 18px; }" +
-        ".birdy-cp-header { display: flex; align-items: center; justify-content: space-between; }" +
-        ".birdy-cp-title { margin: 0; font-size: 1.55rem; font-weight: 700; color: #ffffff; }" +
-        ".birdy-cp-hex { font-family: monospace; font-size: 1.15rem; font-weight: 700; padding: 6px 14px; border-radius: 10px; background: rgba(255,255,255,0.12); color: #ffffff; }" +
-        ".birdy-cp-preview { height: 74px; border-radius: 14px; border: 1px solid rgba(255,255,255,0.18); display: flex; align-items: flex-end; justify-content: space-between; padding: 12px 18px; box-sizing: border-box; }" +
-        ".birdy-cp-preview-hint { font-size: 0.92rem; font-weight: 500; opacity: 0.85; }" +
-        ".birdy-cp-swatches { display: flex; gap: 10px; justify-content: space-between; padding: 8px 10px; border-radius: 14px; border: 2px solid transparent; }" +
-        ".birdy-cp-swatches.birdy-cp-row-focus { border-color: rgba(255,255,255,0.55); background: rgba(255,255,255,0.06); }";
-
-    CSS_TEXT +=
-        ".birdy-cp-swatch { width: 42px; height: 42px; border-radius: 50%; border: 3px solid rgba(255,255,255,0.22); box-sizing: border-box; cursor: pointer; transition: transform 0.12s ease, border-color 0.12s ease; }" +
-        ".birdy-cp-swatch.birdy-focus { transform: scale(1.24); border-color: #ffffff !important; box-shadow: 0 0 0 3px rgba(0,0,0,0.45); }" +
-        ".birdy-cp-slider-row { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; border-radius: 14px; border: 2px solid transparent; }" +
-        ".birdy-cp-slider-row.birdy-focus { border-color: #ffffff; background: rgba(255,255,255,0.10); }" +
-        ".birdy-cp-slider-top { display: flex; justify-content: space-between; font-size: 1.05rem; font-weight: 600; }" +
-        ".birdy-cp-label { color: #f1f1f1; }" +
-        ".birdy-cp-track { position: relative; height: 22px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.25); }" +
-        ".birdy-cp-thumb { position: absolute; top: 50%; width: 26px; height: 26px; border-radius: 50%; background: #ffffff; border: 3px solid #14161A; transform: translate(-50%, -50%); box-shadow: 0 2px 6px rgba(0,0,0,0.6); }" +
-        ".birdy-cp-actions { display: flex; justify-content: flex-end; gap: 14px; margin-top: 4px; }" +
-        ".birdy-cp-apply { padding: 12px 32px; border-radius: 999px; border: none; font-size: 1.15rem; font-weight: 700; background: rgba(255,255,255,0.16); color: #ffffff; cursor: pointer; }" +
-        ".birdy-cp-apply.birdy-focus { background: #ffffff !important; color: #111111 !important; transform: scale(1.04); }";
-
-    (function injectStyles() {
-        var applied = false;
-        try {
-            if (typeof CSSStyleSheet === "function" && document.adoptedStyleSheets) {
-                var sheet = new CSSStyleSheet();
-                sheet.replaceSync(CSS_TEXT);
-                document.adoptedStyleSheets = document.adoptedStyleSheets.concat([sheet]);
-                applied = true;
-            }
-        } catch (e) {}
-        if (!applied) {
-            try {
-                var styleEl = document.createElement("style");
-                styleEl.type = "text/css";
-                styleEl.textContent = CSS_TEXT;
-                (document.head || document.documentElement).appendChild(styleEl);
-            } catch (e2) {}
-        }
-    })();
+    var sheet = new CSSStyleSheet();
+    try {
+        sheet.replaceSync(
+            ".birdy-yt-screen {" +
+            " position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; z-index: 2147483647;" +
+            " background: #0f0f0f; color: #f5f5f5; display: none; flex-direction: column;" +
+            " font-family: Roboto, 'YouTube Sans', Arial, sans-serif; box-sizing: border-box; }" +
+            ".birdy-yt-screen.show { display: flex; }" +
+            ".birdy-yt-topbar {" +
+            " display: flex; align-items: center; justify-content: space-between; height: 96px; box-sizing: border-box;" +
+            " padding: 2rem 3.5rem 1rem; border-bottom: 1px solid rgba(255, 255, 255, 0.08); flex-shrink: 0; }" +
+            ".birdy-yt-page-title { font-size: 2.2rem; font-weight: 700; margin: 0; color: #ffffff; letter-spacing: -0.01em; }" +
+            ".birdy-yt-hint { font-size: 0.96rem; color: rgba(255, 255, 255, 0.5); font-weight: 500; }" +
+            ".birdy-yt-main {" +
+            " display: flex; height: calc(100vh - 96px); box-sizing: border-box;" +
+            " padding: 1.25rem 3.5rem 2rem; gap: 2.5rem; overflow: hidden; }" +
+            ".birdy-yt-sidebar {" +
+            " position: relative; width: 20rem; min-width: 20rem; flex: 0 0 20rem; height: 100%; box-sizing: border-box; flex-shrink: 0;" +
+            " overflow: hidden; border-right: 1px solid rgba(255, 255, 255, 0.08);" +
+            " padding: 0.25rem 1.5rem 2rem 0; }" +
+            ".birdy-yt-sec {" +
+            " font-size: 0.78rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase;" +
+            " color: rgba(255, 255, 255, 0.45); padding: 0.35rem 1rem 0.55rem; flex-shrink: 0; }" +
+            ".birdy-yt-cat {" +
+            " display: flex; align-items: center; gap: 1rem; padding: 0.85rem 1.25rem; border-radius: 18px;" +
+            " font-size: 1.15rem; font-weight: 500; color: #b8b8b8; background: rgba(255, 255, 255, 0.05); margin-bottom: 8px; border: none; cursor: pointer; flex-shrink: 0; transition: background 0.12s, color 0.12s; }" +
+            ".birdy-yt-cat-label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }" +
+            ".birdy-yt-cat-icon { width: 1.4rem; height: 1.4rem; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }" +
+            ".birdy-yt-cat-icon svg { width: 1.25rem; height: 1.25rem; }" +
+            ".birdy-yt-cat.active { background: rgba(255, 255, 255, 0.12); color: #ffffff; font-weight: 600; }" +
+            ".birdy-yt-cat.birdy-focus { background: #ffffff !important; color: #0f0f0f !important; font-weight: 700 !important; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45); transform: none !important; }" +
+            ".birdy-yt-cat.birdy-focus svg { stroke: #0f0f0f !important; fill: none !important; }" +
+            ".birdy-yt-cat.birdy-focus svg [fill='currentColor'] { fill: #0f0f0f !important; }" +
+            ".birdy-yt-cat.birdy-focus svg polygon { fill: #0f0f0f !important; }" +
+            ".birdy-yt-content {" +
+            " position: relative; flex: 1; height: 100%; box-sizing: border-box;" +
+            " overflow: hidden; padding: 0.25rem 0.5rem 2rem 0; }" +
+            ".birdy-yt-list-inner {" +
+            " position: relative; display: flex; flex-direction: column; gap: 0.55rem;" +
+            " transition: transform 140ms ease-out; }" +
+            ".birdy-yt-cat-header {" +
+            " font-size: 1.6rem; font-weight: 700; color: #ffffff; margin: 0 0 0.75rem; padding: 0 0.25rem; flex-shrink: 0; }" +
+            ".birdy-yt-subsec {" +
+            " font-size: 0.8rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase;" +
+            " color: rgba(255, 255, 255, 0.45); padding: 0.75rem 0.5rem 0.2rem; flex-shrink: 0; }" +
+            ".birdy-yt-restart-banner {" +
+            " margin: 0 0 0.6rem; padding: 0.85rem 1.25rem; border-radius: 16px;" +
+            " background: rgba(62, 166, 255, 0.12); border: 1px solid rgba(62, 166, 255, 0.4);" +
+            " color: #7cc4ff; font-size: 1rem; font-weight: 600; flex-shrink: 0; }" +
+            ".birdy-yt-row {" +
+            " display: flex; align-items: center; justify-content: space-between; gap: 1.5rem;" +
+            " min-height: 84px; padding: 1.1rem 1.6rem; border-radius: 20px; background: rgba(255, 255, 255, 0.08); border: none;" +
+            " margin-bottom: 8px; color: #f5f5f5; flex-shrink: 0; cursor: pointer; transition: background 0.12s, color 0.12s, box-shadow 0.12s; box-sizing: border-box; }" +
+            ".birdy-yt-row.birdy-focus { background: #ffffff !important; color: #0f0f0f !important; box-shadow: 0 4px 20px rgba(0, 0, 0, 0.45) !important; transform: none !important; }" +
+            ".birdy-yt-row[data-type='3way'].birdy-focus { background: #ffffff !important; color: #0f0f0f !important; box-shadow: 0 4px 20px rgba(0, 0, 0, 0.45) !important; }" +
+            ".birdy-yt-row-left { display: flex; flex-direction: column; gap: 0.22rem; flex: 1; min-width: 0; }" +
+            ".birdy-yt-row-title-wrap { display: flex; align-items: center; gap: 0.7rem; }" +
+            ".birdy-yt-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }" +
+            ".birdy-yt-row-title { font-size: 1.14rem; font-weight: 500; color: inherit; }" +
+            ".birdy-yt-row.birdy-focus .birdy-yt-row-title { font-weight: 700; color: #0f0f0f !important; }" +
+            ".birdy-yt-row-summary { font-size: 0.92rem; color: rgba(255, 255, 255, 0.55); line-height: 1.35; }" +
+            ".birdy-yt-row.birdy-focus .birdy-yt-row-summary { color: #383838 !important; }" +
+            ".birdy-yt-row[data-type='3way'].birdy-focus .birdy-yt-row-summary { color: #383838 !important; }" +
+            ".birdy-yt-switch-wrap { display: flex; align-items: center; gap: 0.85rem; flex-shrink: 0; }" +
+            ".birdy-yt-switch-state { font-size: 0.94rem; font-weight: 500; color: rgba(255, 255, 255, 0.55); min-width: 64px; text-align: right; }" +
+            ".birdy-yt-switch-state.on { color: #ffffff; font-weight: 600; }" +
+            ".birdy-yt-row.birdy-focus .birdy-yt-switch-state { color: #0f0f0f !important; font-weight: 700; }" +
+            ".birdy-yt-switch {" +
+            " position: relative; width: 48px; height: 28px; border-radius: 9999px; flex-shrink: 0;" +
+            " background: rgba(255, 255, 255, 0.16); border: 2px solid rgba(255, 255, 255, 0.35); padding: 0; cursor: pointer; outline: none; transition: background 0.12s, border-color 0.12s; }" +
+            ".birdy-yt-switch.on { background: #ffffff !important; border-color: #ffffff !important; }" +
+            ".birdy-yt-switch::after {" +
+            " content: ''; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px;" +
+            " border-radius: 50%; background: #ffffff; transition: transform 0.14s ease-out, background 0.14s; }" +
+            ".birdy-yt-switch.on::after { transform: translateX(20px); background: #0f0f0f !important; }" +
+            ".birdy-yt-row.birdy-focus .birdy-yt-switch { background: rgba(0, 0, 0, 0.12) !important; border-color: rgba(0, 0, 0, 0.35) !important; }" +
+            ".birdy-yt-row.birdy-focus .birdy-yt-switch::after { background: #0f0f0f !important; }" +
+            ".birdy-yt-row.birdy-focus .birdy-yt-switch.on { background: #ffffff !important; border: 2px solid #0f0f0f !important; }" +
+            ".birdy-yt-row.birdy-focus .birdy-yt-switch.on::after { background: #0f0f0f !important; }" +
+            ".birdy-yt-pills { display: flex; align-items: center; gap: 0.55rem; flex-shrink: 0; }" +
+            ".birdy-yt-pill {" +
+            " padding: 0.55rem 1.25rem; border-radius: 9999px; font-size: 0.94rem; font-weight: 600;" +
+            " background: rgba(255, 255, 255, 0.08); color: #d0d0d0; border: 1px solid rgba(255, 255, 255, 0.18); cursor: pointer; outline: none; transition: background 0.12s, color 0.12s, border-color 0.12s; }" +
+            ".birdy-yt-pill.selected { background: #ffffff !important; color: #0f0f0f !important; font-weight: 700 !important; border-color: #ffffff !important; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35) !important; }" +
+            ".birdy-yt-row.birdy-focus .birdy-yt-pill { background: rgba(0, 0, 0, 0.08) !important; color: #222222 !important; border-color: rgba(0, 0, 0, 0.22) !important; }" +
+            ".birdy-yt-row.birdy-focus .birdy-yt-pill.selected { background: #0f0f0f !important; color: #ffffff !important; border-color: #0f0f0f !important; font-weight: 700 !important; }" +
+            ".birdy-yt-pill.birdy-focus { background: #0f0f0f !important; color: #ffffff !important; font-weight: 700 !important; border-color: #0f0f0f !important; box-shadow: 0 0 0 2px #ffffff, 0 4px 14px rgba(0, 0, 0, 0.4) !important; transform: none !important; }" +
+            ".birdy-yt-btn {" +
+            " padding: 0.95rem 1.85rem; border-radius: 18px; font-size: 1.06rem; font-weight: 600;" +
+            " background: rgba(255, 255, 255, 0.1); color: #f5f5f5; border: none; cursor: pointer;" +
+            " outline: none; align-self: flex-start; margin: 0.75rem 0 0 0.25rem; flex-shrink: 0; }" +
+            ".birdy-yt-btn.birdy-focus { background: #ffffff !important; color: #0f0f0f !important; font-weight: 700 !important; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35); }" +
+            ".birdy-yt-select {" +
+            " display: inline-flex; align-items: center; gap: 0.65rem; padding: 0.6rem 1.25rem;" +
+            " border-radius: 14px; font-size: 0.98rem; font-weight: 600;" +
+            " background: rgba(255, 255, 255, 0.12); color: #f5f5f5; border: none;" +
+            " flex-shrink: 0; cursor: pointer; }" +
+            ".birdy-yt-row.birdy-focus .birdy-yt-select {" +
+            " background: #0f0f0f !important; color: #ffffff !important; border: none !important; }" +
+            ".birdy-yt-dropdown-backdrop {" +
+            " position: fixed; inset: 0; z-index: 2147483647; background: rgba(0, 0, 0, 0.55);" +
+            " display: flex; align-items: center; justify-content: center; }" +
+            ".birdy-yt-dropdown-menu {" +
+            " width: 580px; max-width: 90vw; max-height: 80vh; background: #0f0f0f;" +
+            " border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 24px;" +
+            " box-shadow: 0 24px 70px rgba(0, 0, 0, 0.98); padding: 32px;" +
+            " display: flex; flex-direction: column; gap: 1rem; box-sizing: border-box; }" +
+            ".birdy-yt-dropdown-title {" +
+            " font-size: 1.6rem; font-weight: 700; color: #ffffff; padding: 0.25rem 0.5rem 0.8rem;" +
+            " border-bottom: 1px solid rgba(255, 255, 255, 0.08); margin: 0; flex-shrink: 0; }" +
+            ".birdy-yt-dropdown-viewport {" +
+            " position: relative; overflow: hidden; max-height: 60vh; flex: 1; }" +
+            ".birdy-yt-dropdown-opt {" +
+            " display: flex; align-items: center; justify-content: space-between; width: 100%;" +
+            " min-height: 68px; padding: 0 24px; border-radius: 18px; font-size: 1.15rem; font-weight: 500;" +
+            " background: rgba(255, 255, 255, 0.08); color: #f1f1f1; border: none;" +
+            " cursor: pointer; text-align: left; box-sizing: border-box; margin-bottom: 8px; transition: background 0.12s, color 0.12s; }" +
+            ".birdy-yt-dropdown-opt.selected { color: #ffffff; font-weight: 600; }" +
+            ".birdy-yt-dropdown-opt.birdy-focus {" +
+            " background: #ffffff !important; color: #0f0f0f !important; font-weight: 700 !important;" +
+            " box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4); transform: none !important; }" +
+            ".birdy-yt-dropdown-opt.birdy-focus svg { fill: #0f0f0f !important; }" +
+            ".birdy-yt-dropdown-opt-text { display: flex; flex-direction: column; gap: 0.25rem; padding: 0.7rem 0; }" +
+            ".birdy-yt-dropdown-opt-hint { font-size: 0.88rem; font-weight: 400; color: #aaaaaa; line-height: 1.3; }" +
+            ".birdy-yt-dropdown-opt.birdy-focus .birdy-yt-dropdown-opt-hint { color: #333333 !important; }" +
+            ".birdy-row-disabled { opacity: 0.34 !important; pointer-events: none !important; filter: grayscale(0.75); }" +
+            ".birdy-cp-menu { width: 760px; max-width: 90vw; background: rgba(24,24,28,0.96); border: 1px solid rgba(255,255,255,0.14); border-radius: 22px; padding: 28px 32px; box-sizing: border-box; display: flex; flex-direction: column; gap: 18px; }" +
+            ".birdy-cp-header { display: flex; align-items: center; justify-content: space-between; }" +
+            ".birdy-cp-title { margin: 0; font-size: 1.55rem; font-weight: 700; color: #ffffff; }" +
+            ".birdy-cp-hex { font-family: monospace; font-size: 1.15rem; font-weight: 700; padding: 6px 14px; border-radius: 10px; background: rgba(255,255,255,0.12); color: #ffffff; }" +
+            ".birdy-cp-preview { height: 74px; border-radius: 14px; border: 1px solid rgba(255,255,255,0.18); display: flex; align-items: flex-end; justify-content: space-between; padding: 12px 18px; box-sizing: border-box; }" +
+            ".birdy-cp-preview-hint { font-size: 0.92rem; font-weight: 500; opacity: 0.85; }" +
+            ".birdy-cp-swatches { display: flex; gap: 10px; justify-content: space-between; padding: 8px 10px; border-radius: 14px; border: 2px solid transparent; }" +
+            ".birdy-cp-swatches.birdy-cp-row-focus { border-color: rgba(255,255,255,0.55); background: rgba(255,255,255,0.06); }" +
+            ".birdy-cp-swatch { width: 42px; height: 42px; border-radius: 50%; border: 3px solid rgba(255,255,255,0.22); box-sizing: border-box; cursor: pointer; transition: transform 0.12s ease, border-color 0.12s ease; }" +
+            ".birdy-cp-swatch.birdy-focus { transform: scale(1.24); border-color: #ffffff !important; box-shadow: 0 0 0 3px rgba(0,0,0,0.45); }" +
+            ".birdy-cp-slider-row { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; border-radius: 14px; border: 2px solid transparent; }" +
+            ".birdy-cp-slider-row.birdy-focus { border-color: #ffffff; background: rgba(255,255,255,0.10); }" +
+            ".birdy-cp-slider-top { display: flex; justify-content: space-between; font-size: 1.05rem; font-weight: 600; }" +
+            ".birdy-cp-label { color: #f1f1f1; }" +
+            ".birdy-cp-track { position: relative; height: 22px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.25); }" +
+            ".birdy-cp-thumb { position: absolute; top: 50%; width: 26px; height: 26px; border-radius: 50%; background: #ffffff; border: 3px solid #14161A; transform: translate(-50%, -50%); box-shadow: 0 2px 6px rgba(0,0,0,0.6); }" +
+            ".birdy-cp-actions { display: flex; justify-content: flex-end; gap: 14px; margin-top: 4px; }" +
+            ".birdy-cp-apply { padding: 12px 32px; border-radius: 999px; border: none; font-size: 1.15rem; font-weight: 700; background: rgba(255,255,255,0.16); color: #ffffff; cursor: pointer; }" +
+            ".birdy-cp-apply.birdy-focus { background: #ffffff !important; color: #111111 !important; transform: scale(1.04); }"
+        );
+        document.adoptedStyleSheets = document.adoptedStyleSheets.concat([sheet]);
+    } catch (e) {}
 
     // ---- Modal DOM & Focus Controller ---------------------------------------------------------
     var screenEl = null;
-    var pageTitleEl = null;
-    var hintEl = null;
     var sidebarEl = null;
     var sidebarInnerEl = null;
     var contentEl = null;
     var contentInnerEl = null;
     var sidebarTabs = [];
-    var lastSidebarLang = "";
     var currentRows = [];
     var focusedNodes = [];
     var restartBannerInserted = false;
@@ -586,30 +573,24 @@
         { key: "about", labelKey: "hub.tab.about", icon: ICONS.about }
     ];
 
-    function updateTopbarTexts() {
-        if (pageTitleEl) pageTitleEl.textContent = t("hub.title");
-        if (hintEl) hintEl.textContent = t("hub.nav.hint");
-    }
-
     function createScreen() {
         if (screenEl) return;
         screenEl = document.createElement("div");
-        screenEl.id = "birdytv-settings-hub";
         screenEl.className = "birdy-yt-screen";
 
         var topbar = document.createElement("div");
         topbar.className = "birdy-yt-topbar";
 
-        pageTitleEl = document.createElement("h1");
-        pageTitleEl.className = "birdy-yt-page-title";
+        var pageTitle = document.createElement("h1");
+        pageTitle.className = "birdy-yt-page-title";
+        pageTitle.textContent = t("hub.title");
 
-        hintEl = document.createElement("span");
-        hintEl.className = "birdy-yt-hint";
+        var hint = document.createElement("span");
+        hint.className = "birdy-yt-hint";
+        hint.textContent = t("hub.nav.hint");
 
-        updateTopbarTexts();
-
-        topbar.appendChild(pageTitleEl);
-        topbar.appendChild(hintEl);
+        topbar.appendChild(pageTitle);
+        topbar.appendChild(hint);
 
         var main = document.createElement("div");
         main.className = "birdy-yt-main";
@@ -635,7 +616,6 @@
     }
 
     function buildSidebarOnce() {
-        lastSidebarLang = (window.youtv && typeof window.youtv.locale === "function") ? window.youtv.locale() : "en";
         sidebarInnerEl.textContent = "";
         sidebarTabs = [];
 
@@ -687,6 +667,7 @@
             renderContent();
         }
     }
+
     function addRestartBannerIfNeeded() {
         if (!pendingRestart || restartBannerInserted || !contentInnerEl) return;
         restartBannerInserted = true;
@@ -742,6 +723,7 @@
             banner.textContent = t("restart.message");
             frag.appendChild(banner);
         }
+
         if (activeTabKey === "sponsorblock") {
             var sbEnabled = getBool("YOUTV_SPONSORBLOCK", true);
             var sbColorsOn = getBool("YOUTV_SPONSORBLOCK_COLORS", true);
@@ -816,12 +798,6 @@
                 "YOUTV_PREMIUM_PROMOS",
                 true
             ));
-            appendRow(frag, createToggleRow(
-                t("ads.members_only.title"),
-                t("ads.members_only.summary"),
-                "YOUTV_MEMBERS_ONLY",
-                false
-            ));
         } else if (activeTabKey === "player") {
             var playerEnabled = getBool("YOUTV_PLAYER", true);
             var playerChildRows = [];
@@ -863,8 +839,7 @@
             appendPlayerGroup(PLAYER_OVERLAY_TOGGLES);
             appendSubsec(t("hub.sec.hide_buttons"));
             appendPlayerGroup(PLAYER_HIDE_BUTTONS);
-        }
-        else if (activeTabKey === "video") {
+        } else if (activeTabKey === "video") {
             var vSec1 = document.createElement("div");
             vSec1.className = "birdy-yt-subsec";
             vSec1.textContent = t("hub.sec.playback");
@@ -897,7 +872,7 @@
             appendRow(frag, createDropdownRow(
                 t("video.speed.title"),
                 t("video.speed.summary"),
-                speedOptionsList(),
+                SPEED_OPTIONS,
                 getString("YOUTV_VIDEO_SPEED", "1"),
                 function (id) {
                     setString("YOUTV_VIDEO_SPEED", id);
@@ -967,8 +942,7 @@
                 "YOUTV_VIDEO_MORE_AUTO_TRANSLATE",
                 false
             ));
-        }
-        else if (activeTabKey === "shorts") {
+        } else if (activeTabKey === "shorts") {
             appendRow(frag, createToggleRow(
                 t("feature.shorts.name"),
                 t("feature.shorts.summary"),
@@ -1011,7 +985,7 @@
             appendRow(frag, createDropdownRow(
                 t("video.speed.title"),
                 t("video.speed.summary"),
-                speedOptionsList(),
+                SPEED_OPTIONS,
                 getString("YOUTV_SHORTS_SPEED", "1"),
                 function (id) {
                     setString("YOUTV_SHORTS_SPEED", id);
@@ -1061,8 +1035,7 @@
                 "YOUTV_SHORTS_MORE_AUTO_TRANSLATE",
                 false
             ));
-        }
-        else if (activeTabKey === "ui_tweaks") {
+        } else if (activeTabKey === "ui_tweaks") {
             var topicsEnabled = getBool("YOUTV_TOPICS", false);
             var topicChildRows = [];
             appendRow(frag, createToggleRow(
@@ -1176,8 +1149,7 @@
             );
             setRowDisabled(clockFmtRow, !clockEnabled);
             appendRow(frag, clockFmtRow);
-        }
-        else if (activeTabKey === "dearrow") {
+        } else if (activeTabKey === "dearrow") {
             var dearrowEnabled = getBool("YOUTV_DEARROW", false);
             var dearrowChildRows = [];
             appendRow(frag, createToggleRow(
@@ -1222,16 +1194,9 @@
                     if (window.farotvI18n && typeof window.farotvI18n.setLanguage === "function") {
                         window.farotvI18n.setLanguage(newLang);
                     }
-                    if (screenEl) {
-                        screenEl.dir = (window.farotvI18n && typeof window.farotvI18n.direction === "function")
-                            ? window.farotvI18n.direction()
-                            : "ltr";
-                    }
                     pendingRestart = true;
-                    updateTopbarTexts();
-                    buildSidebarOnce();
+                    addRestartBannerIfNeeded();
                     renderContent();
-                    focusContentIndex = 0;
                     updateFocusUI();
                 }
             ));
@@ -1247,7 +1212,7 @@
                             { id: "stock", text: t("about.fix_links.step1") },
                             { id: "birdy", text: t("about.fix_links.step2") }
                         ],
-                        "birdy",
+                        "",
                         function (choice) {
                             if (window.youtv && typeof window.youtv.report === "function") {
                                 window.youtv.report(choice === "stock" ? "@fixlinks_stock" : "@fixlinks_birdy");
@@ -1269,10 +1234,10 @@
             var repoSummary = document.createElement("span");
             repoSummary.className = "birdy-yt-row-summary";
             repoSummary.textContent = "BIRDY141/Birdy-Patches • " + ytVer;
-                        repoLeft.appendChild(repoTitle);
+            repoLeft.appendChild(repoTitle);
             repoLeft.appendChild(repoSummary);
             repoRow.appendChild(repoLeft);
-            appendRow(frag, repoRow);
+            frag.appendChild(repoRow);
         }
 
         if (pendingRestart || activeTabKey === "about") {
@@ -1281,13 +1246,12 @@
 
         contentInnerEl.appendChild(frag);
     }
+
     function setRowDisabled(row, disabled) {
         if (!row) return;
-        var next = !!disabled;
-        if (row._disabled === next) return;
-        row._disabled = next;
+        row._disabled = !!disabled;
         if (row.classList) {
-            row.classList.toggle("birdy-row-disabled", next);
+            row.classList.toggle("birdy-row-disabled", row._disabled);
         }
     }
 
@@ -1308,15 +1272,6 @@
     }
 
     function appendRow(frag, row) {
-        var idx = currentRows.length;
-        if (typeof row.addEventListener === "function") {
-            row.addEventListener("click", function () {
-                if (row._disabled) return;
-                focusArea = "content";
-                focusContentIndex = idx;
-                updateFocusUI();
-            }, true);
-        }
         frag.appendChild(row);
         currentRows.push(row);
     }
@@ -1453,6 +1408,7 @@
         row.appendChild(wrap);
         return row;
     }
+
     function createCheckSvg(visible) {
         var svg = document.createElementNS(SVG_NS, "svg");
         svg.setAttribute("viewBox", "0 0 24 24");
@@ -1725,6 +1681,7 @@
                 optionEls.push(btn);
             })(options[i], i);
         }
+
         viewport.appendChild(inner);
         menu.appendChild(heading);
         menu.appendChild(viewport);
@@ -1755,6 +1712,7 @@
         rowTitle.textContent = titleText;
         titleWrap.appendChild(rowTitle);
         left.appendChild(titleWrap);
+
         if (summaryText) {
             var rowSummary = document.createElement("span");
             rowSummary.className = "birdy-yt-row-summary";
@@ -1783,6 +1741,7 @@
             }
             return options[0] ? options[0].text : id;
         }
+
         var row = document.createElement("div");
         row.className = "birdy-yt-row";
         row.setAttribute("data-type", "dropdown");
@@ -1823,6 +1782,7 @@
         row.appendChild(selectBtn);
         return row;
     }
+
     function syncPillIndexToSelected(row) {
         if (!row || !row._pills) {
             focusPillIndex = 0;
@@ -1906,22 +1866,17 @@
         if (e.stopImmediatePropagation) e.stopImmediatePropagation();
     }
 
-    function isBackKey(e, code) {
-        return code === 27 || code === 4 || code === 8 || code === 461 || code === 10009 ||
-            e.key === "Escape" || e.key === "GoBack" || e.key === "BrowserBack" || e.key === "Back";
-    }
-
     function onKeyDown(e) {
         if (!isHubOpen()) return;
         var code = e.keyCode || e.which;
 
         if (activeColorPicker) {
             var st = activeColorPicker.state;
-            if (isBackKey(e, code)) {
+            if (code === 27 || code === 4 || code === 10009 ||
+                e.key === "Escape" || e.key === "GoBack" || e.key === "BrowserBack") {
                 stopEvent(e);
                 closeColorPicker(false);
             } else if (code === 38) { // UP
-
                 stopEvent(e);
                 if (st.rowIdx > 0) {
                     st.rowIdx--;
@@ -1933,9 +1888,7 @@
                     st.rowIdx++;
                     activeColorPicker.sync();
                 }
-            }
-
-            else if (code === 37) { // LEFT
+            } else if (code === 37) { // LEFT
                 stopEvent(e);
                 if (st.rowIdx === 0) {
                     st.swatchIdx = (st.swatchIdx - 1 + COLOR_SWATCHES.length) % COLOR_SWATCHES.length;
@@ -1959,9 +1912,7 @@
                     st.l = Math.min(85, st.l + 5);
                 }
                 activeColorPicker.sync();
-            }
-
-            else if (code === 13 || code === 23) { // OK / ENTER
+            } else if (code === 13 || code === 23) { // OK / ENTER
                 stopEvent(e);
                 if (st.rowIdx === 0) {
                     var picked = COLOR_SWATCHES[st.swatchIdx];
@@ -1979,19 +1930,17 @@
         }
 
         if (activeDropdown) {
-            if (isBackKey(e, code) || code === 37) {
+            if (code === 27 || code === 4 || code === 10009 || code === 37 ||
+                e.key === "Escape" || e.key === "GoBack" || e.key === "BrowserBack") {
                 stopEvent(e);
                 closeDropdown();
             } else if (code === 38) { // UP
-
                 stopEvent(e);
                 if (activeDropdown.focusIdx > 0) {
                     activeDropdown.focusIdx--;
                     updateDropdownFocus();
                 }
-            }
-
-            else if (code === 40) { // DOWN
+            } else if (code === 40) { // DOWN
                 stopEvent(e);
                 if (activeDropdown.focusIdx < activeDropdown.optionEls.length - 1) {
                     activeDropdown.focusIdx++;
@@ -2005,10 +1954,9 @@
             return;
         }
 
-        // BACK: 27 (Escape), 4 (Android Back), 8 (Backspace), 461 (webOS Back), 10009 (Tizen Back)
-        if (isBackKey(e, code)) {
+        // BACK: 27 (Escape), 4 (Android Back), 10009 (Tizen Back)
+        if (code === 27 || code === 4 || code === 10009 || e.key === "Escape" || e.key === "GoBack" || e.key === "BrowserBack") {
             stopEvent(e);
-
             if (focusArea === "content") {
                 focusArea = "sidebar";
                 updateFocusUI();
@@ -2069,9 +2017,7 @@
                     focusArea = "sidebar";
                     updateFocusUI();
                 }
-            }
-
-            else if (code === 39) { // RIGHT
+            } else if (code === 39) { // RIGHT
                 stopEvent(e);
                 if (curRow && !curRow._disabled && curRow._pills && focusPillIndex < curRow._pills.length - 1) {
                     focusPillIndex++;
@@ -2097,17 +2043,8 @@
         return !!(screenEl && screenEl.classList.contains("show"));
     }
 
-    var closeKeyTimer = null;
-
     function openHub(initialTab) {
-        if (closeKeyTimer) {
-            clearTimeout(closeKeyTimer);
-            closeKeyTimer = null;
-        }
         createScreen();
-        screenEl.dir = (window.farotvI18n && typeof window.farotvI18n.direction === "function")
-            ? window.farotvI18n.direction()
-            : "ltr";
         if (initialTab) {
             for (var i = 0; i < TABS.length; i++) {
                 if (TABS[i].key === initialTab) {
@@ -2119,23 +2056,23 @@
         }
         screenEl.classList.add("show");
         if (typeof window.birdySyncTheme === "function") window.birdySyncTheme();
-        var curLang = (window.youtv && typeof window.youtv.locale === "function") ? window.youtv.locale() : "en";
-        if (curLang !== lastSidebarLang || !sidebarTabs.length) {
-            updateTopbarTexts();
-            buildSidebarOnce();
-        }
+        updateSidebarActive();
         renderContent();
         focusArea = "sidebar";
         updateFocusUI();
 
+        if (closeKeyupTimer) {
+            clearTimeout(closeKeyupTimer);
+            closeKeyupTimer = null;
+        }
         window.removeEventListener("keydown", onKeyDown, true);
         window.addEventListener("keydown", onKeyDown, true);
-        window.removeEventListener("keypress", stopEvent, true);
-        window.addEventListener("keypress", stopEvent, true);
         window.removeEventListener("keyup", stopEvent, true);
         window.addEventListener("keyup", stopEvent, true);
         youtv.report("settings-hub: opened");
     }
+
+    var closeKeyupTimer = null;
 
     function closeHub() {
         closeDropdown();
@@ -2143,10 +2080,9 @@
         if (!screenEl) return;
         screenEl.classList.remove("show");
         window.removeEventListener("keydown", onKeyDown, true);
-        if (closeKeyTimer) clearTimeout(closeKeyTimer);
-        closeKeyTimer = setTimeout(function () {
-            closeKeyTimer = null;
-            window.removeEventListener("keypress", stopEvent, true);
+        if (closeKeyupTimer) clearTimeout(closeKeyupTimer);
+        closeKeyupTimer = setTimeout(function () {
+            closeKeyupTimer = null;
             window.removeEventListener("keyup", stopEvent, true);
         }, 250);
         youtv.report("settings-hub: closed");

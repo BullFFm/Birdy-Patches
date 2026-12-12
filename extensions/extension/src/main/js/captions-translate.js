@@ -1,17 +1,28 @@
-// Native Auto-Translate Captions Interceptor
+﻿// Native Auto-Translate Captions Interceptor
 // Intercepts /api/timedtext requests made by YouTube TV's own native Captions -> Auto-translate menu.
 // Caches the video's base captions and, whenever YouTube's /api/timedtext?tlang=... returns 429/Sorry
-// or fails, translates the base captions via NetBridge (https://translate.googleapis.com) and returns the
+// or fails, translates the base captions via NetBridge (translate.googleapis.com) and returns the
 // exact timedtext format (json3/xml/vtt) seamlessly to YouTube's native subtitle renderer.
 (function () {
     if (typeof window === "undefined" || !window.youtv) return;
     if (window._birdyCaptionsTranslateInstalled) return;
     window._birdyCaptionsTranslateInstalled = true;
 
+    var hasOwn = Object.prototype.hasOwnProperty;
     var MAX_BASE_CACHE = 8;
     var MAX_TRANS_CACHE = 16;
     var MAX_CONCURRENT_TX = 4;
+    var MAX_SENTENCES_PER_CHUNK = 35;
+    var MAX_CHARS_PER_CHUNK = 3000;
     var NATIVE_BLOCK_TTL_MS = 10 * 60 * 1000;
+
+    var END_PUNCT_RE = /[.!?؟。！？]["'”’)\]]*$/;
+    var XML_CUE_RE = /(<(?:text|p)\b[^>]*>)([\s\S]*?)(<\/(?:text|p)>)/g;
+    var HTML_TAG_RE = /<[^>]+>/g;
+    var NUM_ENTITY_RE = /&#(\d+);/g;
+
+    var paramGetCache = Object.create(null);
+    var paramStripCache = Object.create(null);
 
     var nativeBlockedUntil = 0;
 
@@ -19,59 +30,43 @@
     var baseOrder = [];
     var transCache = Object.create(null);
     var transOrder = [];
-    var inFlightTx = Object.create(null);
 
     function putBounded(map, order, max, key, val) {
-        if (!Object.prototype.hasOwnProperty.call(map, key)) {
-            order.push(key);
-            while (order.length > max) {
-                var oldest = order.shift();
-                delete map[oldest];
-            }
+        if (hasOwn.call(map, key)) {
+            var idx = order.indexOf(key);
+            if (idx !== -1) order.splice(idx, 1);
+        }
+        order.push(key);
+        while (order.length > max) {
+            var oldest = order.shift();
+            if (oldest !== undefined) delete map[oldest];
         }
         map[key] = val;
     }
 
     function getParam(url, name) {
         if (!url) return "";
-        var qIdx = url.indexOf("?");
-        if (qIdx === -1) return "";
-        var hashIdx = url.indexOf("#", qIdx);
-        var query = hashIdx === -1 ? url.slice(qIdx + 1) : url.slice(qIdx + 1, hashIdx);
-        var pairs = query.split("&");
-        var prefix = name + "=";
-        for (var i = 0; i < pairs.length; i++) {
-            var part = pairs[i];
-            if (part.indexOf(prefix) === 0) {
-                var rawVal = part.slice(prefix.length);
-                try {
-                    return decodeURIComponent(rawVal.replace(/\+/g, " "));
-                } catch (e) {
-                    return rawVal;
-                }
-            }
+        var re = paramGetCache[name];
+        if (!re) {
+            re = new RegExp("[?&]" + name + "=([^&#]*)");
+            paramGetCache[name] = re;
         }
-        return "";
+        var m = re.exec(url);
+        return m ? decodeURIComponent(m[1].replace(/\+/g, " ")) : "";
     }
 
     function stripParam(url, name) {
         if (!url) return "";
-        var qIdx = url.indexOf("?");
-        if (qIdx === -1) return url;
-        var base = url.slice(0, qIdx);
-        var hashIdx = url.indexOf("#", qIdx);
-        var query = hashIdx === -1 ? url.slice(qIdx + 1) : url.slice(qIdx + 1, hashIdx);
-        var hash = hashIdx === -1 ? "" : url.slice(hashIdx);
-        var pairs = query.split("&");
-        var prefix = name + "=";
-        var kept = [];
-        for (var i = 0; i < pairs.length; i++) {
-            var part = pairs[i];
-            if (part && part.indexOf(prefix) !== 0 && part !== name) {
-                kept.push(part);
-            }
+        var re = paramStripCache[name];
+        if (!re) {
+            re = new RegExp("([?&])" + name + "=[^&#]*(&?)", "g");
+            paramStripCache[name] = re;
         }
-        return base + (kept.length ? "?" + kept.join("&") : "") + hash;
+        return url.replace(re, function (_, sep, trailing) {
+            if (sep === "?" && trailing === "&") return "?";
+            if (sep === "&" && trailing === "&") return "&";
+            return "";
+        }).replace(/[?&]$/, "");
     }
 
     function isTimedtextUrl(url) {
@@ -82,7 +77,7 @@
         if (typeof body !== "string") return false;
         var s = body.trim();
         if (s.length < 10) return false;
-        if (s.charAt(0) === "{") return s.indexOf('"events"') !== -1;
+        if (s.charAt(0) === "{") return s.indexOf("\"events\"") !== -1;
         if (s.indexOf("<transcript") === 0 || s.indexOf("<timedtext") === 0 || s.indexOf("<?xml") === 0) return true;
         if (s.indexOf("WEBVTT") === 0) return true;
         return false;
@@ -107,12 +102,8 @@
         return c || "auto";
     }
 
-    function codePointToStr(cp, fallback) {
-        if (!isFinite(cp) || cp < 0 || cp > 0x10FFFF) return fallback;
-        if (typeof String.fromCodePoint === "function") {
-            try { return String.fromCodePoint(cp); } catch (e) {}
-        }
-        return cp <= 0xFFFF ? String.fromCharCode(cp) : fallback;
+    function replaceNumEntity(_, n) {
+        return String.fromCharCode(parseInt(n, 10));
     }
 
     function decodeXmlEntities(s) {
@@ -120,14 +111,9 @@
             .replace(/&amp;/g, "&")
             .replace(/&lt;/g, "<")
             .replace(/&gt;/g, ">")
-            .replace(/&quot;/g, '"')
-            .replace(/&#39;|&apos;/g, "'")
-            .replace(/&#x([0-9a-fA-F]+);/g, function (_, hex) {
-                return codePointToStr(parseInt(hex, 16), _);
-            })
-            .replace(/&#(\d+);/g, function (_, n) {
-                return codePointToStr(parseInt(n, 10), _);
-            });
+            .replace(/&quot;/g, "\"")
+            .replace(/&#39;/g, "'")
+            .replace(NUM_ENTITY_RE, replaceNumEntity);
     }
 
     function encodeXmlEntities(s) {
@@ -139,13 +125,20 @@
             .replace(/'/g, "&#39;");
     }
 
+    function parseJsonSafe(raw) {
+        if (typeof youtv.rawParse === "function") return youtv.rawParse(raw);
+        return JSON.parse(raw);
+    }
+
     function extractTranslatedText(body) {
         if (!body) return "";
         try {
-            var parsed = youtv.rawParse ? youtv.rawParse(body) : JSON.parse(body);
+            var parsed = parseJsonSafe(body);
             if (!Array.isArray(parsed) || !parsed.length) return "";
+            // clients5.google.com/translate_a/t returns [["translated","srcLang"]] or ["translated"]
             if (typeof parsed[0] === "string") return parsed[0];
             if (Array.isArray(parsed[0]) && typeof parsed[0][0] === "string") return parsed[0][0];
+            // translate.googleapis.com/translate_a/single returns [[["seg","orig",...], ...]]
             if (Array.isArray(parsed[0])) {
                 var full = "";
                 for (var k = 0; k < parsed[0].length; k++) {
@@ -164,8 +157,12 @@
         if (count <= 1) return [fullText.trim()];
         var flat = fullText.replace(/\r?\n/g, " ").replace(/\s+/g, " ").trim();
         if (!flat) return origLines.slice();
+
         var totalOrig = 0;
-        for (var i = 0; i < count; i++) totalOrig += Math.max(1, origLines[i].length);
+        for (var i = 0; i < count; i++) {
+            var len = origLines[i].length;
+            totalOrig += len > 1 ? len : 1;
+        }
 
         var hasSpaces = flat.indexOf(" ") !== -1;
         var tokens = hasSpaces ? flat.split(" ") : flat.split("");
@@ -174,8 +171,10 @@
         var out = [];
         var cursor = 0;
         var accumOrig = 0;
+
         for (var j = 0; j < count; j++) {
-            accumOrig += Math.max(1, origLines[j].length);
+            var origLen = origLines[j].length;
+            accumOrig += origLen > 1 ? origLen : 1;
             var targetEnd = j === count - 1 ? totalTokens : Math.round((accumOrig / totalOrig) * totalTokens);
             if (targetEnd < cursor) targetEnd = cursor;
             if (targetEnd > totalTokens) targetEnd = totalTokens;
@@ -189,7 +188,6 @@
     function buildSentenceGroups(cues) {
         var groups = [];
         var cur = null;
-        var endPunct = /[.!?؟。！？]["'”’)\]]*$/;
         for (var i = 0; i < cues.length; i++) {
             var cue = cues[i];
             var txt = String(cue.text || "").replace(/\r?\n/g, " ").replace(/\s+/g, " ").trim() || " ";
@@ -201,7 +199,7 @@
                 startNew = true;
             } else if (cur.lines.length >= 6 || cur.charLen + txt.length > 180) {
                 startNew = true;
-            } else if (endPunct.test(cur.lines[cur.lines.length - 1])) {
+            } else if (END_PUNCT_RE.test(cur.lines[cur.lines.length - 1])) {
                 startNew = true;
             } else if (startMs >= 0 && cur.lastEndMs >= 0 && (startMs - cur.lastEndMs) >= 900) {
                 startNew = true;
@@ -227,6 +225,16 @@
         return groups;
     }
 
+    function splitNonEmptyLines(text) {
+        var rawLines = text.split("\n");
+        var out = [];
+        for (var i = 0; i < rawLines.length; i++) {
+            var line = rawLines[i].trim();
+            if (line.length > 0) out.push(line);
+        }
+        return out;
+    }
+
     function translateCues(cues, sourceLang, targetLang, callback) {
         if (!cues.length) {
             callback([], 0, 0);
@@ -237,18 +245,19 @@
         var langSpec = gtxSrc + ":" + gtxDst;
         var groups = buildSentenceGroups(cues);
 
-        var results = [];
+        var results = new Array(cues.length);
         for (var i = 0; i < cues.length; i++) {
-            results.push(String(cues[i].text || "").replace(/\r?\n/g, " ").trim() || " ");
+            results[i] = String(cues[i].text || "").replace(/\r?\n/g, " ").trim() || " ";
         }
 
+        // Partition sentence groups into POST chunks
         var chunks = [];
         var curGroups = [];
         var curLen = 0;
         for (var g = 0; g < groups.length; g++) {
             var sent = groups[g].sentence;
             var addLen = sent.length + 2;
-            if (curGroups.length > 0 && (curGroups.length >= 35 || curLen + addLen > 3000)) {
+            if (curGroups.length > 0 && (curGroups.length >= MAX_SENTENCES_PER_CHUNK || curLen + addLen > MAX_CHARS_PER_CHUNK)) {
                 chunks.push(curGroups);
                 curGroups = [];
                 curLen = 0;
@@ -274,15 +283,22 @@
             }
         }
 
+        function finishChunk() {
+            inFlight--;
+            finished++;
+            if (finished >= chunks.length) callback(results, chunks.length, failedChunks);
+            else pump();
+        }
+
         function runChunk(chunkGroups, attempt) {
-            var sentences = [];
-            for (var s = 0; s < chunkGroups.length; s++) sentences.push(chunkGroups[s].sentence);
+            var sentences = new Array(chunkGroups.length);
+            for (var s = 0; s < chunkGroups.length; s++) sentences[s] = chunkGroups[s].sentence;
             var q = sentences.join("\n");
 
             var onResp = function (status, body) {
                 var full = status === 200 ? extractTranslatedText(body) : "";
                 if (full) {
-                    var outSentences = full.split("\n").map(function (l) { return l.trim(); }).filter(function (l) { return l.length > 0; });
+                    var outSentences = splitNonEmptyLines(full);
                     if (outSentences.length === chunkGroups.length) {
                         for (var m = 0; m < chunkGroups.length; m++) {
                             applyGroupTranslation(chunkGroups[m], outSentences[m]);
@@ -293,18 +309,12 @@
                             applyGroupTranslation(chunkGroups[m2], distSentences[m2]);
                         }
                     }
-                    inFlight--;
-                    finished++;
-                    if (finished >= chunks.length) callback(results, chunks.length, failedChunks);
-                    else pump();
+                    finishChunk();
                 } else if (attempt < 1) {
                     setTimeout(function () { runChunk(chunkGroups, attempt + 1); }, 350);
                 } else {
                     failedChunks++;
-                    inFlight--;
-                    finished++;
-                    if (finished >= chunks.length) callback(results, chunks.length, failedChunks);
-                    else pump();
+                    finishChunk();
                 }
             };
 
@@ -336,7 +346,7 @@
         // 1. JSON3 format
         if (trimmed.charAt(0) === "{") {
             try {
-                var obj = youtv.rawParse ? youtv.rawParse(trimmed) : JSON.parse(trimmed);
+                var obj = parseJsonSafe(trimmed);
                 if (obj && Array.isArray(obj.events)) {
                     var targetEvents = [];
                     var cues = [];
@@ -357,10 +367,6 @@
                         cues.push({ text: norm, startMs: stMs, endMs: stMs >= 0 ? stMs + drMs : -1 });
                     }
                     translateCues(cues, sourceLang, targetLang, function (translated, chunkCount, failedCount) {
-                        if (chunkCount > 0 && failedCount >= chunkCount) {
-                            callback(null, chunkCount, failedCount);
-                            return;
-                        }
                         for (var k = 0; k < targetEvents.length; k++) {
                             targetEvents[k].segs = [{ utf8: translated[k] }];
                         }
@@ -377,15 +383,15 @@
 
         // 2. XML (<text ...>...</text> or srv3 <p ...>...</p>)
         if (trimmed.charAt(0) === "<") {
-            var reText = /(<(?:text|p)\b[^>]*>)([\s\S]*?)(<\/(?:text|p)>)/g;
+            XML_CUE_RE.lastIndex = 0;
             var parts = [];
             var xmlCues = [];
             var lastIdx = 0;
             var m;
-            while ((m = reText.exec(trimmed)) !== null) {
+            while ((m = XML_CUE_RE.exec(trimmed)) !== null) {
                 parts.push(trimmed.slice(lastIdx, m.index));
                 var openTag = m[1];
-                var inner = decodeXmlEntities(m[2].replace(/<[^>]+>/g, "")).trim();
+                var inner = decodeXmlEntities(m[2].replace(HTML_TAG_RE, "")).trim();
                 var closeTag = m[3];
                 if (inner) {
                     parts.push({ open: openTag, close: closeTag, textIdx: xmlCues.length });
@@ -398,10 +404,6 @@
             parts.push(trimmed.slice(lastIdx));
             if (xmlCues.length > 0) {
                 translateCues(xmlCues, sourceLang, targetLang, function (translated, chunkCount, failedCount) {
-                    if (chunkCount > 0 && failedCount >= chunkCount) {
-                        callback(null, chunkCount, failedCount);
-                        return;
-                    }
                     var out = "";
                     for (var p = 0; p < parts.length; p++) {
                         var item = parts[p];
@@ -417,56 +419,6 @@
             }
         }
 
-        // 3. WEBVTT format
-        if (trimmed.indexOf("WEBVTT") === 0) {
-            var normVtt = trimmed.replace(/\r\n/g, "\n");
-            var blocks = normVtt.split(/\n{2,}/);
-            var vttParts = [];
-            var vttCues = [];
-            for (var b = 0; b < blocks.length; b++) {
-                var blk = blocks[b];
-                var lines = blk.split("\n");
-                var arrowLine = -1;
-                for (var l = 0; l < lines.length; l++) {
-                    if (lines[l].indexOf("-->") !== -1) {
-                        arrowLine = l;
-                        break;
-                    }
-                }
-                if (arrowLine !== -1 && arrowLine + 1 < lines.length) {
-                    var header = lines.slice(0, arrowLine + 1).join("\n");
-                    var rawCue = lines.slice(arrowLine + 1).join(" ").replace(/<[^>]+>/g, "").trim();
-                    if (rawCue) {
-                        vttParts.push({ header: header, textIdx: vttCues.length });
-                        vttCues.push({ text: rawCue, startMs: -1, endMs: -1 });
-                    } else {
-                        vttParts.push(blk);
-                    }
-                } else {
-                    vttParts.push(blk);
-                }
-            }
-            if (vttCues.length > 0) {
-                translateCues(vttCues, sourceLang, targetLang, function (translated, chunkCount, failedCount) {
-                    if (chunkCount > 0 && failedCount >= chunkCount) {
-                        callback(null, chunkCount, failedCount);
-                        return;
-                    }
-                    var outBlocks = [];
-                    for (var vp = 0; vp < vttParts.length; vp++) {
-                        var vItem = vttParts[vp];
-                        if (typeof vItem === "string") {
-                            outBlocks.push(vItem);
-                        } else {
-                            outBlocks.push(vItem.header + "\n" + translated[vItem.textIdx]);
-                        }
-                    }
-                    callback(outBlocks.join("\n\n"), chunkCount, failedCount);
-                });
-                return;
-            }
-        }
-
         callback(null, 0, 0);
     }
 
@@ -476,31 +428,12 @@
     var origAbort = OrigXHR && OrigXHR.prototype ? OrigXHR.prototype.abort : null;
     var origFetch = typeof window.fetch === "function" ? window.fetch : null;
 
-    function storeBaseTrack(url, raw, fmt) {
-        var vid = getParam(url, "v");
-        if (!vid) return;
-        var lang = getParam(url, "lang") || "auto";
-        var kind = getParam(url, "kind") || "";
-        var entry = { raw: raw, fmt: fmt };
-        putBounded(baseCache, baseOrder, MAX_BASE_CACHE, vid + ":" + lang + ":" + kind, entry);
-        putBounded(baseCache, baseOrder, MAX_BASE_CACHE, vid, entry);
-    }
-
-    function lookupBaseTrack(vid, srcLang, kind) {
-        if (!vid) return null;
-        var exact = baseCache[vid + ":" + (srcLang || "auto") + ":" + (kind || "")];
-        if (exact && exact.raw) return exact;
-        var byVid = baseCache[vid];
-        return (byVid && byVid.raw) ? byVid : null;
-    }
-
     function fetchRawInternal(url, done) {
         if (OrigXHR && origOpen && origSend) {
             var xhr = new OrigXHR();
             xhr._birdyBypass = true;
             origOpen.call(xhr, "GET", url, true);
             xhr.withCredentials = true;
-            try { xhr.timeout = 8000; } catch (e) {}
             xhr.onload = function () { done(xhr.status, xhr.responseText || ""); };
             xhr.onerror = function () { done(0, ""); };
             xhr.ontimeout = function () { done(0, ""); };
@@ -519,13 +452,13 @@
     function resolveTranslatedTimedtext(url, done) {
         var vid = getParam(url, "v");
         var srcLang = getParam(url, "lang") || "auto";
-        var kind = getParam(url, "kind") || "";
         var tlang = getParam(url, "tlang");
         var fmt = getParam(url, "fmt") || "json3";
-        var cacheKey = vid + ":" + srcLang + ":" + kind + ":" + tlang + ":" + fmt;
+        var cacheKey = vid + ":" + tlang + ":" + fmt;
 
-        if (vid && tlang && Object.prototype.hasOwnProperty.call(transCache, cacheKey)) {
+        if (vid && tlang && hasOwn.call(transCache, cacheKey)) {
             var cachedBody = transCache[cacheKey];
+            putBounded(transCache, transOrder, MAX_TRANS_CACHE, cacheKey, cachedBody);
             var cachedType = detectContentType(cachedBody, fmt);
             youtv.report("captions-tx: cache hit " + tlang + " vid=" + vid);
             setTimeout(function () {
@@ -534,31 +467,11 @@
             return;
         }
 
-        if (vid && tlang && Object.prototype.hasOwnProperty.call(inFlightTx, cacheKey)) {
-            inFlightTx[cacheKey].push(done);
-            return;
-        }
-        if (vid && tlang) {
-            inFlightTx[cacheKey] = [done];
-        }
-
-        function finishAll(status, body, contentType) {
-            if (vid && tlang && Object.prototype.hasOwnProperty.call(inFlightTx, cacheKey)) {
-                var listeners = inFlightTx[cacheKey];
-                delete inFlightTx[cacheKey];
-                for (var i = 0; i < listeners.length; i++) {
-                    try { listeners[i](status, body, contentType); } catch (e) {}
-                }
-            } else {
-                done(status, body, contentType);
-            }
-        }
-
         function runFallbackTranslate(origStatus, origBody) {
             function runTranslate(baseRaw) {
                 if (!baseRaw) {
                     youtv.report("captions-tx: no base track available for vid=" + vid);
-                    finishAll(origStatus || 500, origBody || "", "text/plain");
+                    done(origStatus || 500, origBody || "", "text/plain");
                     return;
                 }
                 var started = Date.now();
@@ -566,22 +479,23 @@
                     if (translated && isValidTimedtext(translated)) {
                         if (vid && tlang) putBounded(transCache, transOrder, MAX_TRANS_CACHE, cacheKey, translated);
                         youtv.report("captions-tx: translated " + tlang + " vid=" + vid + " in " + (Date.now() - started) + "ms chunks=" + (chunkCount || 0) + " failed=" + (failedCount || 0) + " len=" + translated.length);
-                        finishAll(200, translated, detectContentType(translated, fmt));
+                        done(200, translated, detectContentType(translated, fmt));
                     } else {
                         youtv.report("captions-tx: translation rebuild failed for " + tlang);
-                        finishAll(origStatus || 500, origBody || "", "text/plain");
+                        done(origStatus || 500, origBody || "", "text/plain");
                     }
                 });
             }
 
-            var cachedBase = lookupBaseTrack(vid, srcLang, kind);
-            if (cachedBase) {
+            var cachedBase = vid && baseCache[vid];
+            if (cachedBase && cachedBase.raw) {
+                putBounded(baseCache, baseOrder, MAX_BASE_CACHE, vid, cachedBase);
                 runTranslate(cachedBase.raw);
             } else {
                 var baseUrl = stripParam(url, "tlang");
                 fetchRawInternal(baseUrl, function (bStatus, bBody) {
                     if (bStatus === 200 && isValidTimedtext(bBody)) {
-                        storeBaseTrack(baseUrl, bBody, fmt);
+                        if (vid) putBounded(baseCache, baseOrder, MAX_BASE_CACHE, vid, { raw: bBody, fmt: fmt });
                         youtv.report("captions-tx: fetched base on-demand vid=" + vid + " len=" + bBody.length);
                         runTranslate(bBody);
                     } else {
@@ -591,184 +505,4 @@
             }
         }
 
-        if (Date.now() < nativeBlockedUntil) {
-            youtv.report("captions-tx: skipping blocked native for " + tlang + " vid=" + vid);
-            runFallbackTranslate(429, "");
-            return;
-        }
-
-        fetchRawInternal(url, function (status, body) {
-            if (status === 200 && isValidTimedtext(body)) {
-                if (vid && tlang) putBounded(transCache, transOrder, MAX_TRANS_CACHE, cacheKey, body);
-                youtv.report("captions-tx: native ok " + tlang + " vid=" + vid + " len=" + body.length);
-                finishAll(200, body, detectContentType(body, fmt));
-                return;
-            }
-            if (status === 429 || (body && body.indexOf("<title>Sorry") !== -1)) {
-                nativeBlockedUntil = Date.now() + NATIVE_BLOCK_TTL_MS;
-            }
-            youtv.report("captions-tx: native failed (status=" + status + ") for " + tlang + " vid=" + vid + ", translating via NetBridge");
-            runFallbackTranslate(status, body);
-        });
-    }
-
-    function createCompatEvent(type) {
-        try {
-            if (typeof Event === "function") return new Event(type);
-        } catch (e) {}
-        try {
-            if (typeof document !== "undefined" && typeof document.createEvent === "function") {
-                var ev = document.createEvent("Event");
-                ev.initEvent(type, false, false);
-                return ev;
-            }
-        } catch (e2) {}
-        return null;
-    }
-
-    function fulfillXhr(xhr, status, body, contentType) {
-        if (xhr._birdyAborted) return;
-        try {
-            Object.defineProperty(xhr, "status", { value: status, configurable: true });
-            Object.defineProperty(xhr, "statusText", { value: status === 200 ? "OK" : "Error", configurable: true });
-            Object.defineProperty(xhr, "readyState", { value: 4, configurable: true });
-            Object.defineProperty(xhr, "responseText", { value: body, configurable: true });
-            var respVal = body;
-            if (xhr.responseType === "json") {
-                try { respVal = JSON.parse(body); } catch (e) { respVal = null; }
-            } else if (xhr.responseType === "arraybuffer" && typeof TextEncoder === "function") {
-                try { respVal = new TextEncoder().encode(body).buffer; } catch (e) {}
-            }
-            Object.defineProperty(xhr, "response", { value: respVal, configurable: true });
-            xhr.getResponseHeader = function (name) {
-                if (name && name.toLowerCase() === "content-type") return contentType;
-                return null;
-            };
-            xhr.getAllResponseHeaders = function () {
-                return "content-type: " + contentType + "\r\n";
-            };
-        } catch (e) {}
-
-        var fire = function (type) {
-            var ev = createCompatEvent(type);
-            if (ev && typeof xhr.dispatchEvent === "function") {
-                try {
-                    xhr.dispatchEvent(ev);
-                    return;
-                } catch (e) {}
-            }
-            try {
-                if (typeof xhr["on" + type] === "function") {
-                    xhr["on" + type]({ type: type, target: xhr, currentTarget: xhr });
-                }
-            } catch (e) {}
-        };
-        fire("readystatechange");
-        if (status >= 200 && status < 300) {
-            fire("load");
-        } else {
-            fire("error");
-        }
-        fire("loadend");
-    }
-
-    if (OrigXHR && origOpen && origSend) {
-        OrigXHR.prototype.open = function (method, url) {
-            if (!this._birdyBypass) {
-                try {
-                    this._birdyUrl = typeof url === "string" ? url : String(url || "");
-                    this._birdyAborted = false;
-                } catch (e) {}
-            }
-            return origOpen.apply(this, arguments);
-        };
-
-        if (origAbort) {
-            OrigXHR.prototype.abort = function () {
-                this._birdyAborted = true;
-                return origAbort.apply(this, arguments);
-            };
-        }
-
-        OrigXHR.prototype.send = function () {
-            if (this._birdyBypass) {
-                return origSend.apply(this, arguments);
-            }
-            var self = this;
-            var url = self._birdyUrl || "";
-            if (isTimedtextUrl(url)) {
-                var tlang = getParam(url, "tlang");
-                if (tlang) {
-                    resolveTranslatedTimedtext(url, function (status, body, contentType) {
-                        fulfillXhr(self, status, body, contentType);
-                    });
-                    return;
-                } else {
-                    self.addEventListener("load", function () {
-                        try {
-                            if (self.status === 200 && isValidTimedtext(self.responseText)) {
-                                var vid = getParam(url, "v");
-                                var fmt = getParam(url, "fmt") || "json3";
-                                if (vid) {
-                                    storeBaseTrack(url, self.responseText, fmt);
-                                    youtv.report("captions-tx: cached base vid=" + vid + " fmt=" + fmt + " len=" + self.responseText.length);
-                                }
-                            }
-                        } catch (e) {}
-                    });
-                }
-            }
-            return origSend.apply(this, arguments);
-        };
-    }
-
-    if (origFetch) {
-        window.fetch = function (input, init) {
-            var url = typeof input === "string" ? input : (input && input.url ? input.url : "");
-            if (isTimedtextUrl(url)) {
-                var tlang = getParam(url, "tlang");
-                if (tlang) {
-                    return new Promise(function (resolve) {
-                        resolveTranslatedTimedtext(url, function (status, body, contentType) {
-                            if (typeof Response === "function") {
-                                resolve(new Response(body, {
-                                    status: status,
-                                    statusText: status === 200 ? "OK" : "Error",
-                                    headers: { "Content-Type": contentType }
-                                }));
-                            } else {
-                                resolve({
-                                    ok: status >= 200 && status < 300,
-                                    status: status,
-                                    statusText: status === 200 ? "OK" : "Error",
-                                    text: function () { return Promise.resolve(body); },
-                                    json: function () { return Promise.resolve(JSON.parse(body)); },
-                                    headers: { get: function (k) { return k && k.toLowerCase() === "content-type" ? contentType : null; } }
-                                });
-                            }
-                        });
-                    });
-                } else {
-                    return origFetch.apply(this, arguments).then(function (res) {
-                        try {
-                            if (res && res.ok && typeof res.clone === "function") {
-                                res.clone().text().then(function (txt) {
-                                    if (isValidTimedtext(txt)) {
-                                        var vid = getParam(url, "v");
-                                        var fmt = getParam(url, "fmt") || "json3";
-                                        if (vid) {
-                                            storeBaseTrack(url, txt, fmt);
-                                            youtv.report("captions-tx: cached base (fetch) vid=" + vid + " fmt=" + fmt + " len=" + txt.length);
-                                        }
-                                    }
-                                }).catch(function () {});
-                            }
-                        } catch (e) {}
-                        return res;
-                    });
-                }
-            }
-            return origFetch.apply(this, arguments);
-        };
-    }
-})();
+        // If YouTube recently rate-limited timedtext with 429, skip the wasted round-trip

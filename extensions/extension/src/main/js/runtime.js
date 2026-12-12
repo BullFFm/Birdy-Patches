@@ -1,50 +1,44 @@
-// YouTV runtime: loaded first into https://youtube.com, on every page load.
-// Feature scripts (the other .js) register themselves with youtv.feature().
+// YouTV runtime: loaded first into https://www.youtube.com/tv, on every page load.
+// Feature scripts (the other .js files) register themselves with youtv.feature().
 //
 // Based on the runtime core of DylanDuff/utv-runtime (MIT License, Copyright (c) 2026 Dylan Duff):
 // JSON.parse hook for InnerTube responses and settings registered as YouTube client settings.
 (function () {
-    if (!/(^|\.)youtube\.com$/i.test(location.hostname) || window.youtv) return;
+    if (location.hostname !== "www.youtube.com" || window.youtv) return;
 
     var parse = JSON.parse;
+    var t = window.farotvI18n.t;
     var hasOwn = Object.prototype.hasOwnProperty;
-
-    function t(key, values) {
-        if (window.farotvI18n && typeof window.farotvI18n.t === "function") {
-            return window.farotvI18n.t(key, values);
-        }
-        return key;
-    }
 
     // ---- log ----------------------------------------------------------------------------------
     var reportQueue = [];
+    var reportHead = 0;
     var savedTitle = null;
-    var lastInjectedTitle = null;
+    var flushScheduled = false;
+
+    function scheduleFlush() {
+        if (flushScheduled) return;
+        flushScheduled = true;
+        setTimeout(flushReports, 0);
+    }
 
     function report(message) {
         reportQueue.push(message);
-        if (reportQueue.length === 1 && savedTitle === null) setTimeout(flushReports, 0);
+        if (!flushScheduled) scheduleFlush();
     }
 
     function flushReports() {
-        if (savedTitle === null) {
-            savedTitle = document.title;
-        } else if (document.title !== lastInjectedTitle) {
-            savedTitle = document.title;
-        }
-
-        if (reportQueue.length === 0) {
-            if (document.title === lastInjectedTitle && savedTitle !== null) {
-                document.title = savedTitle;
-            }
+        flushScheduled = false;
+        if (savedTitle === null) savedTitle = document.title;
+        if (reportHead >= reportQueue.length) {
+            reportQueue.length = 0;
+            reportHead = 0;
+            document.title = savedTitle;
             savedTitle = null;
-            lastInjectedTitle = null;
             return;
         }
-
-        lastInjectedTitle = "tvp:" + reportQueue.shift();
-        document.title = lastInjectedTitle;
-        setTimeout(flushReports, reportQueue.length > 0 ? 16 : 0);
+        document.title = "tvp:" + reportQueue[reportHead++];
+        scheduleFlush();
     }
 
     // ---- settings -----------------------------------------------------------------------------
@@ -58,39 +52,21 @@
     var defaults = null;
 
     var decodedSettings = Object.create(null);
-
-    function decodeSettingRaw(raw) {
-        if (raw === null || raw === undefined) return undefined;
-        try {
-            var stored = parse(raw);
-            if (stored && typeof stored.data === "boolean") return stored.data;
-            if (typeof stored === "boolean") return stored;
-        } catch (e) {
-            if (raw === "true") return true;
-            if (raw === "false") return false;
-        }
-        return undefined;
-    }
-
     function readSetting(setting) {
-        var cached = decodedSettings[setting.key];
-        if (cached !== undefined) {
-            return typeof cached === "boolean" ? cached : setting.defaultValue;
-        }
         try {
             var raw = localStorage.getItem(STORAGE_PREFIX + setting.key);
-            var val = decodeSettingRaw(raw);
-            decodedSettings[setting.key] = (typeof val === "boolean") ? val : null;
-            if (typeof val === "boolean") return val;
+            var cached = decodedSettings[setting.key];
+            if (!cached || cached.raw !== raw) {
+                var value;
+                try {
+                    var stored = raw === null ? null : parse(raw);
+                    if (stored && typeof stored.data === "boolean") value = stored.data;
+                } catch (e) {}
+                cached = decodedSettings[setting.key] = { raw: raw, value: value };
+            }
+            if (typeof cached.value === "boolean") return cached.value;
         } catch (e) {}
         return setting.defaultValue;
-    }
-
-    function invalidateSettingCache(fullKey) {
-        if (typeof fullKey === "string" && fullKey.indexOf(STORAGE_PREFIX) === 0) {
-            var shortKey = fullKey.slice(STORAGE_PREFIX.length);
-            delete decodedSettings[shortKey];
-        }
     }
 
     function registerSetting(setting) {
@@ -106,7 +82,7 @@
             var value;
             try { value = namespace[names[i]]; } catch (e) { continue; }
             if (!value || typeof value !== "object") continue;
-            if (typeof value.has === "function" && typeof value.set === "function") {
+            if (value instanceof Map) {
                 if (!defaults && value.has("ENABLE_PREVIEWS_WITH_SOUND")) defaults = value;
             } else if (!registry && !Array.isArray(value) && value.ENABLE_PREVIEWS_WITH_SOUND === true) {
                 registry = value;
@@ -116,9 +92,7 @@
             registry = defaults = null;
             return false;
         }
-        for (var j = 0; j < settings.length; j++) {
-            registerSetting(settings[j]);
-        }
+        for (var j = 0; j < settings.length; j++) registerSetting(settings[j]);
         registerSetting(RESTART_SETTING);
         registerSetting(OPEN_HUB_SETTING);
         registerSetting(ENTER_PIP_SETTING);
@@ -157,16 +131,26 @@
         return save;
     }
 
+    function hasTrueFlag(value) {
+        if (typeof value === "string") return value.indexOf("true") !== -1;
+        if (value === true) return true;
+        return false;
+    }
+
     function isRestartRequest(key, value) {
-        return key === STORAGE_PREFIX + RESTART_SETTING.key && String(value).indexOf("true") !== -1;
+        return key === STORAGE_PREFIX + RESTART_SETTING.key && hasTrueFlag(value);
     }
 
     function isOpenHubRequest(key, value) {
-        return key === STORAGE_PREFIX + OPEN_HUB_SETTING.key && String(value).indexOf("true") !== -1;
+        return key === STORAGE_PREFIX + OPEN_HUB_SETTING.key && hasTrueFlag(value);
     }
 
     function isEnterPipRequest(key, value) {
-        return key === STORAGE_PREFIX + ENTER_PIP_SETTING.key && String(value).indexOf("true") !== -1;
+        return key === STORAGE_PREFIX + ENTER_PIP_SETTING.key && hasTrueFlag(value);
+    }
+
+    function safeRemoveItem(key) {
+        try { localStorage.removeItem(key); } catch (e) {}
     }
 
     var restarting = false;
@@ -174,56 +158,34 @@
         if (restarting) return;
         restarting = true;
         report("restart requested");
-        try { localStorage.removeItem(STORAGE_PREFIX + RESTART_SETTING.key); } catch (e) {}
+        safeRemoveItem(STORAGE_PREFIX + RESTART_SETTING.key);
         setTimeout(function () { location.reload(); }, 300);
     }
 
     try {
-        var origSetItem = Storage.prototype.setItem;
+        var setItem = Storage.prototype.setItem;
         Storage.prototype.setItem = function (key, value) {
-            var result = origSetItem.apply(this, arguments);
+            var result = setItem.call(this, key, value);
             try {
                 if (this === localStorage) {
-                    invalidateSettingCache(key);
-                    if (isRestartRequest(key, value)) restartApp();
-                    if (isOpenHubRequest(key, value)) {
-                        try { localStorage.removeItem(STORAGE_PREFIX + OPEN_HUB_SETTING.key); } catch (e) {}
+                    if (isRestartRequest(key, value)) {
+                        restartApp();
+                    } else if (isOpenHubRequest(key, value)) {
+                        safeRemoveItem(STORAGE_PREFIX + OPEN_HUB_SETTING.key);
                         if (window.birdyTvSettingsHub && typeof window.birdyTvSettingsHub.open === "function") {
                             setTimeout(function () { window.birdyTvSettingsHub.open(); }, 0);
                         }
-                    }
-                    if (isEnterPipRequest(key, value)) {
-                        try { localStorage.removeItem(STORAGE_PREFIX + ENTER_PIP_SETTING.key); } catch (e) {}
+                    } else if (isEnterPipRequest(key, value)) {
+                        safeRemoveItem(STORAGE_PREFIX + ENTER_PIP_SETTING.key);
                         report("@enterpip");
                     }
                 }
             } catch (e) {}
             return result;
         };
-
-        var origRemoveItem = Storage.prototype.removeItem;
-        Storage.prototype.removeItem = function (key) {
-            var result = origRemoveItem.apply(this, arguments);
-            try {
-                if (this === localStorage) invalidateSettingCache(key);
-            } catch (e) {}
-            return result;
-        };
-
-        var origClear = Storage.prototype.clear;
-        if (typeof origClear === "function") {
-            Storage.prototype.clear = function () {
-                var result = origClear.apply(this, arguments);
-                try {
-                    if (this === localStorage) decodedSettings = Object.create(null);
-                } catch (e) {}
-                return result;
-            };
-        }
-
-        localStorage.removeItem(STORAGE_PREFIX + RESTART_SETTING.key);
-        localStorage.removeItem(STORAGE_PREFIX + OPEN_HUB_SETTING.key);
-        localStorage.removeItem(STORAGE_PREFIX + ENTER_PIP_SETTING.key);
+        safeRemoveItem(STORAGE_PREFIX + RESTART_SETTING.key);
+        safeRemoveItem(STORAGE_PREFIX + OPEN_HUB_SETTING.key);
+        safeRemoveItem(STORAGE_PREFIX + ENTER_PIP_SETTING.key);
     } catch (e) {
         report("restart hook failed: " + e);
     }
@@ -234,8 +196,7 @@
             report("settings: client setting registry not found, YouTV menu disabled");
             return;
         }
-        var isHidden = typeof document !== "undefined" && document.hidden;
-        setTimeout(function () { pollRegistry(isHidden ? attempt : attempt + 1); }, isHidden ? 250 : 100);
+        setTimeout(function () { pollRegistry(attempt + 1); }, 100);
     })(0);
 
     function runs(text) { return { runs: [{ text: text }] }; }
@@ -247,41 +208,49 @@
         return t("section.title", { brand: window.__youtvBranding || "BirdyTV" });
     }
 
-    var GSTATIC_PICTURE = "https://www.gstatic.com/ytlr/img/logo.png?farotv=";
+    var GSTATIC_PICTURE = "https://www.gstatic.com/ytlr/img/autoplay.png?birdy=";
 
     var FEATURE_LABELS = [
         ["ads", "about.ads"], ["shorts", "about.shorts"], ["sponsorblock", "about.sponsorblock"],
         ["ryd", "about.ryd"], ["premium-promos", "about.premium-promos"]
     ];
 
+    var features = [];
+    var featuresById = Object.create(null);
+
+    function isFeatureEnabledById(id) {
+        var feature = featuresById[id];
+        return feature ? feature.enabled() : false;
+    }
+
     function aboutSummary() {
-        var on = FEATURE_LABELS.filter(function (pair) {
-            for (var i = 0; i < features.length; i++) {
-                if (features[i].id === pair[0]) return features[i].enabled();
-            }
-            return false;
-        }).map(function (pair) { return t(pair[1]); });
+        var on = [];
+        for (var i = 0; i < FEATURE_LABELS.length; i++) {
+            var pair = FEATURE_LABELS[i];
+            if (isFeatureEnabledById(pair[0])) on.push(t(pair[1]));
+        }
         var list = on.length > 1 ? on.slice(0, -1).join(", ") + t("list.and") + on[on.length - 1] : (on[0] || "");
         var youtube = window.__youtubeVersion ? "YouTube " + window.__youtubeVersion : "YouTube";
         return t("about.summary", { youtube: youtube, features: list ? ": " + list + "." : "." });
     }
 
-    function isFeedbackAction(action) {
-        if (!action || action.itemId) return false;
-        var ep = action.serviceEndpoint || action.navigationEndpoint || action.command;
-        if (!ep) return false;
-        if (ep.feedbackEndpoint || ep.userFeedbackEndpoint ||
-            (ep.openPopupAction && ep.openPopupAction.popup && ep.openPopupAction.popup.feedbackDialogRenderer)) {
-            return true;
-        }
-        var exec = ep.commandExecutorCommand;
-        if (exec && Array.isArray(exec.commands)) {
-            for (var i = 0; i < exec.commands.length; i++) {
-                var cmd = exec.commands[i];
-                if (cmd && (cmd.feedbackEndpoint || cmd.userFeedbackEndpoint)) return true;
-            }
+    function hasFeedbackKey(obj, depth) {
+        if (!obj || typeof obj !== "object" || depth > 4) return false;
+        if (obj.feedbackEndpoint || obj.getReportFormEndpoint) return true;
+        for (var k in obj) {
+            if (!hasOwn.call(obj, k)) continue;
+            if (/feedback/i.test(k)) return true;
+            var v = obj[k];
+            if (typeof v === "string" && /feedback/i.test(v)) return true;
+            if (v && typeof v === "object" && hasFeedbackKey(v, depth + 1)) return true;
         }
         return false;
+    }
+
+    function isFeedbackAction(action) {
+        if (!action || action.itemId) return false;
+        var target = action.serviceEndpoint || action;
+        return hasFeedbackKey(target, 0);
     }
 
     function adjustAbout(category) {
@@ -292,12 +261,20 @@
             var action = item.settingActionRenderer;
             if ((readOnly && readOnly.itemId === "ABOUT_HELP") || isFeedbackAction(action)) {
                 items.splice(i, 1);
+                continue;
+            }
+            if (action && /^(FAROTV|BIRDY)_/.test(action.itemId || "")) {
+                items.splice(i, 1);
             }
         }
-        for (var k = items.length - 1; k >= 0; k--) {
-            var own = items[k] && items[k].settingActionRenderer;
-            if (own && /^(FAROTV|BIRDY)_/.test(own.itemId || "")) items.splice(k, 1);
+    }
+
+    function firstRenderer(item) {
+        if (!item || typeof item !== "object") return null;
+        for (var key in item) {
+            if (hasOwn.call(item, key)) return item[key];
         }
+        return null;
     }
 
     function adjustYouTubeCategories(items) {
@@ -309,18 +286,15 @@
                 continue;
             }
             for (var j = category.items.length - 1; j >= 0; j--) {
-                var item = category.items[j];
-                if (!item || typeof item !== "object") continue;
-                var keys = Object.keys(item);
-                var card = keys.length ? item[keys[0]] : null;
+                var card = firstRenderer(category.items[j]);
                 if (!card || typeof card !== "object") continue;
                 var itemId = card.itemId || "";
-                if (/^MANAGE_PURCHASES_AND_MEMBERSHIPS/.test(itemId)) {
+                if (itemId.indexOf("MANAGE_PURCHASES_AND_MEMBERSHIPS") === 0) {
                     category.items.splice(j, 1);
                     report("settings: purchases and memberships hidden");
                     continue;
                 }
-                if (/^PREMIUM_/.test(itemId)) {
+                if (itemId.indexOf("PREMIUM_") === 0) {
                     category.items.splice(j, 1);
                     report("settings: premium card hidden");
                 }
@@ -329,18 +303,11 @@
     }
 
     var icons = {};
-    var thumbnailCache = Object.create(null);
-    function setIcons(map) {
-        icons = map || {};
-        thumbnailCache = Object.create(null);
-    }
+    function setIcons(map) { icons = map || {}; }
     function settingThumbnail(setting) {
         var icon = (setting.extra && icons[setting.feature + "." + setting.extra]) || icons[setting.feature];
         if (!icon) return undefined;
-        if (!thumbnailCache[icon]) {
-            thumbnailCache[icon] = { thumbnails: [{ url: GSTATIC_PICTURE + icon }] };
-        }
-        return thumbnailCache[icon];
+        return { thumbnails: [{ url: GSTATIC_PICTURE + icon }] };
     }
 
     function injectSettingsCategory(response) {
@@ -371,7 +338,8 @@
             } }
         } };
 
-        items.splice(1, 0, { settingCategoryCollectionRenderer: {
+        var insertAt = items.length > 1 ? 1 : items.length;
+        items.splice(insertAt, 0, { settingCategoryCollectionRenderer: {
             title: runs(sectionTitle()),
             categoryId: CATEGORY_ID,
             focused: false,
@@ -380,8 +348,6 @@
     }
 
     // ---- features -----------------------------------------------------------------------------
-    var features = [];
-
     function settingKey(id, key) {
         return ("YOUTV_" + id + (key ? "_" + key : "")).toUpperCase().replace(/[^A-Z0-9]/g, "_");
     }
@@ -389,9 +355,7 @@
     function defineFeature(definition) {
         var id = definition && definition.id;
         if (!/^[a-z0-9-]+$/.test(id || "")) return report("feature rejected: invalid id " + id);
-        for (var i = 0; i < features.length; i++) {
-            if (features[i].id === id) return;
-        }
+        if (featuresById[id]) return featuresById[id];
 
         var master = {
             feature: id,
@@ -405,7 +369,9 @@
         };
         var extras = Object.create(null);
         var own = [master];
-        (definition.settings || []).forEach(function (extra) {
+        var extraDefs = definition.settings || [];
+        for (var j = 0; j < extraDefs.length; j++) {
+            var extra = extraDefs[j];
             var setting = {
                 feature: id,
                 extra: extra.key,
@@ -419,10 +385,11 @@
             };
             extras[extra.key] = setting;
             own.push(setting);
-        });
-        for (var j = 0; j < own.length; j++) {
-            settings.push(own[j]);
-            if (registry) registerSetting(own[j]);
+        }
+        for (var k = 0; k < own.length; k++) {
+            var item = own[k];
+            settings.push(item);
+            if (registry) registerSetting(item);
         }
 
         var feature = {
@@ -430,10 +397,11 @@
             definition: definition,
             enabled: function () { return readSetting(master); },
             settings: {
-                get: function (key) { return extras[key] ? readSetting(extras[key]) : undefined; }
+                get: function (key) { return hasOwn.call(extras, key) ? readSetting(extras[key]) : undefined; }
             }
         };
         features.push(feature);
+        featuresById[id] = feature;
         return feature;
     }
 
@@ -443,14 +411,13 @@
     var nextRequest = 1;
 
     function request(url, callback) {
-        var cb = typeof callback === "function" ? callback : null;
         var existing = pendingUrls[url];
         if (existing && pending[existing]) {
-            if (cb) pending[existing].callbacks.push(cb);
+            pending[existing].callbacks.push(callback);
             return existing;
         }
         var id = nextRequest++;
-        var entry = { url: url, callbacks: cb ? [cb] : [], timer: null };
+        var entry = { url: url, callbacks: [callback], timer: null };
         pending[id] = entry;
         pendingUrls[url] = id;
         entry.timer = setTimeout(function () { deliver(id, 0, ""); }, 60000);
@@ -459,9 +426,8 @@
     }
 
     function translate(lang, text, callback) {
-        var cb = typeof callback === "function" ? callback : null;
         var id = nextRequest++;
-        var entry = { url: "", callbacks: cb ? [cb] : [], timer: null };
+        var entry = { url: "", callbacks: [callback], timer: null };
         pending[id] = entry;
         entry.timer = setTimeout(function () { deliver(id, 0, ""); }, 30000);
         report("@tx " + id + " " + lang + " " + JSON.stringify(text));
@@ -474,8 +440,9 @@
         delete pending[id];
         if (entry.url) delete pendingUrls[entry.url];
         clearTimeout(entry.timer);
-        for (var i = 0; i < entry.callbacks.length; i++) {
-            try { entry.callbacks[i](status, body); }
+        var callbacks = entry.callbacks;
+        for (var i = 0; i < callbacks.length; i++) {
+            try { callbacks[i](status, body); }
             catch (e) { report("request " + id + " callback failed: " + e); }
         }
     }
@@ -492,59 +459,53 @@
             try {
                 if (definition.beforeTree) definition.beforeTree(response);
                 if ((!rule.eligible || rule.eligible(response)) && youtv.mentions(text, rule.markers)) {
-                    active.push({ feature: feature, rule: rule, removed: 0 });
+                    active.push({ rule: rule, removed: 0 });
                 }
             } catch (e) { report(feature.id + ": prepare failed: " + e); }
         }
-        var visited = (active.length && typeof youtv.applyTreeFilters === "function")
-            ? youtv.applyTreeFilters(response, active)
-            : 0;
-
+        var visited = active.length ? youtv.applyTreeFilters(response, active) : 0;
         for (var j = 0; j < active.length; j++) {
-            var entry = active[j];
-            if (entry.removed > 0 && entry.rule.report) {
-                try { entry.rule.report(entry.removed); } catch (e) {}
-            }
-            if (typeof entry.feature.definition.afterTree === "function") {
-                try { entry.feature.definition.afterTree(response, entry.removed); }
-                catch (e) { report(entry.feature.id + ": afterTree failed: " + e); }
-            }
+            if (active[j].removed && active[j].rule.report) active[j].rule.report(active[j].removed);
         }
-
         if (profiling) {
             var stats = profiling.treeFilters;
             var elapsed = clock() - started;
-            stats.responses++; stats.walks += active.length ? 1 : 0;
-            stats.rules += active.length; stats.nodes += visited;
-            stats.ms += elapsed; stats.maxMs = Math.max(stats.maxMs, elapsed);
+            stats.responses++;
+            stats.walks += active.length ? 1 : 0;
+            stats.rules += active.length;
+            stats.nodes += visited;
+            stats.ms += elapsed;
+            if (elapsed > stats.maxMs) stats.maxMs = elapsed;
         }
     }
 
     // ---- response hook ------------------------------------------------------------------------
     function emptyPerformance() {
-        return { responses: 0, chars: 0, parseMs: 0, scriptsMs: 0, maxScriptsMs: 0, features: {}, treeFilters: { responses: 0, walks: 0, rules: 0, nodes: 0, ms: 0, maxMs: 0 } };
+        return {
+            responses: 0, chars: 0, parseMs: 0, scriptsMs: 0, maxScriptsMs: 0,
+            features: Object.create(null),
+            treeFilters: { responses: 0, walks: 0, rules: 0, nodes: 0, ms: 0, maxMs: 0 }
+        };
     }
     var profiling = window.__farotvDiagnostics && window.performance &&
         typeof window.performance.now === "function" ? emptyPerformance() : null;
     function clock() { return window.performance.now(); }
 
-    JSON.parse = function () {
+    JSON.parse = function (rawText, reviver) {
         var started = profiling ? clock() : 0;
-        var result = parse.apply(this, arguments);
+        var result = reviver !== undefined
+            ? parse.call(this, rawText, reviver)
+            : parse.call(this, rawText);
         if (!result || typeof result !== "object") return result;
-
-        var rawArg = arguments[0];
-        var text = typeof rawArg === "string" ? rawArg : "";
-        if (!profiling && text && text.length < 40) return result;
-        if (!features.length && text && text.indexOf("settingCategoryCollectionRenderer") === -1) return result;
-
         var parsedAt = profiling ? clock() : 0;
-        if (!text || text.indexOf("settingCategoryCollectionRenderer") !== -1) {
-            try {
+        var text = typeof rawText === "string" ? rawText : "";
+
+        try {
+            if (!text || text.indexOf("settingCategoryCollectionRenderer") !== -1) {
                 injectSettingsCategory(result);
-            } catch (e) {
-                report("settings: inject failed: " + e);
             }
+        } catch (e) {
+            report("settings: inject failed: " + e);
         }
 
         var treeDone = false;
@@ -556,6 +517,7 @@
                     try { filterResponseTree(result, text); }
                     catch (e) { report("tree filters failed: " + e); }
                 }
+                continue;
             }
             if (typeof feature.definition.onResponse !== "function" || !feature.enabled()) continue;
             var featureStart = profiling ? clock() : 0;
@@ -567,16 +529,19 @@
             if (profiling) {
                 var own = profiling.features[feature.id] || { calls: 0, ms: 0, maxMs: 0 };
                 var elapsed = clock() - featureStart;
-                own.calls++; own.ms += elapsed; own.maxMs = Math.max(own.maxMs, elapsed);
+                own.calls++;
+                own.ms += elapsed;
+                if (elapsed > own.maxMs) own.maxMs = elapsed;
                 profiling.features[feature.id] = own;
             }
         }
         if (profiling) {
             var scriptsMs = clock() - parsedAt;
-            profiling.responses++; profiling.chars += text.length;
+            profiling.responses++;
+            profiling.chars += text.length;
             profiling.parseMs += parsedAt - started;
             profiling.scriptsMs += scriptsMs;
-            profiling.maxScriptsMs = Math.max(profiling.maxScriptsMs, scriptsMs);
+            if (scriptsMs > profiling.maxScriptsMs) profiling.maxScriptsMs = scriptsMs;
         }
         return result;
     };
@@ -584,26 +549,19 @@
     window.youtv = {
         report: report,
         t: t,
-        locale: function () {
-            return (window.farotvI18n && typeof window.farotvI18n.locale === "function")
-                ? window.farotvI18n.locale()
-                : "en";
-        },
+        locale: function () { return window.farotvI18n.locale(); },
         rawParse: parse,
         feature: defineFeature,
         request: request,
         translate: translate,
         mentions: function (text, markers) {
-            if (!text || !Array.isArray(markers)) return true;
+            if (!text) return true;
             for (var i = 0; i < markers.length; i++) {
                 if (text.indexOf(markers[i]) !== -1) return true;
             }
             return false;
         },
         setIcons: setIcons,
-        settingThumbnail: settingThumbnail,
-        aboutSummary: aboutSummary,
-        settingCommand: settingCommand,
         deliver: deliver,
         performanceSnapshot: function () {
             var snapshot = profiling;
@@ -611,14 +569,14 @@
             return snapshot;
         },
         status: function () {
-            return {
-                registry: !!registry,
-                features: features.map(function (f) { return f.id + (f.enabled() ? " (on)" : " (off)"); })
-            };
+            var list = [];
+            for (var i = 0; i < features.length; i++) {
+                var f = features[i];
+                list.push(f.id + (f.enabled() ? " (on)" : " (off)"));
+            }
+            return { registry: !!registry, features: list };
         }
     };
     report("runtime loaded on " + location.href);
-    if (window.farotvI18n && typeof window.farotvI18n.onChange === "function") {
-        window.farotvI18n.onChange(function (language) { report("@locale " + language); });
-    }
+    window.farotvI18n.onChange(function (language) { report("@locale " + language); });
 })();
