@@ -21,19 +21,17 @@ import java.lang.ref.WeakReference;
  */
 @SuppressWarnings("unused")
 public final class PipHelper {
+    private static final String STOCK_YOUTUBE_TV_PKG = "com.google.android.youtube.tv";
     private static final Uri HOME_URI = Uri.parse("https://www.youtube.com/tv#/");
+    private static final Uri UNPACKAGED_VIEW_URI = Uri.parse("https://www.youtube.com/tv");
+    private static final Rational ASPECT_RATIO_16_9 =
+            Build.VERSION.SDK_INT >= 26 ? new Rational(16, 9) : null;
+
     private static volatile boolean pipEnabled = true;
     private static volatile boolean videoPlaying = false;
-    private static WeakReference<Activity> activityRef = new WeakReference<>(null);
-    private static PictureInPictureParams cachedPipParams;
+    private static volatile WeakReference<Activity> activityRef = new WeakReference<>(null);
 
     private PipHelper() {
-    }
-
-    private static Activity activeActivity() {
-        Activity activity = activityRef.get();
-        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return null;
-        return activity;
     }
 
     public static void setActivity(Activity activity) {
@@ -52,34 +50,44 @@ public final class PipHelper {
         // PiP is triggered explicitly via the player PiP button (@enterpip).
     }
 
+    private static boolean isActivityUsable(Activity activity) {
+        if (activity == null || activity.isFinishing()) return false;
+        return Build.VERSION.SDK_INT < 17 || !activity.isDestroyed();
+    }
+
     public static void enterPipNow() {
-        final Activity activity = activeActivity();
-        if (activity != null && pipEnabled) {
-            activity.runOnUiThread(() -> enterPip(activity));
+        if (!pipEnabled) return;
+        Activity activity = activityRef.get();
+        if (isActivityUsable(activity)) {
+            enterPip(activity);
         }
     }
 
-    public static void sendSearchKey() {
-        final Activity activity = activeActivity();
-        if (activity == null) return;
+    private static void dispatchKeyPress(int keyCode, String featureTag, String actionDesc) {
+        final Activity activity = activityRef.get();
+        if (!isActivityUsable(activity)) return;
         activity.runOnUiThread(() -> {
+            if (!isActivityUsable(activity)) return;
             try {
-                if (activity.isFinishing() || activity.isDestroyed()) return;
-                activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SEARCH));
-                activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SEARCH));
-                Log.i(TvScripts.TAG, "qnav: dispatched KEYCODE_SEARCH");
+                activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, keyCode));
+                activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, keyCode));
+                Log.i(TvScripts.TAG, featureTag + ": dispatched " + actionDesc);
             } catch (Throwable t) {
-                Log.w(TvScripts.TAG, "qnav: KEYCODE_SEARCH failed", t);
+                Log.w(TvScripts.TAG, featureTag + ": " + actionDesc + " failed", t);
             }
         });
     }
 
+    public static void sendSearchKey() {
+        dispatchKeyPress(KeyEvent.KEYCODE_SEARCH, "qnav", "KEYCODE_SEARCH");
+    }
+
     public static void openHome() {
-        final Activity activity = activeActivity();
-        if (activity == null) return;
+        final Activity activity = activityRef.get();
+        if (!isActivityUsable(activity)) return;
         activity.runOnUiThread(() -> {
+            if (!isActivityUsable(activity)) return;
             try {
-                if (activity.isFinishing() || activity.isDestroyed()) return;
                 Intent intent = new Intent(Intent.ACTION_VIEW, HOME_URI);
                 intent.setPackage(activity.getPackageName());
                 intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -92,41 +100,33 @@ public final class PipHelper {
     }
 
     public static void sendDpadDown() {
-        final Activity activity = activeActivity();
-        if (activity == null) return;
-        activity.runOnUiThread(() -> {
-            try {
-                if (activity.isFinishing() || activity.isDestroyed()) return;
-                activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN));
-                activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_DOWN));
-                Log.i(TvScripts.TAG, "shorts: dispatched KEYCODE_DPAD_DOWN");
-            } catch (Throwable t) {
-                Log.w(TvScripts.TAG, "shorts: KEYCODE_DPAD_DOWN failed", t);
-            }
-        });
+        dispatchKeyPress(KeyEvent.KEYCODE_DPAD_DOWN, "shorts", "KEYCODE_DPAD_DOWN");
     }
 
     public static void openAppLinksSettings(final boolean stockYouTube) {
-        final Activity activity = activeActivity();
-        if (activity == null) return;
+        final Activity activity = activityRef.get();
+        if (!isActivityUsable(activity)) return;
         activity.runOnUiThread(() -> {
+            if (!isActivityUsable(activity)) return;
             PackageManager pm = activity.getPackageManager();
-            String targetPkg = stockYouTube ? "com.google.android.youtube.tv" : activity.getPackageName();
+            String targetPkg = stockYouTube ? STOCK_YOUTUBE_TV_PKG : activity.getPackageName();
             if (stockYouTube) {
+                if (pm == null) {
+                    showToastSafely(activity, "Stock YouTube TV is not installed", Toast.LENGTH_SHORT);
+                    return;
+                }
                 try {
                     pm.getPackageInfo(targetPkg, 0);
                 } catch (Throwable notInstalled) {
-                    try {
-                        Toast.makeText(activity, "Stock YouTube TV is not installed", Toast.LENGTH_SHORT).show();
-                    } catch (Throwable ignored) {}
+                    showToastSafely(activity, "Stock YouTube TV is not installed", Toast.LENGTH_SHORT);
                     return;
                 }
             }
-            Uri pkgUri = Uri.parse("package:" + targetPkg);
+            Uri pkgUri = Uri.fromParts("package", targetPkg, null);
             boolean opened = false;
 
             // Android 12+ devices that include the Open-by-default UI
-            if (Build.VERSION.SDK_INT >= 31) {
+            if (Build.VERSION.SDK_INT >= 31 && pm != null) {
                 try {
                     Intent intent = new Intent("android.settings.APP_OPEN_BY_DEFAULT_SETTINGS", pkgUri);
                     if (intent.resolveActivity(pm) != null) {
@@ -137,7 +137,7 @@ public final class PipHelper {
                         String hint = stockYouTube
                                 ? "Turn OFF 'Open supported links' for YouTube"
                                 : "Enable 'Open supported links' and select all YouTube links";
-                        Toast.makeText(activity, hint, Toast.LENGTH_LONG).show();
+                        showToastSafely(activity, hint, Toast.LENGTH_LONG);
                     }
                 } catch (Throwable t) {
                     Log.w(TvScripts.TAG, "links: APP_OPEN_BY_DEFAULT_SETTINGS unavailable, falling back", t);
@@ -152,7 +152,9 @@ public final class PipHelper {
                     activity.startActivity(details);
                     opened = true;
                     Log.i(TvScripts.TAG, "links: opened stock YouTube App Info");
-                    Toast.makeText(activity, "Tap 'Disable' on YouTube, then run Step 2 in BirdyTV", Toast.LENGTH_LONG).show();
+                    showToastSafely(activity,
+                            "Tap 'Disable' on YouTube, then run Step 2 in BirdyTV",
+                            Toast.LENGTH_LONG);
                 } catch (Throwable t) {
                     Log.w(TvScripts.TAG, "links: stock YouTube App Info failed", t);
                 }
@@ -161,41 +163,49 @@ public final class PipHelper {
             if (!opened && !stockYouTube) {
                 // Android TV: fire an unpackaged YouTube VIEW intent so Android pops up "Open with -> BirdyTV -> Always"
                 try {
-                    Intent testLink = new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/tv"));
+                    Intent testLink = new Intent(Intent.ACTION_VIEW, UNPACKAGED_VIEW_URI);
                     testLink.addCategory(Intent.CATEGORY_BROWSABLE);
                     testLink.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     activity.startActivity(testLink);
                     opened = true;
                     Log.i(TvScripts.TAG, "links: launched unpackaged YouTube VIEW intent for default picker");
-                    Toast.makeText(activity, "Choose BirdyTV -> Always to open all YouTube links here", Toast.LENGTH_LONG).show();
+                    showToastSafely(activity,
+                            "Choose BirdyTV -> Always to open all YouTube links here",
+                            Toast.LENGTH_LONG);
                 } catch (Throwable t) {
                     Log.w(TvScripts.TAG, "links: unpackaged VIEW intent failed, opening App Info", t);
                     try {
                         Intent details = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri);
                         details.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                         activity.startActivity(details);
-                    } catch (Throwable ignored) {}
+                    } catch (Throwable ignored) {
+                    }
                 }
             }
         });
     }
 
-    private static void enterPip(Activity activity) {
-        if (!pipEnabled || activity == null || Build.VERSION.SDK_INT < 26) return;
+    private static void showToastSafely(Activity activity, String text, int duration) {
         try {
-            if (activity.isFinishing() || activity.isDestroyed()) return;
+            Toast.makeText(activity, text, duration).show();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void enterPip(Activity activity) {
+        if (!isActivityUsable(activity) || Build.VERSION.SDK_INT < 26) return;
+        try {
             if (activity.isInPictureInPictureMode()) return;
             PackageManager pm = activity.getPackageManager();
             if (pm != null && !pm.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return;
-            if (cachedPipParams == null) {
-                cachedPipParams = new PictureInPictureParams.Builder()
-                        .setAspectRatio(new Rational(16, 9))
-                        .build();
+            PictureInPictureParams.Builder builder = new PictureInPictureParams.Builder();
+            if (ASPECT_RATIO_16_9 != null) {
+                builder.setAspectRatio(ASPECT_RATIO_16_9);
             }
-            activity.enterPictureInPictureMode(cachedPipParams);
+            activity.enterPictureInPictureMode(builder.build());
             Log.i(TvScripts.TAG, "pip: entered picture-in-picture mode");
         } catch (Throwable t) {
-            Log.w(TvScripts.TAG, "pip: failed to enter PiP: " + t);
+            Log.w(TvScripts.TAG, "pip: failed to enter PiP", t);
         }
     }
 }

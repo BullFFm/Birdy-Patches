@@ -4,48 +4,55 @@ import android.media.audiofx.LoudnessEnhancer;
 import android.util.Log;
 
 final class AudioBoostHelper {
-    private static final int BOOST_GAIN_MB = 1000; // +10 dB (~+100% perceived loudness)
     private static LoudnessEnhancer enhancer;
-    private static boolean enabled;
 
     private AudioBoostHelper() {
     }
 
     static synchronized void setBoost(boolean enable) {
-        if (enable == enabled && (!enable || enhancer != null)) return;
         try {
             if (enable) {
                 if (enhancer == null) {
                     enhancer = new LoudnessEnhancer(0);
+                    enhancer.setTargetGain(1000); // +10 dB (~+100% perceived loudness)
+                    enhancer.setEnabled(true);
+                } else {
+                    boolean alreadyEnabled = false;
+                    try {
+                        alreadyEnabled = enhancer.getEnabled();
+                    } catch (Throwable ignored) {
+                        releaseQuietly();
+                        enhancer = new LoudnessEnhancer(0);
+                    }
+                    if (!alreadyEnabled) {
+                        enhancer.setTargetGain(1000); // +10 dB (~+100% perceived loudness)
+                        enhancer.setEnabled(true);
+                    }
                 }
-                enhancer.setTargetGain(BOOST_GAIN_MB);
-                enhancer.setEnabled(true);
-                enabled = true;
-                Log.i(TvScripts.TAG, "audio-boost: enabled (+" + BOOST_GAIN_MB + " mB)");
+                Log.i(TvScripts.TAG, "audio-boost: enabled (+1000 mB)");
             } else {
-                releaseSafely();
-                enabled = false;
+                if (enhancer != null) {
+                    try {
+                        enhancer.setEnabled(false);
+                    } catch (Throwable ignored) {
+                    }
+                    releaseQuietly();
+                }
                 Log.i(TvScripts.TAG, "audio-boost: disabled");
             }
         } catch (Throwable t) {
-            releaseSafely();
-            enabled = false;
-            Log.w(TvScripts.TAG, "audio-boost: failed: " + t);
+            releaseQuietly();
+            Log.w(TvScripts.TAG, "audio-boost: failed", t);
         }
     }
 
-    private static void releaseSafely() {
-        LoudnessEnhancer current = enhancer;
-        enhancer = null;
-        if (current != null) {
+    private static void releaseQuietly() {
+        if (enhancer != null) {
             try {
-                current.setEnabled(false);
+                enhancer.release();
             } catch (Throwable ignored) {
             }
-            try {
-                current.release();
-            } catch (Throwable ignored) {
-            }
+            enhancer = null;
         }
     }
 }

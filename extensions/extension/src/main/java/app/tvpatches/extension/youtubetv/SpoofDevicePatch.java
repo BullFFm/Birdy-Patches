@@ -11,11 +11,7 @@ import android.util.Log;
  */
 @SuppressWarnings("unused")
 public final class SpoofDevicePatch {
-    private static final String[] VARIABLES = {
-        "YTV_BRAND", "YTV_MODEL", "YTV_MANUFACTURER", "YTV_CHIPSET"
-    };
-
-    private static volatile boolean applied;
+    private static final String[] VARIABLES = {"YTV_BRAND", "YTV_MODEL", "YTV_MANUFACTURER", "YTV_CHIPSET"};
 
     private SpoofDevicePatch() {
     }
@@ -26,42 +22,15 @@ public final class SpoofDevicePatch {
     }
 
     public static void setEnvironment() {
-        if (applied) return;
-
         try {
             String raw = getPatchedValues();
-            if (raw == null || raw.isEmpty()) {
-                applied = true;
-                return;
-            }
-
-            boolean anySet = false;
-            int start = 0;
-            for (int i = 0; i < VARIABLES.length; i++) {
-                int sep = raw.indexOf('|', start);
-                String val = (sep == -1 ? raw.substring(start) : raw.substring(start, sep)).trim();
-
-                if (!val.isEmpty()) {
-                    Os.setenv(VARIABLES[i], val, true);
-                    anySet = true;
-                } else {
-                    Os.unsetenv(VARIABLES[i]);
+            if (raw != null && !raw.isEmpty()) {
+                String[] values = raw.split("\\|", -1);
+                for (int i = 0; i < VARIABLES.length && i < values.length; i++) {
+                    if (!values[i].isEmpty()) Os.setenv(VARIABLES[i], values[i], true);
                 }
-
-                if (sep == -1) {
-                    // Очищаем оставшиеся переменные, если разделителей было меньше 3
-                    for (int j = i + 1; j < VARIABLES.length; j++) {
-                        Os.unsetenv(VARIABLES[j]);
-                    }
-                    break;
-                }
-                start = sep + 1;
             }
-
-            applied = true;
-            if (anySet) {
-                Log.i(TvScripts.TAG, "spoof device: " + raw);
-            }
+            Log.i(TvScripts.TAG, "spoof device: " + (raw != null ? raw : ""));
         } catch (Throwable t) {
             Log.w(TvScripts.TAG, "spoof device failed", t);
         }

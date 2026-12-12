@@ -3,6 +3,7 @@ package app.tvpatches.extension.youtubetv;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.ImageFormat;
 import android.graphics.SurfaceTexture;
 import android.hardware.HardwareBuffer;
@@ -19,7 +20,6 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
-import android.os.SystemClock;
 import android.util.Log;
 import android.view.Surface;
 
@@ -51,13 +51,24 @@ import java.util.concurrent.TimeUnit;
 @SuppressWarnings("unused")
 public final class BackgroundPlay {
     /** Silence (buffering, the gap before the next video) tolerated before the service stops. */
-    private static final long SILENCE_LIMIT_MS = 60_000;
-    private static final long CHECK_INTERVAL_MS = 5_000;
+    private static final long SILENCE_LIMIT_MS = 60_000L;
+    private static final long CHECK_INTERVAL_MS = 5_000L;
     /** Wait for the new video surface before reloading the video. */
-    private static final long RELOAD_DELAY_MS = 1_000;
+    private static final long RELOAD_DELAY_MS = 1_000L;
+    private static final long EGL_INIT_TIMEOUT_S = 3L;
     private static final String PREFS = "birdytv_background_play";
+    private static final String PREF_ENABLED = "enabled";
     private static final String LOW_END_DEVICE_MODE = "--enable-low-end-device-mode";
     private static final String DISABLE_LOW_END_DEVICE_MODE = "--disable-low-end-device-mode";
+    private static final String JS_SET_ACTIVE_TRUE =
+            "window.birdyBackgroundPlaySetActive && window.birdyBackgroundPlaySetActive(true);";
+    private static final String JS_SET_ACTIVE_FALSE =
+            "window.birdyBackgroundPlaySetActive && window.birdyBackgroundPlaySetActive(false);";
+    private static final String JS_RESUME_VIDEO =
+            "window.birdyBackgroundPlayResume && window.birdyBackgroundPlayResume();";
+
+    private static final Object SURFACE_LOCK = new Object();
+    private static final Handler handler = new Handler(Looper.getMainLooper());
 
     private static volatile boolean enabled = false;
     private static volatile boolean videoPlaying = false;
@@ -65,33 +76,42 @@ public final class BackgroundPlay {
     private static volatile boolean keepRunning = false;
     /** The video moved to the off-screen surface; it is reloaded when the app is back. */
     private static volatile boolean videoOffscreen = false;
-    private static long lastAudioAt = 0;
-    private static volatile Context cachedAppContext;
-    private static WeakReference<Context> contextRef = new WeakReference<>(null);
-    private static final Handler handler = new Handler(Looper.getMainLooper());
+    private static volatile long lastAudioAt = 0L;
+    private static volatile WeakReference<Context> contextRef = new WeakReference<>(null);
+    private static volatile Boolean cachedSavedEnabled = null;
+
     /** Off-screen sink for video frames while in the background; kept for reuse. */
-    private static final Object OFFSCREEN_LOCK = new Object();
     private static Surface offscreenSurface;
     private static SurfaceTexture offscreenTexture;
     private static ImageReader offscreenReader;
+    private static HandlerThread glThread;
+    private static HandlerThread readerThread;
 
     private BackgroundPlay() {
     }
 
     static void setVideoPlaying(boolean value) {
         videoPlaying = value;
+        if (value && keepRunning) {
+            lastAudioAt = System.currentTimeMillis();
+        }
     }
 
     /** "@bgplay 1" / "@bgplay 0" from the script: the switch in BirdyTV > Video. */
     static void setEnabled(boolean value) {
         enabled = value;
         Log.i(TvScripts.TAG, "bgplay: enabled=" + value);
-        if (value != savedEnabled()) saveEnabled(value);
-        if (!value && keepRunning) stop();
+        if (value != savedEnabled()) {
+            saveEnabled(value);
+        }
+        if (!value && keepRunning) {
+            stop();
+        }
     }
 
     /** Called from CobaltActivity.onCreate with the Chromium command line arguments. */
     public static void addCommandLineSwitches(List<String> args) {
+        if (args == null) return;
         try {
             if (savedEnabled()) {
                 boolean removed = args.remove(LOW_END_DEVICE_MODE);
@@ -103,7 +123,7 @@ public final class BackgroundPlay {
                 Log.i(TvScripts.TAG, "bgplay: startup enabled=false");
             }
         } catch (Throwable t) {
-            Log.w(TvScripts.TAG, "bgplay: could not change the command line: " + t);
+            Log.w(TvScripts.TAG, "bgplay: could not change the command line", t);
         }
     }
 
@@ -123,29 +143,40 @@ public final class BackgroundPlay {
 
     /** Called at the start of CobaltActivity.onPause, while the activity is still visible. */
     public static void onPause(Activity activity) {
+        if (activity == null) return;
         Context context = activity.getApplicationContext();
-        contextRef = new WeakReference<>(context);
+        if (context != null) {
+            contextRef = new WeakReference<>(context);
+        }
         boolean on = enabled || savedEnabled();
         boolean audio = isAudioPlaying(context) || videoPlaying;
         Log.i(TvScripts.TAG, "bgplay: onPause enabled=" + on + " audio=" + audio + " videoPlaying=" + videoPlaying);
         if (!on || !audio) return;
         keepRunning = true;
-        TvScripts.evaluate("window.birdyBackgroundPlaySetActive && window.birdyBackgroundPlaySetActive(true);");
-        lastAudioAt = SystemClock.elapsedRealtime();
-        startService(context);
+        TvScripts.evaluate(JS_SET_ACTIVE_TRUE);
+        lastAudioAt = System.currentTimeMillis();
+        if (context != null) {
+            startService(context);
+        }
         handler.removeCallbacks(CHECK_AUDIO);
         handler.postDelayed(CHECK_AUDIO, CHECK_INTERVAL_MS);
     }
 
     /** Called at the start of CobaltActivity.onResume. */
     public static void onResume(Activity activity) {
-        contextRef = new WeakReference<>(activity.getApplicationContext());
-        if (keepRunning) stop();
-        TvScripts.evaluate("window.birdyBackgroundPlaySetActive && window.birdyBackgroundPlaySetActive(false);");
+        if (activity != null) {
+            Context context = activity.getApplicationContext();
+            if (context != null) {
+                contextRef = new WeakReference<>(context);
+            }
+        }
+        if (keepRunning) {
+            stop();
+        }
+        TvScripts.evaluate(JS_SET_ACTIVE_FALSE);
         if (videoOffscreen) {
             videoOffscreen = false;
-            handler.removeCallbacks(RELOAD_VIDEO);
-            handler.postDelayed(RELOAD_VIDEO, RELOAD_DELAY_MS);
+            scheduleVideoReload();
         }
     }
 
@@ -155,23 +186,33 @@ public final class BackgroundPlay {
      */
     public static Surface videoSurfaceFallback(Surface surface) {
         if (surface != null || !keepRunning) return surface;
-        synchronized (OFFSCREEN_LOCK) {
-            try {
-                if (offscreenSurface == null || !offscreenSurface.isValid()) {
-                    offscreenSurface = createOffscreenSurface();
-                }
-                if (offscreenSurface == null) return surface;
-                Log.i(TvScripts.TAG, "bgplay: video now decodes off-screen");
-                videoOffscreen = true;
-                // Cobalt tears the video decoder down whenever the surface changes and does not build
-                // a new one on its own; reloading the video builds it on the off-screen surface.
-                handler.removeCallbacks(RELOAD_VIDEO);
-                handler.postDelayed(RELOAD_VIDEO, RELOAD_DELAY_MS);
+        try {
+            Surface fallback = ensureOffscreenSurface();
+            if (fallback == null) return surface;
+            Log.i(TvScripts.TAG, "bgplay: video now decodes off-screen");
+            videoOffscreen = true;
+            // Cobalt tears the video decoder down whenever the surface changes and does not build
+            // a new one on its own; reloading the video builds it on the off-screen surface.
+            scheduleVideoReload();
+            return fallback;
+        } catch (Throwable t) {
+            Log.w(TvScripts.TAG, "bgplay: no off-screen surface", t);
+            return surface;
+        }
+    }
+
+    private static void scheduleVideoReload() {
+        handler.removeCallbacks(RELOAD_VIDEO);
+        handler.postDelayed(RELOAD_VIDEO, RELOAD_DELAY_MS);
+    }
+
+    private static Surface ensureOffscreenSurface() {
+        synchronized (SURFACE_LOCK) {
+            if (offscreenSurface != null && offscreenSurface.isValid()) {
                 return offscreenSurface;
-            } catch (Throwable t) {
-                Log.w(TvScripts.TAG, "bgplay: no off-screen surface: " + t);
-                return surface;
             }
+            offscreenSurface = createOffscreenSurfaceLocked();
+            return offscreenSurface;
         }
     }
 
@@ -180,12 +221,18 @@ public final class BackgroundPlay {
      * PlaceholderSurface) so hardware MediaCodec decoders (including Amlogic OMX on Android 9)
      * can allocate HW_TEXTURE buffers without failing, and drops each frame via updateTexImage().
      */
-    private static Surface createOffscreenSurface() {
-        HandlerThread thread = null;
+    private static Surface createOffscreenSurfaceLocked() {
         try {
-            thread = new HandlerThread("BirdyOffscreenVideo");
-            thread.start();
-            Handler glHandler = new Handler(thread.getLooper());
+            if (glThread == null || !glThread.isAlive()) {
+                HandlerThread thread = new HandlerThread("BirdyOffscreenVideo");
+                thread.start();
+                glThread = thread;
+            }
+            Looper looper = glThread.getLooper();
+            if (looper == null) {
+                throw new IllegalStateException("GL thread looper is null");
+            }
+            Handler glHandler = new Handler(looper);
             Surface[] result = new Surface[1];
             Throwable[] error = new Throwable[1];
             CountDownLatch latch = new CountDownLatch(1);
@@ -238,31 +285,25 @@ public final class BackgroundPlay {
                     latch.countDown();
                 }
             });
-            latch.await(3, TimeUnit.SECONDS);
-            if (result[0] != null) {
+            boolean completed = latch.await(EGL_INIT_TIMEOUT_S, TimeUnit.SECONDS);
+            if (!completed) {
+                Log.w(TvScripts.TAG, "bgplay: EGL surface setup timed out, falling back to ImageReader");
+            } else if (result[0] != null) {
                 Log.i(TvScripts.TAG, "bgplay: created EGL SurfaceTexture off-screen surface");
                 return result[0];
-            }
-            thread.quitSafely();
-            if (error[0] != null) {
-                Log.w(TvScripts.TAG, "bgplay: EGL surface failed, falling back to ImageReader: " + error[0]);
+            } else if (error[0] != null) {
+                Log.w(TvScripts.TAG, "bgplay: EGL surface failed, falling back to ImageReader", error[0]);
             }
         } catch (Throwable t) {
-            if (thread != null) {
-                try { thread.quitSafely(); } catch (Throwable ignored) {}
-            }
-            Log.w(TvScripts.TAG, "bgplay: EGL surface setup failed, falling back to ImageReader: " + t);
+            Log.w(TvScripts.TAG, "bgplay: EGL surface setup failed, falling back to ImageReader", t);
         }
-        if (offscreenReader == null || !offscreenReader.getSurface().isValid()) {
-            if (offscreenReader != null) {
-                try { offscreenReader.close(); } catch (Throwable ignored) {}
-            }
-            offscreenReader = createOffscreenReader();
+        if (offscreenReader == null) {
+            offscreenReader = createOffscreenReaderLocked();
         }
         return offscreenReader.getSurface();
     }
 
-    private static ImageReader createOffscreenReader() {
+    private static ImageReader createOffscreenReaderLocked() {
         ImageReader reader;
         if (Build.VERSION.SDK_INT >= 29) {
             reader = ImageReader.newInstance(1920, 1080, ImageFormat.PRIVATE, 4,
@@ -270,28 +311,34 @@ public final class BackgroundPlay {
         } else {
             reader = ImageReader.newInstance(1920, 1080, ImageFormat.PRIVATE, 4);
         }
-        HandlerThread thread = new HandlerThread("BirdyOffscreenVideo");
-        thread.start();
+        if (readerThread == null || !readerThread.isAlive()) {
+            HandlerThread thread = new HandlerThread("BirdyOffscreenVideo");
+            thread.start();
+            readerThread = thread;
+        }
+        Looper looper = readerThread.getLooper();
+        Handler readerHandler = looper != null ? new Handler(looper) : handler;
         reader.setOnImageAvailableListener(r -> {
             try {
                 Image image = r.acquireLatestImage();
                 if (image != null) image.close();
             } catch (Throwable ignored) {
             }
-        }, new Handler(thread.getLooper()));
+        }, readerHandler);
         return reader;
     }
 
-    private static final Runnable RELOAD_VIDEO = () -> TvScripts.evaluate(
-            "window.birdyBackgroundPlayResume && window.birdyBackgroundPlayResume();");
+    private static final Runnable RELOAD_VIDEO = () -> TvScripts.evaluate(JS_RESUME_VIDEO);
 
     private static final Runnable CHECK_AUDIO = new Runnable() {
         @Override
         public void run() {
             if (!keepRunning) return;
             Context context = contextRef.get();
-            long now = SystemClock.elapsedRealtime();
-            if (context != null && (isAudioPlaying(context) || videoPlaying)) lastAudioAt = now;
+            long now = System.currentTimeMillis();
+            if (context != null && (isAudioPlaying(context) || videoPlaying)) {
+                lastAudioAt = now;
+            }
             if (now - lastAudioAt > SILENCE_LIMIT_MS) {
                 Log.i(TvScripts.TAG, "bgplay: audio silent, stopping");
                 stop();
@@ -302,6 +349,7 @@ public final class BackgroundPlay {
     };
 
     private static boolean isAudioPlaying(Context context) {
+        if (context == null) return false;
         try {
             AudioManager audio = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
             return audio != null && audio.isMusicActive();
@@ -313,26 +361,37 @@ public final class BackgroundPlay {
     private static Context appContext() {
         Context context = contextRef.get();
         if (context != null) return context;
-        if (cachedAppContext != null) return cachedAppContext;
         try {
-            cachedAppContext = (Context) Class.forName("android.app.ActivityThread")
+            Context app = (Context) Class.forName("android.app.ActivityThread")
                     .getMethod("currentApplication").invoke(null);
-            return cachedAppContext;
+            if (app != null) {
+                contextRef = new WeakReference<>(app);
+            }
+            return app;
         } catch (Throwable t) {
             return null;
         }
     }
 
+    private static SharedPreferences prefs(Context context) {
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
     private static boolean savedEnabled() {
+        Boolean cached = cachedSavedEnabled;
+        if (cached != null) return cached;
         Context context = appContext();
-        return context != null
-                && context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("enabled", false);
+        if (context == null) return false;
+        boolean value = prefs(context).getBoolean(PREF_ENABLED, false);
+        cachedSavedEnabled = value;
+        return value;
     }
 
     private static void saveEnabled(boolean value) {
+        cachedSavedEnabled = value;
         Context context = appContext();
         if (context == null) return;
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("enabled", value).apply();
+        prefs(context).edit().putBoolean(PREF_ENABLED, value).apply();
     }
 
     private static void stop() {
@@ -344,18 +403,21 @@ public final class BackgroundPlay {
             context.stopService(new Intent(context, BackgroundPlayService.class));
             Log.i(TvScripts.TAG, "bgplay: foreground service stopped");
         } catch (Throwable t) {
-            Log.w(TvScripts.TAG, "bgplay: could not stop foreground service: " + t);
+            Log.w(TvScripts.TAG, "bgplay: could not stop foreground service", t);
         }
     }
 
     private static void startService(Context context) {
         try {
             Intent intent = new Intent(context, BackgroundPlayService.class);
-            if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent);
-            else context.startService(intent);
+            if (Build.VERSION.SDK_INT >= 26) {
+                context.startForegroundService(intent);
+            } else {
+                context.startService(intent);
+            }
             Log.i(TvScripts.TAG, "bgplay: foreground service started");
         } catch (Throwable t) {
-            Log.w(TvScripts.TAG, "bgplay: could not start foreground service: " + t);
+            Log.w(TvScripts.TAG, "bgplay: could not start foreground service", t);
         }
     }
 }
