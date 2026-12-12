@@ -18,7 +18,6 @@ import android.util.Log;
 public final class BackgroundPlayService extends Service {
     private static final String CHANNEL_ID = "birdytv_background_play";
     private static final int NOTIFICATION_ID = 0x42697264;
-    private static volatile boolean channelEnsured = false;
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -30,7 +29,7 @@ public final class BackgroundPlayService extends Service {
                 startForeground(NOTIFICATION_ID, notification);
             }
         } catch (Throwable t) {
-            Log.w(TvScripts.TAG, "bgplay: startForeground failed", t);
+            Log.w(TvScripts.TAG, "bgplay: startForeground failed: " + t);
             stopSelf();
         }
         return START_NOT_STICKY;
@@ -39,10 +38,14 @@ public final class BackgroundPlayService extends Service {
     @SuppressWarnings("deprecation")
     private Notification buildNotification() {
         String title = TvScripts.brandingName();
-        if (title == null || title.isEmpty()) title = "YouTube";
+        if (title.isEmpty()) title = "YouTube";
         Notification.Builder builder;
         if (Build.VERSION.SDK_INT >= 26) {
-            ensureNotificationChannel();
+            NotificationManager manager = getSystemService(NotificationManager.class);
+            if (manager != null && manager.getNotificationChannel(CHANNEL_ID) == null) {
+                manager.createNotificationChannel(new NotificationChannel(
+                        CHANNEL_ID, "Background play", NotificationManager.IMPORTANCE_LOW));
+            }
             builder = new Notification.Builder(this, CHANNEL_ID);
         } else {
             builder = new Notification.Builder(this);
@@ -55,26 +58,9 @@ public final class BackgroundPlayService extends Service {
                 .build();
     }
 
-    private void ensureNotificationChannel() {
-        if (Build.VERSION.SDK_INT < 26) return;
-        NotificationManager manager = getSystemService(NotificationManager.class);
-        if (manager == null) return;
-        if (channelEnsured && manager.getNotificationChannel(CHANNEL_ID) != null) return;
-        if (manager.getNotificationChannel(CHANNEL_ID) == null) {
-            manager.createNotificationChannel(new NotificationChannel(
-                    CHANNEL_ID, "Background play", NotificationManager.IMPORTANCE_LOW));
-        }
-        channelEnsured = true;
-    }
-
     @Override
     public void onDestroy() {
-        if (Build.VERSION.SDK_INT >= 24) {
-            try {
-                stopForeground(STOP_FOREGROUND_REMOVE);
-            } catch (Throwable ignored) {
-            }
-        }
+        if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE);
         super.onDestroy();
     }
 

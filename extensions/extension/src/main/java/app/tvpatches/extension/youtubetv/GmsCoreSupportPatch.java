@@ -4,18 +4,18 @@ import android.app.Activity;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
+import android.content.ServiceConnection;
+import android.os.IBinder;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.content.ServiceConnection;
 import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Handler;
-import android.os.IBinder;
 import android.os.Looper;
 import android.util.Log;
+import android.graphics.drawable.GradientDrawable;
 import android.view.View;
 import android.widget.LinearLayout;
 
@@ -27,12 +27,8 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.nio.charset.StandardCharsets;
 import java.security.Provider;
 import java.security.Security;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLContext;
@@ -52,24 +48,10 @@ public final class GmsCoreSupportPatch {
     private static final String TAG = "TvPatches";
     private static final String RELEASES_API = "https://api.github.com/repos/MorpheApp/MicroG-RE/releases/latest";
     private static final String INSTALL_ACTION = "app.tvpatches.MICROG_INSTALL_RESULT";
-    private static final String FALLBACK_PREFIX = "microg-";
-    private static final String FALLBACK_SUFFIX = ".apk";
 
-    private static final Object TLS_LOCK = new Object();
-    private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
-    private static final ExecutorService DOWNLOAD_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "MicroG-RE download");
-        t.setDaemon(true);
-        return t;
-    });
+    private static boolean dialogShown;
 
-    private static final AtomicBoolean dialogShown = new AtomicBoolean(false);
-    private static final AtomicBoolean keepAliveBound = new AtomicBoolean(false);
-    private static final AtomicBoolean receiverRegistered = new AtomicBoolean(false);
-    private static volatile SSLSocketFactory platformSocketFactory;
-
-    private GmsCoreSupportPatch() {
-    }
+    private GmsCoreSupportPatch() {}
 
     /** Replaced by the patch with the original package name. */
     private static String getOriginalPackageName() {
@@ -86,12 +68,8 @@ public final class GmsCoreSupportPatch {
     }
 
     public static boolean isPackageNameOriginal() {
-        return getOriginalPackageName() == null;
-    }
-
-    private static boolean isActivityUsable(Activity activity) {
-        if (activity == null || activity.isFinishing()) return false;
-        return Build.VERSION.SDK_INT < 17 || !activity.isDestroyed();
+        String original = getOriginalPackageName();
+        return original == null;
     }
 
     /**
@@ -99,11 +77,10 @@ public final class GmsCoreSupportPatch {
      */
     public static void checkGmsCore(Activity activity) {
         try {
-            if (!isActivityUsable(activity) || isPackageNameOriginal()) return;
+            if (activity == null || isPackageNameOriginal()) return;
 
             String gmsCore = getGmsCorePackageName();
             PackageManager pm = activity.getPackageManager();
-            if (pm == null) return;
             try {
                 pm.getPackageInfo(gmsCore, 0);
                 Log.i(TAG, "GmsCore found: " + gmsCore);
@@ -117,6 +94,8 @@ public final class GmsCoreSupportPatch {
         }
     }
 
+    private static boolean keepAliveBound;
+
     /**
      * Some TVs run a memory manager that force-stops background apps that are not on its
      * whitelist (for example HiSilicon's com.hisilicon.rmservice, which protects
@@ -125,16 +104,15 @@ public final class GmsCoreSupportPatch {
      * same priority as this app while it is open, so it is no longer treated as background.
      */
     private static void keepGmsCoreAlive(Activity activity, String gmsCore) {
-        if (!keepAliveBound.compareAndSet(false, true)) return;
-        Context appContext = activity.getApplicationContext();
-        if (appContext == null) return;
+        if (keepAliveBound) return;
+        keepAliveBound = true;
         // MicroG-RE runs in two processes; keep one service bound in each:
         // DummyService (":unstable" process) and CheckinService (main process).
-        bindImportant(appContext, new Intent(gmsCore + ".accounts.ACCOUNT_SERVICE").setPackage(gmsCore));
-        bindImportant(appContext, new Intent(gmsCore + ".checkin.BIND_TO_SERVICE").setPackage(gmsCore));
+        bindImportant(activity, new Intent(gmsCore + ".accounts.ACCOUNT_SERVICE").setPackage(gmsCore));
+        bindImportant(activity, new Intent(gmsCore + ".checkin.BIND_TO_SERVICE").setPackage(gmsCore));
     }
 
-    private static void bindImportant(Context context, Intent intent) {
+    private static void bindImportant(Activity activity, Intent intent) {
         try {
             ServiceConnection connection = new ServiceConnection() {
                 @Override
@@ -153,7 +131,7 @@ public final class GmsCoreSupportPatch {
                     Log.i(TAG, "GmsCore keep-alive bound: " + name.getShortClassName());
                 }
             };
-            boolean bound = context.bindService(intent, connection,
+            boolean bound = activity.getApplicationContext().bindService(intent, connection,
                     Context.BIND_AUTO_CREATE | Context.BIND_IMPORTANT);
             if (!bound) Log.w(TAG, "GmsCore keep-alive: cannot bind " + intent.getAction());
         } catch (Exception ex) {
@@ -162,10 +140,9 @@ public final class GmsCoreSupportPatch {
     }
 
     private static void showMissingDialog(Activity activity, String gmsCore) {
-        if (!isActivityUsable(activity)) return;
-        if (!dialogShown.compareAndSet(false, true)) return;
-        MAIN_HANDLER.post(() -> {
-            if (!isActivityUsable(activity)) return;
+        if (dialogShown) return;
+        dialogShown = true;
+        activity.runOnUiThread(() -> {
             try {
                 TvDialog.show(activity,
                         I18n.text("microg.missing.title"),
@@ -189,39 +166,33 @@ public final class GmsCoreSupportPatch {
         final LinearLayout view;
         final View fill;
         final View rest;
-        final LinearLayout.LayoutParams fillParams;
-        final LinearLayout.LayoutParams restParams;
 
         Bar(Activity activity, int height) {
             view = new LinearLayout(activity);
             view.setOrientation(LinearLayout.HORIZONTAL);
-            float radius = height / 2f;
             GradientDrawable track = new GradientDrawable();
             track.setColor(0x33FFFFFF);
-            track.setCornerRadius(radius);
+            track.setCornerRadius(height / 2f);
             view.setBackground(track);
             view.setMinimumHeight(height);
             fill = new View(activity);
             GradientDrawable amber = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
                     new int[]{0xFFFFB43A, 0xFFFF9F1C});
-            amber.setCornerRadius(radius);
+            amber.setCornerRadius(height / 2f);
             fill.setBackground(amber);
             rest = new View(activity);
-            fillParams = new LinearLayout.LayoutParams(0, height, 0f);
-            restParams = new LinearLayout.LayoutParams(0, height, 100f);
-            view.addView(fill, fillParams);
-            view.addView(rest, restParams);
+            view.addView(fill, new LinearLayout.LayoutParams(0, height, 0f));
+            view.addView(rest, new LinearLayout.LayoutParams(0, height, 100f));
         }
 
         void set(int percent) {
-            fillParams.weight = percent;
-            restParams.weight = 100 - percent;
+            ((LinearLayout.LayoutParams) fill.getLayoutParams()).weight = percent;
+            ((LinearLayout.LayoutParams) rest.getLayoutParams()).weight = 100 - percent;
             view.requestLayout();
         }
     }
 
     private static void startDownload(Activity activity) {
-        if (!isActivityUsable(activity)) return;
         float u = Math.max(activity.getResources().getDisplayMetrics().widthPixels,
                 activity.getResources().getDisplayMetrics().heightPixels) / 1280f;
         Bar bar = new Bar(activity, Math.max(4, Math.round(6 * u)));
@@ -233,37 +204,30 @@ public final class GmsCoreSupportPatch {
                 false,
                 null);
 
-        DOWNLOAD_EXECUTOR.execute(() -> {
+        Handler ui = new Handler(Looper.getMainLooper());
+        new Thread(() -> {
             try {
                 String[] asset = findAsset();
                 Log.i(TAG, "MicroG-RE download: " + asset[0]);
-                MAIN_HANDLER.post(() -> {
-                    if (progress != null && isActivityUsable(activity)) {
-                        progress.message.setText(asset[0]);
-                    }
-                });
-                install(activity, asset[1], percent -> MAIN_HANDLER.post(() -> {
-                    if (percent < 0 || progress == null || !isActivityUsable(activity)) return;
+                ui.post(() -> progress.message.setText(asset[0]));
+                install(activity, asset[1], percent -> ui.post(() -> {
+                    if (percent < 0) return;
                     bar.set(percent);
                     progress.message.setText(asset[0] + "\n" + percent + " %");
                 }));
-                MAIN_HANDLER.post(() -> {
-                    if (progress != null) progress.dismiss();
-                });
+                ui.post(progress::dismiss);
             } catch (Exception ex) {
                 Log.e(TAG, "MicroG-RE download failed", ex);
-                MAIN_HANDLER.post(() -> {
-                    if (progress != null) progress.dismiss();
+                ui.post(() -> {
+                    progress.dismiss();
                     showError(activity, ex);
                 });
             }
-        });
+        }, "MicroG-RE download").start();
     }
 
     private static void showError(Activity activity, Exception ex) {
-        if (!isActivityUsable(activity)) return;
-        MAIN_HANDLER.post(() -> {
-            if (!isActivityUsable(activity)) return;
+        activity.runOnUiThread(() -> {
             try {
                 TvDialog.show(activity,
                         I18n.text("microg.error.title"),
@@ -283,50 +247,31 @@ public final class GmsCoreSupportPatch {
         void update(int percent);
     }
 
-    private static boolean isFallbackApkName(String name) {
-        if (name == null || !name.startsWith(FALLBACK_PREFIX) || !name.endsWith(FALLBACK_SUFFIX)) {
-            return false;
-        }
-        int start = FALLBACK_PREFIX.length();
-        int end = name.length() - FALLBACK_SUFFIX.length();
-        if (start >= end) return false;
-        for (int i = start; i < end; i++) {
-            char c = name.charAt(i);
-            if ((c < '0' || c > '9') && c != '.') {
-                return false;
-            }
-        }
-        return true;
-    }
-
     /** Returns {fileName, downloadUrl} of the APK that fits this device. */
     private static String[] findAsset() throws Exception {
         JSONObject release = new JSONObject(readText(RELEASES_API));
         JSONArray assets = release.getJSONArray("assets");
         // Preferred: the split APK for the device's ABI, with launcher icon. Fallback: universal.
-        String[] abis = Build.SUPPORTED_ABIS;
-        if (abis != null) {
-            for (String abi : abis) {
-                String suffix = "-icon-" + abi + ".apk";
-                for (int i = 0; i < assets.length(); i++) {
-                    JSONObject a = assets.getJSONObject(i);
-                    String name = a.getString("name");
-                    if (name.endsWith(suffix)) {
-                        return new String[]{name, a.getString("browser_download_url")};
-                    }
+        for (String abi : Build.SUPPORTED_ABIS) {
+            for (int i = 0; i < assets.length(); i++) {
+                JSONObject a = assets.getJSONObject(i);
+                String name = a.getString("name");
+                if (name.endsWith("-icon-" + abi + ".apk")) {
+                    return new String[]{name, a.getString("browser_download_url")};
                 }
             }
         }
         for (int i = 0; i < assets.length(); i++) {
             JSONObject a = assets.getJSONObject(i);
             String name = a.getString("name");
-            if (isFallbackApkName(name)) {
+            if (name.matches("microg-[0-9.]+\\.apk")) {
                 return new String[]{name, a.getString("browser_download_url")};
             }
         }
-        String primaryAbi = (abis != null && abis.length > 0) ? abis[0] : "unknown";
-        throw new IllegalStateException(I18n.text("microg.noApk", "abi", primaryAbi));
+        throw new IllegalStateException(I18n.text("microg.noApk", "abi", Build.SUPPORTED_ABIS[0]));
     }
+
+    private static SSLSocketFactory platformSocketFactory;
 
     /**
      * YouTube registers its own SSLContext provider first, and it refuses connections until
@@ -334,31 +279,25 @@ public final class GmsCoreSupportPatch {
      * stack"). Without MicroG-RE that never happens, so use Android's own TLS provider.
      */
     static SSLSocketFactory platformSocketFactory() throws Exception {
-        SSLSocketFactory current = platformSocketFactory;
-        if (current != null) return current;
-        synchronized (TLS_LOCK) {
-            current = platformSocketFactory;
-            if (current != null) return current;
-            Provider chosen = Security.getProvider("AndroidOpenSSL");
-            if (chosen == null || chosen.getService("SSLContext", "TLS") == null) {
-                chosen = null;
-                for (Provider p : Security.getProviders()) {
-                    String cls = p.getClass().getName();
-                    if (p.getService("SSLContext", "TLS") != null
-                            && (cls.contains("conscrypt") || cls.startsWith("com.android."))) {
-                        chosen = p;
-                        break;
-                    }
+        if (platformSocketFactory != null) return platformSocketFactory;
+        Provider chosen = Security.getProvider("AndroidOpenSSL");
+        if (chosen == null || chosen.getService("SSLContext", "TLS") == null) {
+            chosen = null;
+            for (Provider p : Security.getProviders()) {
+                String cls = p.getClass().getName();
+                if (p.getService("SSLContext", "TLS") != null
+                        && (cls.contains("conscrypt") || cls.startsWith("com.android."))) {
+                    chosen = p;
+                    break;
                 }
             }
-            if (chosen == null) throw new IllegalStateException(I18n.text("microg.noTls"));
-            SSLContext context = SSLContext.getInstance("TLS", chosen);
-            context.init(null, null, null);
-            current = context.getSocketFactory();
-            platformSocketFactory = current;
-            Log.i(TAG, "TLS provider for MicroG-RE download: " + chosen.getName());
-            return current;
         }
+        if (chosen == null) throw new IllegalStateException(I18n.text("microg.noTls"));
+        SSLContext context = SSLContext.getInstance("TLS", chosen);
+        context.init(null, null, null);
+        platformSocketFactory = context.getSocketFactory();
+        Log.i(TAG, "TLS provider for MicroG-RE download: " + chosen.getName());
+        return platformSocketFactory;
     }
 
     private static HttpURLConnection open(String url) throws Exception {
@@ -378,12 +317,11 @@ public final class GmsCoreSupportPatch {
     private static String readText(String url) throws Exception {
         HttpURLConnection c = open(url);
         try (InputStream in = c.getInputStream()) {
-            int contentLen = c.getContentLength();
-            ByteArrayOutputStream out = new ByteArrayOutputStream(contentLen > 0 ? contentLen : 8192);
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buf = new byte[8192];
             int n;
             while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-            return out.toString(StandardCharsets.UTF_8.name());
+            return out.toString("UTF-8");
         } finally {
             c.disconnect();
         }
@@ -391,9 +329,7 @@ public final class GmsCoreSupportPatch {
 
     /** Streams the APK straight into a PackageInstaller session and commits it. */
     private static void install(Activity activity, String url, Progress progress) throws Exception {
-        PackageManager pm = activity.getPackageManager();
-        if (pm == null) throw new IllegalStateException("PackageManager unavailable");
-        PackageInstaller installer = pm.getPackageInstaller();
+        PackageInstaller installer = activity.getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams params =
                 new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
         int sessionId = installer.createSession(params);
@@ -420,33 +356,28 @@ public final class GmsCoreSupportPatch {
                 c.disconnect();
             }
 
-            Context appContext = activity.getApplicationContext();
-            registerResultReceiver(appContext != null ? appContext : activity, activity);
+            registerResultReceiver(activity);
             Intent intent = new Intent(INSTALL_ACTION).setPackage(activity.getPackageName());
             int flags = PendingIntent.FLAG_UPDATE_CURRENT;
             if (Build.VERSION.SDK_INT >= 31) flags |= PendingIntent.FLAG_MUTABLE;
             PendingIntent pending = PendingIntent.getBroadcast(activity, sessionId, intent, flags);
             session.commit(pending.getIntentSender());
         } catch (Exception ex) {
-            try {
-                session.abandon();
-            } catch (Throwable ignored) {
-            }
+            session.abandon();
             throw ex;
         } finally {
-            try {
-                session.close();
-            } catch (Throwable ignored) {
-            }
+            session.close();
         }
     }
 
-    private static void registerResultReceiver(Context receiverContext, Activity activity) {
-        if (!receiverRegistered.compareAndSet(false, true)) return;
+    private static boolean receiverRegistered;
+
+    private static void registerResultReceiver(Activity activity) {
+        if (receiverRegistered) return;
+        receiverRegistered = true;
         BroadcastReceiver receiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
-                if (intent == null) return;
                 int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
                 Log.i(TAG, "MicroG-RE install status: " + status);
                 if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
@@ -468,16 +399,14 @@ public final class GmsCoreSupportPatch {
         };
         IntentFilter filter = new IntentFilter(INSTALL_ACTION);
         if (Build.VERSION.SDK_INT >= 33) {
-            receiverContext.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            activity.getApplicationContext().registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
         } else {
-            receiverContext.registerReceiver(receiver, filter);
+            activity.getApplicationContext().registerReceiver(receiver, filter);
         }
     }
 
     private static void showDone(Activity activity) {
-        if (!isActivityUsable(activity)) return;
-        MAIN_HANDLER.post(() -> {
-            if (!isActivityUsable(activity)) return;
+        activity.runOnUiThread(() -> {
             try {
                 TvDialog.show(activity,
                         I18n.text("microg.done.title"),
@@ -491,25 +420,20 @@ public final class GmsCoreSupportPatch {
         });
     }
 
-    /** Starts the app's launcher activity in a new task and finishes this task. */
+    /** Starts the app's launcher activity in a new task and ends this process. */
     static void restartApp(Activity activity) {
-        if (activity == null) return;
         try {
             PackageManager pm = activity.getPackageManager();
-            if (pm != null) {
-                Intent launch = pm.getLeanbackLaunchIntentForPackage(activity.getPackageName());
-                if (launch == null) launch = pm.getLaunchIntentForPackage(activity.getPackageName());
-                if (launch != null && launch.getComponent() != null) {
-                    Intent restart = Intent.makeRestartActivityTask(launch.getComponent());
-                    activity.startActivity(restart);
-                }
+            Intent launch = pm.getLeanbackLaunchIntentForPackage(activity.getPackageName());
+            if (launch == null) launch = pm.getLaunchIntentForPackage(activity.getPackageName());
+            if (launch != null && launch.getComponent() != null) {
+                Intent restart = Intent.makeRestartActivityTask(launch.getComponent());
+                activity.startActivity(restart);
             }
         } catch (Exception ex) {
             Log.e(TAG, "restart failed", ex);
         }
-        try {
-            activity.finishAffinity();
-        } catch (Throwable ignored) {
-        }
+        activity.finishAffinity();
+        Runtime.getRuntime().exit(0);
     }
 }

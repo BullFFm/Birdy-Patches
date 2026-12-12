@@ -23,14 +23,11 @@ public final class SpoofDevicePatch {
 
     public static void setEnvironment() {
         try {
-            String raw = getPatchedValues();
-            if (raw != null && !raw.isEmpty()) {
-                String[] values = raw.split("\\|", -1);
-                for (int i = 0; i < VARIABLES.length && i < values.length; i++) {
-                    if (!values[i].isEmpty()) Os.setenv(VARIABLES[i], values[i], true);
-                }
+            String[] values = getPatchedValues().split("\\|", -1);
+            for (int i = 0; i < VARIABLES.length && i < values.length; i++) {
+                if (!values[i].isEmpty()) Os.setenv(VARIABLES[i], values[i], true);
             }
-            Log.i(TvScripts.TAG, "spoof device: " + (raw != null ? raw : ""));
+            Log.i(TvScripts.TAG, "spoof device: " + getPatchedValues());
         } catch (Throwable t) {
             Log.w(TvScripts.TAG, "spoof device failed", t);
         }

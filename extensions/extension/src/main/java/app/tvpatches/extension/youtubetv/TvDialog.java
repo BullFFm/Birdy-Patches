@@ -7,7 +7,6 @@ import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
-import android.os.Build;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -36,24 +35,10 @@ final class TvDialog {
     private static final int BUTTON_FOCUSED = 0xFFF1F1F1;
     private static final int BUTTON_TEXT_FOCUSED = 0xFF0F0F0F;
 
-    private static final Typeface REGULAR_TYPEFACE = createTypeface("sans-serif", Typeface.DEFAULT);
-    private static final Typeface MEDIUM_TYPEFACE = createTypeface("sans-serif-medium", Typeface.DEFAULT_BOLD);
-
     final Dialog dialog;
     final TextView title;
     final TextView message;
     private final float u;
-    private final float pillCornerRadius;
-    private final int textDirection;
-
-    private static Typeface createTypeface(String familyName, Typeface fallback) {
-        try {
-            Typeface tf = Typeface.create(familyName, Typeface.NORMAL);
-            return tf != null ? tf : fallback;
-        } catch (Throwable ignored) {
-            return fallback;
-        }
-    }
 
     private TvDialog(Activity activity, String titleText, String messageText, View extra,
                      String[] buttons, boolean cancelable, OnButton onButton) {
@@ -61,17 +46,12 @@ final class TvDialog {
         int screenWidth = Math.max(activity.getResources().getDisplayMetrics().widthPixels,
                 activity.getResources().getDisplayMetrics().heightPixels);
         u = screenWidth / 1280f;
-        pillCornerRadius = px(32);
-
-        boolean rtl = I18n.isRtl();
-        int layoutDirection = rtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR;
-        textDirection = rtl ? View.TEXT_DIRECTION_RTL : View.TEXT_DIRECTION_LTR;
 
         dialog = new Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar_Fullscreen);
         dialog.setCancelable(cancelable);
 
         FrameLayout root = new FrameLayout(activity);
-        root.setLayoutDirection(layoutDirection);
+        root.setLayoutDirection(I18n.isRtl() ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         root.setBackgroundColor(0x99000000);
 
         LinearLayout panel = new LinearLayout(activity);
@@ -80,17 +60,16 @@ final class TvDialog {
         bg.setColor(PANEL);
         bg.setCornerRadius(px(24));
         panel.setBackground(bg);
-        int pad = px(24);
-        panel.setPadding(pad, pad, pad, pad);
+        panel.setPadding(px(24), px(24), px(24), px(24));
         FrameLayout.LayoutParams panelParams =
                 new FrameLayout.LayoutParams(px(456), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END);
-        panelParams.setMargins(pad, pad, pad, pad);
+        panelParams.setMargins(px(24), px(24), px(24), px(24));
         root.addView(panel, panelParams);
 
-        title = text(activity, titleText, 22, TEXT, MEDIUM_TYPEFACE);
+        title = text(activity, titleText, 22, TEXT, Typeface.create("sans-serif-medium", Typeface.NORMAL));
         panel.addView(title);
 
-        message = text(activity, messageText, 18, TEXT_SECONDARY, REGULAR_TYPEFACE);
+        message = text(activity, messageText, 18, TEXT_SECONDARY, Typeface.create("sans-serif", Typeface.NORMAL));
         message.setLineSpacing(px(4), 1f);
         LinearLayout.LayoutParams messageParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -108,19 +87,16 @@ final class TvDialog {
         panel.addView(new View(activity), new LinearLayout.LayoutParams(0, 0, 1f));
 
         TextView first = null;
-        int buttonHeight = px(64);
-        int buttonGap = px(16);
-        String[] safeButtons = buttons != null ? buttons : new String[0];
-        for (int i = 0; i < safeButtons.length; i++) {
+        for (int i = 0; i < buttons.length; i++) {
             final int index = i;
-            TextView button = button(activity, safeButtons[i]);
+            TextView button = button(activity, buttons[i]);
             button.setOnClickListener(v -> {
                 dialog.dismiss();
                 if (onButton != null) onButton.onClick(index);
             });
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, buttonHeight);
-            if (i > 0) params.topMargin = buttonGap;
+                    ViewGroup.LayoutParams.MATCH_PARENT, px(64));
+            if (i > 0) params.topMargin = px(16);
             panel.addView(button, params);
             if (first == null) first = button;
         }
@@ -131,13 +107,12 @@ final class TvDialog {
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
         }
-        if (cancelable && onButton != null && safeButtons.length > 0) {
-            final int lastIndex = safeButtons.length - 1;
+        if (cancelable && onButton != null) {
             // Back = the last button ("Ahora no", "Cerrar").
-            dialog.setOnCancelListener(d -> onButton.onClick(lastIndex));
+            dialog.setOnCancelListener(d -> onButton.onClick(buttons.length - 1));
         }
         dialog.setOnKeyListener((d, keyCode, event) ->
-                !cancelable && keyCode == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_DOWN);
+                !cancelable && keyCode == KeyEvent.KEYCODE_BACK);
         if (first != null) {
             final TextView focus = first;
             dialog.setOnShowListener(d -> focus.requestFocus());
@@ -146,14 +121,8 @@ final class TvDialog {
 
     static TvDialog show(Activity activity, String title, String message, View extra,
                          String[] buttons, boolean cancelable, OnButton onButton) {
-        if (activity == null || activity.isFinishing()) return null;
-        if (Build.VERSION.SDK_INT >= 17 && activity.isDestroyed()) return null;
         TvDialog d = new TvDialog(activity, title, message, extra, buttons, cancelable, onButton);
-        try {
-            d.dialog.show();
-        } catch (Throwable ignored) {
-            return null;
-        }
+        d.dialog.show();
         return d;
     }
 
@@ -171,7 +140,7 @@ final class TvDialog {
     private TextView text(Activity activity, String value, float size, int color, Typeface face) {
         TextView view = new TextView(activity);
         view.setText(value);
-        view.setTextDirection(textDirection);
+        view.setTextDirection(I18n.isRtl() ? View.TEXT_DIRECTION_RTL : View.TEXT_DIRECTION_LTR);
         view.setGravity(Gravity.START);
         view.setTextColor(color);
         view.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(size));
@@ -180,7 +149,7 @@ final class TvDialog {
     }
 
     private TextView button(Activity activity, String label) {
-        TextView view = text(activity, label, 18, TEXT, MEDIUM_TYPEFACE);
+        TextView view = text(activity, label, 18, TEXT, Typeface.create("sans-serif-medium", Typeface.NORMAL));
         view.setGravity(Gravity.CENTER);
         view.setFocusable(true);
         view.setFocusableInTouchMode(true);
@@ -198,7 +167,7 @@ final class TvDialog {
     private GradientDrawable pill(int color) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(color);
-        d.setCornerRadius(pillCornerRadius);
+        d.setCornerRadius(px(32));
         return d;
     }
 }
