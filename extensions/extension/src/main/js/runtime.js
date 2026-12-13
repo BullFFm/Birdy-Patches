@@ -290,9 +290,10 @@
     }
 
     function injectSettingsCategory(response) {
-        var items = response.items;
-        if (Array.isArray(items)) adjustYouTubeCategories(items);
-        if (!registry || !settings.length || !Array.isArray(items)) return;
+        var items = response && response.items;
+        if (!Array.isArray(items) || items.length === 0) return;
+        adjustYouTubeCategories(items);
+        if (!registry || !settings.length) return;
         var isSettings = false;
         for (var i = 0; i < items.length; i++) {
             var category = items[i] && items[i].settingCategoryCollectionRenderer;
@@ -438,8 +439,8 @@
             var rule = definition.treeFilter;
             if (!rule || !feature.enabled()) continue;
             try {
-                if (definition.beforeTree) definition.beforeTree(response);
                 if ((!rule.eligible || rule.eligible(response)) && youtv.mentions(text, rule.markers)) {
+                    if (definition.beforeTree) definition.beforeTree(response);
                     active.push({ rule: rule, removed: 0 });
                 }
             } catch (e) { report(feature.id + ": prepare failed: " + e); }
@@ -465,10 +466,11 @@
         typeof window.performance.now === "function" ? emptyPerformance() : null;
     function clock() { return window.performance.now(); }
     JSON.parse = function () {
-        var started = profiling ? clock() : 0;
+        var prof = profiling;
+        var started = prof ? clock() : 0;
         var result = parse.apply(this, arguments);
         if (!result || typeof result !== "object") return result;
-        var parsedAt = profiling ? clock() : 0;
+        var parsedAt = prof ? clock() : 0;
         // The raw text is passed on so features can skip responses without their markers
         // (youtv.mentions): searching the text is much cheaper than walking the parsed tree.
         var text = typeof arguments[0] === "string" ? arguments[0] : "";
@@ -478,9 +480,11 @@
             report("settings: inject failed: " + e);
         }
         var treeDone = false;
-        for (var i = 0; i < features.length; i++) {
+        var fLen = features.length;
+        for (var i = 0; i < fLen; i++) {
             var feature = features[i];
-            if (feature.definition.treeFilter) {
+            var def = feature.definition;
+            if (def.treeFilter) {
                 if (!treeDone && feature.enabled()) {
                     treeDone = true;
                     try { filterResponseTree(result, text); }
@@ -488,29 +492,65 @@
                 }
                 continue;
             }
-            if (typeof feature.definition.onResponse !== "function" || !feature.enabled()) continue;
-            var featureStart = profiling ? clock() : 0;
+            if (typeof def.onResponse !== "function" || !feature.enabled()) continue;
+            var featureStart = prof ? clock() : 0;
             try {
-                feature.definition.onResponse(result, feature.settings, text);
+                def.onResponse(result, feature.settings, text);
             } catch (e) {
                 report(feature.id + ": failed: " + e);
             }
-            if (profiling) {
-                var own = profiling.features[feature.id] || { calls: 0, ms: 0, maxMs: 0 };
+            if (prof) {
+                var own = prof.features[feature.id] || { calls: 0, ms: 0, maxMs: 0 };
                 var elapsed = clock() - featureStart;
                 own.calls++; own.ms += elapsed; own.maxMs = Math.max(own.maxMs, elapsed);
-                profiling.features[feature.id] = own;
+                prof.features[feature.id] = own;
             }
         }
-        if (profiling) {
+        if (prof) {
             var scriptsMs = clock() - parsedAt;
-            profiling.responses++; profiling.chars += text.length;
-            profiling.parseMs += parsedAt - started;
-            profiling.scriptsMs += scriptsMs;
-            profiling.maxScriptsMs = Math.max(profiling.maxScriptsMs, scriptsMs);
+            prof.responses++; prof.chars += text.length;
+            prof.parseMs += parsedAt - started;
+            prof.scriptsMs += scriptsMs;
+            prof.maxScriptsMs = Math.max(prof.maxScriptsMs, scriptsMs);
         }
         return result;
     };
+
+    var mentionsRegexCache = typeof WeakMap === "function" ? new WeakMap() : null;
+
+    function escapeRegExp(str) {
+        return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    }
+
+    function getMarkersRegex(markers) {
+        if (!mentionsRegexCache || !markers || typeof markers !== "object") return null;
+        var cached = mentionsRegexCache.get(markers);
+        if (cached !== undefined) return cached;
+        var parts = [];
+        for (var i = 0; i < markers.length; i++) {
+            var m = markers[i];
+            if (typeof m === "string" && m.length > 0) {
+                parts.push(escapeRegExp(m));
+            }
+        }
+        var re = parts.length > 0 ? new RegExp(parts.join("|")) : null;
+        mentionsRegexCache.set(markers, re);
+        return re;
+    }
+
+    function mentions(text, markers) {
+        if (!text) return true;
+        if (!markers || !markers.length) return false;
+        var re = getMarkersRegex(markers);
+        if (re !== null) {
+            return re.test(text);
+        }
+        for (var i = 0; i < markers.length; i++) {
+            var m = markers[i];
+            if (m && text.indexOf(m) !== -1) return true;
+        }
+        return false;
+    }
 
     window.youtv = {
         report: report,
@@ -521,13 +561,7 @@
         request: request,
         translate: translate,
         // true if the response text contains any of the markers (or the text is unknown).
-        mentions: function (text, markers) {
-            if (!text) return true;
-            for (var i = 0; i < markers.length; i++) {
-                if (text.indexOf(markers[i]) !== -1) return true;
-            }
-            return false;
-        },
+        mentions: mentions,
         setIcons: setIcons,
         deliver: deliver,
         performanceSnapshot: function () {

@@ -39,9 +39,10 @@
 
     function isPromo(item) {
         if (!item || typeof item !== "object" || Array.isArray(item)) return false;
-        if (promoKey(item)) return true;
-        var popup = item.openPopupAction && item.openPopupAction.popup;
-        return !!promoKey(popup);
+        if (promoKey(item) !== null) return true;
+        var act = item.openPopupAction;
+        var popup = act && typeof act === "object" ? act.popup : null;
+        return popup !== null && typeof popup === "object" && promoKey(popup) !== null;
     }
 
     youtv.feature({

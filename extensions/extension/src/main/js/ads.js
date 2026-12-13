@@ -24,6 +24,8 @@
         "productCarouselRenderer", "merchandiseShelfRenderer", "sponsoredProductRenderer",
         "adLayoutLoggingData", "adSlotLoggingData"];
 
+    var AD_ITEM_KEY_SET = typeof Set === "function" ? new Set(AD_ITEM_KEYS) : null;
+
     var qrAdStyleEl = null;
     var lastQrAdCssState = null;
     function syncQrAdCss(enabled) {
@@ -84,13 +86,27 @@
         return hit;
     }
 
-    function isAdItem(item) {
-        if (!item || typeof item !== "object" || Array.isArray(item)) return false;
-        if (item.isAd === true) return true;
-        for (var i = 0; i < AD_ITEM_KEYS.length; i++) {
-            if (Object.prototype.hasOwnProperty.call(item, AD_ITEM_KEYS[i])) return true;
+    function hasOwnAdItemKey(item) {
+        if (AD_ITEM_KEY_SET && typeof Object.keys === "function") {
+            var keys = Object.keys(item);
+            for (var i = 0; i < keys.length; i++) {
+                if (AD_ITEM_KEY_SET.has(keys[i])) return true;
+            }
+            return false;
         }
-        var ep = (item.command && item.command.reelWatchEndpoint) || item.reelWatchEndpoint;
+        for (var j = 0; j < AD_ITEM_KEYS.length; j++) {
+            if (Object.prototype.hasOwnProperty.call(item, AD_ITEM_KEYS[j])) return true;
+        }
+        return false;
+    }
+
+    function isAdItem(item) {
+        if (!item || typeof item !== "object") return false;
+        if (item.isAd === true) return true;
+        if (Array.isArray(item)) return false;
+        if (hasOwnAdItemKey(item)) return true;
+        var cmd = item.command;
+        var ep = (cmd && cmd.reelWatchEndpoint) || item.reelWatchEndpoint;
         if (ep && (ep.adParams || ep.adBreakParams || ep.adPlaybackContext || ep.adClientParams)) return true;
         var overlay = item.reelPlayerOverlayRenderer;
         if (overlay && (overlay.style === "REEL_PLAYER_OVERLAY_STYLE_AD" || overlay.adRenderer || overlay.adInfo || overlay.adBadgeRenderer)) return true;
@@ -191,7 +207,7 @@
         }
 
         var QR_URL_RE = /qr[_-]?code|qrcode|chart\.googleapis|shopping|pause[_-]?ad|companion[_-]?ad/i;
-        var QR_TEXT_RE = /\u2197|\bscan\b|\bqr\b/i;
+        var QR_TEXT_RE = /↗|scan|qr/i;
 
         function hideWatchQrCards() {
             try {
@@ -268,13 +284,13 @@
             } else if (/watch/i.test(String(location.hash || ""))) {
                 hideWatchQrCards();
             }
-            if (Date.now() - lastSkipAt < 1200) return;
+            var now = Date.now();
+            if (now - lastSkipAt < 1200) return;
             var overlay = document.querySelector
                 ? document.querySelector("ytlr-reel-player-overlay-renderer, ytlr-shorts-player-overlay-renderer, ytlr-reel-video-renderer, ytlr-shorts-page, [class*='reel-player-overlay']")
                 : null;
-            if (!overlay) return;
-            if (!hasShortsAdBadge(overlay)) return;
-            lastSkipAt = Date.now();
+            if (!overlay || !hasShortsAdBadge(overlay)) return;
+            lastSkipAt = now;
             youtv.report("ads: skipping active Shorts ad");
             fireDownKey();
             var video = document.querySelector("video");

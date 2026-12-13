@@ -29,18 +29,22 @@
     var HEADING_RE = /who'?s\s+watching|qui[eé]n\s+est[aá]\s+viendo|qui\s+regarde|من\s+يشاهد|choose\s+an?\s+account|select\s+an?\s+account/i;
     var IGNORE_TILE_RE = /^(add\s+account|use\s+signed\s+out|sign\s+in|guest|kids|youtube\s+kids|remove|delete|settings|manage|añadir\s+cuenta|usar\s+sin\s+cuenta|invitado|ajouter\s+un\s+compte|utiliser\s+sans\s+compte|إضافة\s+حساب|الاستخدام\s+بدون\s+تسجيل|ضيف)$/i;
 
+    var cachedSavedAccount = null;
     function getSavedAccount() {
+        if (cachedSavedAccount !== null) return cachedSavedAccount;
         try {
-            return localStorage.getItem(LAST_ACCOUNT_KEY) || "";
+            cachedSavedAccount = localStorage.getItem(LAST_ACCOUNT_KEY) || "";
         } catch (e) {
-            return "";
+            cachedSavedAccount = "";
         }
+        return cachedSavedAccount;
     }
 
     function saveAccount(name) {
         if (!name) return;
         var clean = String(name).replace(/\s+/g, " ").trim();
         if (!clean || clean.length > 80 || IGNORE_TILE_RE.test(clean)) return;
+        cachedSavedAccount = clean;
         try {
             localStorage.setItem(LAST_ACCOUNT_KEY, clean);
         } catch (e) {}
@@ -186,13 +190,13 @@
             if (code !== 13 && code !== 23 && code !== 66) return;
             if (!isWhoIsWatchingScreen()) return;
             var active = document.activeElement;
-            var foc = document.querySelector(".focused, [focused]");
+            var foc = (!active || active === document.body) ? document.querySelector(".focused, [focused]") : null;
             var label = extractTileLabel(active) || extractTileLabel(foc);
             if (label) saveAccount(label);
         }, true);
         document.addEventListener("click", function (e) {
-            if (!isWhoIsWatchingScreen()) return;
-            var btn = e.target && e.target.closest ? e.target.closest("ytlr-button, ytlr-button-renderer, [role='button']") : e.target;
+            if (!e || !e.target || !isWhoIsWatchingScreen()) return;
+            var btn = e.target.closest ? e.target.closest("ytlr-button, ytlr-button-renderer, [role='button']") : e.target;
             var label = extractTileLabel(btn);
             if (label) saveAccount(label);
         }, true);

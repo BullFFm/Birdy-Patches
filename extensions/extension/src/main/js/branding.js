@@ -75,26 +75,39 @@
     function now() {
         return window.performance && typeof performance.now === "function" ? performance.now() : Date.now();
     }
+    var seenRuleCount = 0;
     function collectRule(rule) {
-        if (!rule.style || !rule.selectorText) return;
-        var css = rule.style.cssText;
+        var style = rule.style;
+        var sel = rule.selectorText;
+        if (!style || !sel) return;
+        var css = style.cssText;
         RED.lastIndex = 0;
-        if (!RED.test(css) || seenRules[rule.selectorText + css]) return;
-        seenRules[rule.selectorText + css] = true;
-        var decls = [];
-        for (var j = 0; j < rule.style.length; j++) {
-            var prop = rule.style[j];
-            var value = rule.style.getPropertyValue(prop);
-            RED.lastIndex = 0;
-            if (!RED.test(value)) continue;
-            decls.push(prop + ": " + redAccent(value) + " !important");
+        if (!RED.test(css)) return;
+        var sig = sel + css;
+        if (seenRules[sig]) return;
+        if (seenRuleCount >= 2048) {
+            seenRules = {};
+            seenRuleCount = 0;
         }
-        if (decls.length) accentRules.push(rule.selectorText + " { " + decls.join("; ") + " }");
+        seenRules[sig] = true;
+        seenRuleCount++;
+        var decls = [];
+        var len = style.length;
+        for (var j = 0; j < len; j++) {
+            var prop = style[j];
+            var value = style.getPropertyValue(prop);
+            RED.lastIndex = 0;
+            if (RED.test(value)) {
+                decls.push(prop + ": " + redAccent(value) + " !important");
+            }
+        }
+        if (decls.length) accentRules.push(sel + " { " + decls.join("; ") + " }");
     }
     function scanSlice() {
         var started = now();
         var count = 0;
-        while (pendingRules.length && count < 64 && (count === 0 || now() - started < 4)) {
+        while (pendingRules.length && count < 64) {
+            if (count > 0 && (now() - started) >= 4) break;
             var frame = pendingRules[pendingRules.length - 1];
             try {
                 if (frame.index >= frame.rules.length) { pendingRules.pop(); continue; }
