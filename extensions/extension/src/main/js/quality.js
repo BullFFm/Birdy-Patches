@@ -1289,8 +1289,8 @@
         if (typeof document === "undefined") return;
         if (isSettingsHubActive()) return;
 
-        var player = sharedPlayer(shared);
-        var isShort = sharedIsShort(shared, player);
+        var player = findPlayer();
+        var isShort = isCurrentShort(player);
         if (!getBoolSetting(isShort ? SHORTS_CUSTOM_SPEED_KEY : VIDEO_CUSTOM_SPEED_KEY, true)) return;
 
         // Hide any default YouTube TV speed dialog or settings panel underneath (NEVER hide our own drawer)

@@ -185,7 +185,7 @@
             " position: fixed; right: 4.5rem; bottom: 9.5rem; z-index: 2147483647;" +
             " display: inline-flex; align-items: center; justify-content: center;" +
             " padding: 0.7rem 1.6rem; border-radius: 9999px;" +
-            " background: rgba(15, 15, 15, 0.62); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);" +
+            " background: rgba(15, 15, 15, 0.84);" +  // no backdrop blur: it forces a re-blur of the playing video every frame
             " border: 1px solid rgba(255, 255, 255, 0.18); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);" +
             " color: #ffffff; font: 500 1.4rem Roboto, 'YouTube Sans', Arial, sans-serif;" +
             " opacity: 0; transform: translateY(0.8rem); transition: opacity 250ms ease, transform 250ms ease;" +

@@ -107,9 +107,8 @@
                 toastEl.style.justifyContent = "center";
                 toastEl.style.padding = "0.7rem 1.6rem";
                 toastEl.style.borderRadius = "9999px";
-                toastEl.style.background = "rgba(15, 15, 15, 0.62)";
-                toastEl.style.backdropFilter = "blur(10px)";
-                toastEl.style.webkitBackdropFilter = "blur(10px)";
+                // No backdrop blur: it makes the GPU re-blur the playing video on every frame.
+                toastEl.style.background = "rgba(15, 15, 15, 0.84)";
                 toastEl.style.border = "1px solid rgba(255, 255, 255, 0.18)";
                 toastEl.style.color = "#ffffff";
                 toastEl.style.font = "500 1.4rem Roboto, 'YouTube Sans', Arial, sans-serif";
@@ -756,6 +755,16 @@
     }
 
     // ---- Custom Quick Actions Pill Bar ([Search] [Home]) above suggested videos --
+    // Runs fn once, `delay` ms after the first call; calls made while it is pending are absorbed.
+    // Key handlers use it so holding a D-pad key does not pile up one timer per repeat.
+    function coalesce(fn, delay) {
+        var pending = 0;
+        return function () {
+            if (pending) return;
+            pending = setTimeout(function () { pending = 0; fn(); }, delay);
+        };
+    }
+
     var quickNavEl = null;
     var quickNavBtns = [];
     var quickNavFocused = false;
@@ -1089,14 +1098,43 @@
         quickNavRafId = requestAnimationFrame(step);
     }
 
+    // This runs every animation frame for ~0.4 s after each key press, so the work that does not
+    // change from frame to frame is cached: the pivot element (until it leaves the document), the
+    // "an overlay/dialog is open" test (100 ms) and the opacity of the pivot's ancestors (50 ms).
+    var QUICK_NAV_BLOCKED_SELECTOR = ".birdy-yt-screen.show, #birdytv-settings-hub, #birdy-dim-drawer-backdrop, " +
+        "#birdy-queue-drawer-backdrop, #birdy-custom-speed-drawer, ytlr-overlay-panel, ytlr-dialog-renderer, [role='dialog']";
+    var quickNavPivot = null;
+    var quickNavPivotAt = 0;
+    var quickNavBlockedAt = 0;
+    var quickNavBlocked = false;
+    var quickNavOpacityAt = 0;
+    var quickNavOpacity = 1;
+
+    function currentPivotElement() {
+        var at = Date.now();
+        // Re-looked-up at least every 400 ms in case the app swapped the element without removing it.
+        if (quickNavPivot && quickNavPivot.isConnected === true && at - quickNavPivotAt < 400 && at >= quickNavPivotAt) {
+            return quickNavPivot;
+        }
+        quickNavPivot = document.querySelector("ytlr-pivot");
+        quickNavPivotAt = at;
+        quickNavOpacityAt = 0;
+        return quickNavPivot;
+    }
+
     function positionQuickNavBar() {
         if (!quickNavEl || typeof document === "undefined") return;
-        var pivot = document.querySelector("ytlr-pivot");
+        var pivot = currentPivotElement();
         if (!pivot || !pivot.getBoundingClientRect) {
             if (quickNavEl.style.visibility !== "hidden") quickNavEl.style.visibility = "hidden";
             return;
         }
-        var blocked = !!document.querySelector(".birdy-yt-screen.show, #birdytv-settings-hub, #birdy-dim-drawer-backdrop, #birdy-queue-drawer-backdrop, #birdy-custom-speed-drawer, ytlr-overlay-panel, ytlr-dialog-renderer, [role='dialog']");
+        var frameAt = Date.now();
+        if (frameAt - quickNavBlockedAt >= 100 || frameAt < quickNavBlockedAt) {
+            quickNavBlockedAt = frameAt;
+            quickNavBlocked = !!document.querySelector(QUICK_NAV_BLOCKED_SELECTOR);
+        }
+        var blocked = quickNavBlocked;
         if (blocked) {
             quickNavFocused = false;
             if (quickNavEl.style.visibility !== "hidden") quickNavEl.style.visibility = "hidden";
@@ -1106,7 +1144,9 @@
         var vh = window.innerHeight || 1080;
         var r = pivot.getBoundingClientRect();
         var op = 1;
-        if (typeof window.getComputedStyle === "function") {
+        if (frameAt - quickNavOpacityAt < 50 && frameAt >= quickNavOpacityAt) {
+            op = quickNavOpacity;
+        } else if (typeof window.getComputedStyle === "function") {
             var cur = pivot;
             var hops = 0;
             while (cur && cur !== document.documentElement && hops < 6) {
@@ -1118,6 +1158,8 @@
                 cur = cur.parentElement;
                 hops++;
             }
+            quickNavOpacity = op;
+            quickNavOpacityAt = frameAt;
         }
         var topY = Math.round(r.top + 12);
         var onScreen = op >= 0.05 && r.width > 40 && r.height > 40 && topY < vh - 10 && (topY + 72) > 0 && r.left < vw - 10;
@@ -1391,13 +1433,16 @@
     if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
         window.addEventListener("focusin", syncPlayerButtonStates, true);
         window.addEventListener("focusout", syncPlayerButtonStates, true);
+        var syncButtonsSoon = coalesce(syncPlayerButtonStates, 30);
+        var syncDimMenuSoon = coalesce(syncDimInsideSettingsMenu, 120);
+        var syncQuickNavSoon = coalesce(syncQuickNavBar, 80);
         window.addEventListener("keydown", function (ev) {
             var kc = ev && (ev.keyCode || ev.which);
             if (kc === 37 || kc === 39) lastHorizontalArrow = kc;
-            setTimeout(syncPlayerButtonStates, 30);
-            setTimeout(syncDimInsideSettingsMenu, 120);
+            syncButtonsSoon();
+            syncDimMenuSoon();
             kickQuickNavTracking(420);
-            setTimeout(syncQuickNavBar, 80);
+            syncQuickNavSoon();
         }, true);
     }
 
@@ -2308,8 +2353,10 @@
             syncBirdyClock(true);
             window.__birdyClockTimer = setInterval(function () { syncBirdyClock(false); }, 350);
             if (typeof window.addEventListener === "function") {
-                window.addEventListener("hashchange", function () { setTimeout(function () { syncBirdyClock(false); }, 120); });
-                window.addEventListener("keydown", function () { setTimeout(function () { syncBirdyClock(false); }, 90); }, true);
+                var clockAfterHash = coalesce(function () { syncBirdyClock(false); }, 120);
+                var clockAfterKey = coalesce(function () { syncBirdyClock(false); }, 90);
+                window.addEventListener("hashchange", clockAfterHash);
+                window.addEventListener("keydown", clockAfterKey, true);
             }
         }
     }
