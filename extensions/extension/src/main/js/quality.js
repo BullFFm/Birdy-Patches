@@ -161,7 +161,7 @@
     function isOriginalAudioTrackObj(at) {
         if (!at || typeof at !== "object") return false;
         if (typeof at.id === "string" && /\.4$/.test(at.id)) return true;
-        if (typeof at.displayName === "string" && /original|الأصل|orig/i.test(at.displayName)) return true;
+        if (typeof at.displayName === "string" && /оригинал|original|orig|الأصل/i.test(at.displayName)) return true;
         return false;
     }
 
@@ -222,7 +222,7 @@
                     var at = formats[i] && formats[i].audioTrack;
                     if (!at || !at.id) continue;
                     var dn = String(at.displayName || "").toLowerCase();
-                    if (dn.indexOf("original") !== -1) {
+                    if (dn.indexOf("оригинал") !== -1 || dn.indexOf("original") !== -1) {
                         return String(at.id).split(".")[0];
                     }
                     if (!fallbackId && at.audioIsDefault) {
@@ -914,7 +914,7 @@
                 var t = tracks[i];
                 var id = (t && t.id) || "";
                 var name = (t && (t.name || t.displayName)) || "";
-                if (/\.4$/.test(id) || /original|الأصل|orig/i.test(name)) {
+                if (/\.4$/.test(id) || /оригинал|original|orig|الأصل/i.test(name)) {
                     orig = t;
                     break;
                 }
@@ -1161,9 +1161,9 @@
         if (!el || isSettingsHubActive()) return false;
         if (el.closest && el.closest(".birdy-yt-screen, #birdytv-settings-hub, .farotv-hub-screen, [class*='hub']")) return false;
         var t = (el.textContent || "").trim();
-        if (/Video speed/i.test(t)) return false;
-        return (/Speed|سرعة التشغيل|Velocidad/i.test(t) && /Normal|\d+(\.\d+)?x/i.test(t)) ||
-               /^(Speed|Playback speed|سرعة التشغيل|Velocidad)$/i.test(t);
+        if (/^(Скорость видео|Скорость воспроизведения|Video speed)/i.test(t)) return false;
+return /^(Скорость воспроизведения|Скорость|Playback speed|Speed|سرعة التشغيل|Velocidad)$/i.test(t) ||
+       (/Скорость|Speed|سرعة التشغيل|Velocidad/i.test(t) && /Обычная|Normal|\d+(\.\d+)?x/i.test(t));
     }
 
     function findSpeedHeading() {
@@ -1180,7 +1180,7 @@
                 if (head.children && head.children.length > 2) continue;
                 var ht = (head.textContent || "").trim();
                 // Strictly match dialog title "Video speed", NEVER "Playback speed"
-                if (/^(Video speed|سرعة التشغيل|Velocidad de reproducción)$/i.test(ht)) {
+                if (/^(Скорость воспроизведения|Скорость видео|Video speed|Velocidad de reproducción|سرعة التشغيل)$/i.test(ht)) {
                     var r = head.getBoundingClientRect();
                     var vw = window.innerWidth || 1920;
                     if (r && r.width > 20 && r.height > 0 && r.right > 20 && r.left < vw - 20) return head;
@@ -1250,20 +1250,21 @@
         var isShort = isCurrentShort(player);
         var defaultRate = parseFloat(getStringSetting(isShort ? SHORTS_SPEED_KEY : VIDEO_SPEED_KEY, "1")) || 1;
         var r = (rate !== undefined && rate !== null) ? rate : (currentVideoOverrideRate !== null ? currentVideoOverrideRate : defaultRate);
-        var label = (Math.abs(r - 1) < 0.01 ? "Normal" : (r + "x"));
+        var isRu = document.documentElement && document.documentElement.lang && document.documentElement.lang.indexOf("ru") === 0;
+        var label = (Math.abs(r - 1) < 0.01 ? (isRu ? "Обычная" : "Normal") : (r + "x"));
         var items = document.querySelectorAll("ytlr-button, ytlr-button-renderer, ytlr-menu-item-renderer, [role='menuitem'], [role='button']");
         for (var i = 0; i < items.length; i++) {
             var it = items[i];
             if (!it || (it.closest && it.closest("#birdy-custom-speed-drawer, .birdy-speed-drawer, #birdytv-settings-hub, #birdy-dim-drawer, ytlr-transport-controls"))) continue;
             var text = (it.textContent || "").trim();
             if (!text || text.length > 60) continue;
-            if (/(Speed|Vitesse|سرعة|Velocidad)/i.test(text) && !/Video speed/i.test(text)) {
+            if (/(Скорость|Speed|Vitesse|سرعة|Velocidad)/i.test(text) && !/Скорость видео|Скорость воспроизведения|Video speed/i.test(text)) {
                 var subs = it.querySelectorAll("ytlr-formatted-string, yt-formatted-string, span, div, p");
                 for (var s = 0; s < subs.length; s++) {
                     var el = subs[s];
                     if (el.children && el.children.length > 0) continue;
                     var st = (el.textContent || "").trim();
-                    if (/^[\•\·\s]*(Normal|Normale|عادي|\d+(\.\d+)?x)$/i.test(st)) {
+                    if (/^[\•\·\s]*(\d+(\.\d+)?x|Обычная|Normal|Normale|عادي)$/i.test(st)) {
                         if (el.textContent !== label) el.textContent = label;
                     }
                 }
@@ -1335,9 +1336,10 @@
         drawer.id = "birdy-custom-speed-drawer";
         drawer.className = "birdy-speed-drawer";
         drawer.setAttribute("data-birdy-drawer", "true");
+        var isRussian = document.documentElement && document.documentElement.lang && document.documentElement.lang.indexOf("ru") === 0;
         drawer.setAttribute("role", "dialog");
         drawer.setAttribute("aria-modal", "true");
-        drawer.setAttribute("aria-label", "Video speed");
+        drawer.setAttribute("aria-label", isRussian ? "Скорость воспроизведения" : "Video speed");
         drawer.setAttribute("tabindex", "-1");
         drawer.style.cssText =
             "position: fixed !important; " +
@@ -1359,7 +1361,7 @@
         title.className = "birdy-speed-drawer-title";
         var isArabic = document.documentElement && document.documentElement.lang && document.documentElement.lang.indexOf("ar") === 0;
         var isSpanish = document.documentElement && document.documentElement.lang && document.documentElement.lang.indexOf("es") === 0;
-        title.textContent = isArabic ? "سرعة التشغيل" : (isSpanish ? "Velocidad de reproducción" : "Video speed");
+        title.textContent = isRussian ? "Скорость воспроизведения" : (isArabic ? "سرعة التشغيل" : (isSpanish ? "Velocidad de reproducción" : "Video speed"));
         title.style.cssText =
             "font-size: 38px !important; " +
             "font-weight: 700 !important; " +
@@ -1427,7 +1429,7 @@
                 item.setAttribute("data-rate", String(rate));
 
                 var labelSpan = document.createElement("span");
-                labelSpan.textContent = (rate === 1 ? "Normal" : (rate + "x"));
+                labelSpan.textContent = (rate === 1 ? (isRussian ? "Обычная" : "Normal") : (rate + "x"));
 
                 var checkSvg = createCheckSvg(isSelected);
 
@@ -1556,7 +1558,7 @@
     }
 
     var lastAutoTranslateOpenAt = 0;
-    var AUTO_TRANSLATE_MENU_RE = /auto[\s-]*translat|traducci[oó]n\s+autom|traduire\s+autom|ترجمة\s+تلقائي/i;
+    var AUTO_TRANSLATE_MENU_RE = /автоперевод|перевести|auto[\s-]*translat|traducci[oó]n\s+autom|traduire\s+autom|ترجمة\s+تلقائي/i;
 
     function isAutoTranslateDialogOpen() {
         if (Date.now() - lastAutoTranslateOpenAt < 60000) return true;
@@ -1663,7 +1665,7 @@
     }
 
     var lastQualityMenuOpenAt = 0;
-    var QUALITY_MENU_RE = /^(Quality|Calidad|Qualit[eé]|الجودة)/i;
+    var QUALITY_MENU_RE = /^(Качество|Quality|Calidad|Qualit[eé]|الجودة)/i;
 
     function isQualityDialogOpen() {
         if (Date.now() - lastQualityMenuOpenAt < 60000) return true;
@@ -1681,7 +1683,7 @@
         if (!text) return null;
         var t = text.trim();
         if (!t || QUALITY_MENU_RE.test(t)) return null;
-        if (/^(Auto|Autom[aá]tic|Automatique|تلقائي)/i.test(t)) return "auto";
+        if (/^(Авто|Auto|Autom[aá]tic|Automatique|تلقائي)/i.test(t)) return "auto";
         var m = t.match(/\b(2160|1440|1080|720|480|360|240|144)p/i);
         if (!m) {
             if (/\b4K\b/i.test(t)) return "hd2160";

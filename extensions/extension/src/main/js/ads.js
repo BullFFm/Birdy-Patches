@@ -136,7 +136,7 @@
 
     // Fallback DOM skip for any Shorts ad that bypasses JSON filtering
     if (typeof document !== "undefined" && typeof setInterval === "function") {
-        var SPONSORED_RE = /^(Sponsored|Ad|Anuncio|Patrocinado|Реклама|Спонсор|إعلان|ممول|مُموَّل)$/i;
+        var SPONSORED_RE = /^(Реклама|Спонсор|Sponsored|Ad|Anuncio|Patrocinado|إعلان|ممول|مُموَّل)$/i;
         var lastSkipAt = 0;
 
         function hasShortsAdBadge(root) {
@@ -207,7 +207,7 @@
         }
 
         var QR_URL_RE = /qr[_-]?code|qrcode|chart\.googleapis|shopping|pause[_-]?ad|companion[_-]?ad/i;
-        var QR_TEXT_RE = /↗|\b(scan|qr)\b|сканир|отсканир|камер|перейти|подробнее|магазин|купить/i;
+        var QR_TEXT_RE = /↗|отсканир|сканир|камер|перейти|подробнее|магазин|купить|\b(scan|qr)\b/i;
 
         function hideWatchQrCards() {
             try {
