@@ -4,35 +4,15 @@
     var catalogs = window.__farotvTranslations || {};
     var listener = null;
     var lastLanguage = null;
-    var lastRawSetting = undefined;
-    var lastResolvedSettingLang = "";
-    var hasResolvedSettingLang = false;
-
-    var PLACEHOLDER_RE = /\{([A-Za-z0-9_]+)\}/g;
 
     function configuredLanguage() {
         // User preference in Birdy Settings overrides YouTube/system language
         try {
             var saved = localStorage.getItem("yt.leanback.default::YOUTV_LANGUAGE");
             if (saved !== null) {
-                if (saved === lastRawSetting && hasResolvedSettingLang) {
-                    if (lastResolvedSettingLang) return lastResolvedSettingLang;
-                } else {
-                    var resolved = "";
-                    try {
-                        var parsed = JSON.parse(saved);
-                        var l = (typeof parsed === "string" ? parsed : (parsed && parsed.data));
-                        if (l && l !== "auto") resolved = l;
-                    } catch (ignored) {}
-                    lastRawSetting = saved;
-                    lastResolvedSettingLang = resolved;
-                    hasResolvedSettingLang = true;
-                    if (resolved) return resolved;
-                }
-            } else if (lastRawSetting !== null) {
-                lastRawSetting = null;
-                lastResolvedSettingLang = "";
-                hasResolvedSettingLang = true;
+                var parsed = JSON.parse(saved);
+                var l = (typeof parsed === "string" ? parsed : (parsed && parsed.data));
+                if (l && l !== "auto") return l;
             }
         } catch (ignored) {}
 
@@ -40,13 +20,13 @@
         try {
             if (window.ytcfg && typeof window.ytcfg.get === "function") {
                 var hl = window.ytcfg.get("HL");
-                if (hl) return hl;
                 var context = window.ytcfg.get("INNERTUBE_CONTEXT");
+                if (hl) return hl;
                 if (context && context.client && context.client.hl) return context.client.hl;
             }
         } catch (ignored) {}
         var html = document.documentElement;
-        return (html && html.lang) || (typeof navigator !== "undefined" && navigator.language) || "en";
+        return (html && html.lang) || navigator.language || "en";
     }
 
     function locale() {
@@ -61,15 +41,12 @@
     }
 
     function t(key, values) {
-        var loc = locale();
-        var selected = catalogs[loc] || {};
+        var selected = catalogs[locale()] || {};
         var fallback = catalogs.en || {};
         var value = Object.prototype.hasOwnProperty.call(selected, key) ? selected[key] : fallback[key];
         if (typeof value !== "string") return key;
-        if (!values || value.indexOf("{") === -1) return value;
-        PLACEHOLDER_RE.lastIndex = 0;
-        return value.replace(PLACEHOLDER_RE, function (token, name) {
-            return Object.prototype.hasOwnProperty.call(values, name) ? String(values[name]) : token;
+        return value.replace(/\{([A-Za-z0-9_]+)\}/g, function (token, name) {
+            return values && Object.prototype.hasOwnProperty.call(values, name) ? String(values[name]) : token;
         });
     }
 
@@ -82,8 +59,6 @@
             try {
                 localStorage.setItem("yt.leanback.default::YOUTV_LANGUAGE", JSON.stringify(String(lang)));
             } catch (e) {}
-            lastRawSetting = undefined;
-            hasResolvedSettingLang = false;
             lastLanguage = null;
             locale();
         }

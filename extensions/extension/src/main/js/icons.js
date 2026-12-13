@@ -22,10 +22,8 @@
             ' L' + (x - 5) + ' ' + (y + 5) + '"' + STROKE + 'stroke="' + color + '" stroke-width="2.5"/>';
     }
     function slash(x1, y1, x2, y2) {
-        var dx = (x2 - x1) * 0.18;
-        var dy = (y2 - y1) * 0.18;
         return '<path d="M' + x1 + ' ' + y1 + ' L' + x2 + ' ' + y2 + '"' + STROKE + 'stroke="' + R + '" stroke-width="10"/>' +
-            '<path d="M' + x1 + ' ' + y1 + ' L' + (x1 + dx) + ' ' + (y1 + dy) + '"' + STROKE + 'stroke="' + Y + '" stroke-width="10"/>';
+            '<path d="M' + x1 + ' ' + y1 + ' L' + (x1 + (x2 - x1) * 0.18) + ' ' + (y1 + (y2 - y1) * 0.18) + '"' + STROKE + 'stroke="' + Y + '" stroke-width="10"/>';
     }
 
     var ICONS = {
@@ -84,29 +82,17 @@
         '<circle cx="72" cy="54" r="44.5" fill="#1b1b1b"/><circle cx="72" cy="54" r="43" fill="#000"/>' +
         eye(57, true) + eye(87, false);
 
-    var SVG_PREFIX = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 108">';
-    var CREATOR_SVG_PREFIX = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="21 3 102 102">';
-    var SVG_SUFFIX = '</svg>';
-    var DATA_SVG_PREFIX = "data:image/svg+xml,";
-    var RULE_SUFFIX = '" !important;' +
-        " background-size: contain !important; background-repeat: no-repeat !important;" +
-        " background-position: center !important; background-color: transparent !important; }";
-
-    function buildIconUrl(name) {
-        var prefix = name === "creator" ? CREATOR_SVG_PREFIX : SVG_PREFIX;
-        return DATA_SVG_PREFIX + encodeURIComponent(prefix + ICONS[name] + SVG_SUFFIX);
+    function url(name) {
+        return "data:image/svg+xml," + encodeURIComponent(
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="' + (name === "creator" ? "21 3 102 102" : "0 0 144 108") + '">' +
+            ICONS[name] + '</svg>');
     }
 
-    var names = Object.keys(ICONS);
-    var rules = [];
-    var iconUrls = [];
-    for (var i = 0; i < names.length; i++) {
-        var name = names[i];
-        var iconUrl = buildIconUrl(name);
-        iconUrls.push(iconUrl);
-        rules.push('[style*="birdy=' + name + '"], [style*="farotv=' + name + '"] { background-image: url("' +
-            iconUrl + RULE_SUFFIX);
-    }
+    var rules = Object.keys(ICONS).map(function (name) {
+        return '[style*="birdy=' + name + '"], [style*="farotv=' + name + '"] { background-image: url("' + url(name) + '") !important;' +
+            " background-size: contain !important; background-repeat: no-repeat !important;" +
+            " background-position: center !important; background-color: transparent !important; }";
+    });
     try {
         var sheet = new CSSStyleSheet();
         sheet.replaceSync(rules.join("\n"));
@@ -120,5 +106,5 @@
         shorts: "shorts", topics: "topics", sponsorblock: "sponsorblock", "sponsorblock-colors": "sponsorblock", ryd: "ryd"
     });
     // For the preview page (branding/icons-preview.html).
-    youtv.iconUrls = iconUrls;
+    youtv.iconUrls = Object.keys(ICONS).map(url);
 })();

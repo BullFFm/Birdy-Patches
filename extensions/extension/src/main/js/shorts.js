@@ -38,36 +38,16 @@
         return false;
     }
 
-    var cachedEverywhereEnabled = null;
-    var everywhereCheckedAt = 0;
     function isHideEverywhereEnabled() {
-        var now = Date.now();
-        if (cachedEverywhereEnabled !== null && everywhereCheckedAt && (now - everywhereCheckedAt) < 1000) {
-            return cachedEverywhereEnabled;
-        }
-        everywhereCheckedAt = now;
         try {
             var raw = localStorage.getItem("yt.leanback.default::YOUTV_SHORTS_EVERYWHERE");
-            if (!raw) {
-                cachedEverywhereEnabled = false;
-                return false;
-            }
+            if (!raw) return false;
             var p = youtv.rawParse ? youtv.rawParse(raw) : JSON.parse(raw);
-            cachedEverywhereEnabled = p === true || (p && p.data === true);
-            return cachedEverywhereEnabled;
+            return p === true || (p && p.data === true);
         } catch (e) {
-            cachedEverywhereEnabled = false;
             return false;
         }
     }
-
-    var EVERYWHERE_MARKERS = [
-        "reelWatchEndpoint",
-        "SHORTS",
-        "reelItemRenderer",
-        "reelShelfRenderer",
-        "shortsLockupViewModel"
-    ];
 
     youtv.feature({
         id: "shorts",
@@ -87,11 +67,43 @@
         nameKey: "shorts.everywhere.title",
         summaryKey: "shorts.everywhere.summary",
         defaultEnabled: true,
-        treeFilter: {
-            markers: EVERYWHERE_MARKERS,
-            eligible: function () { return isHideEverywhereEnabled(); },
-            item: isShortItemAnywhere,
-            report: function (removed) { youtv.report("shorts-everywhere: removed " + removed + " item(s)"); }
+        onResponse: function (response, settings, text) {
+            if (!isHideEverywhereEnabled()) return;
+            if (!response || typeof response !== "object") return;
+            if (text && typeof text === "string" &&
+                text.indexOf("reelWatchEndpoint") === -1 &&
+                text.indexOf("SHORTS") === -1 &&
+                text.indexOf("reelItemRenderer") === -1 &&
+                text.indexOf("reelShelfRenderer") === -1 &&
+                text.indexOf("shortsLockupViewModel") === -1) {
+                return;
+            }
+            var removed = 0;
+            function walk(node, depth) {
+                if (!node || typeof node !== "object" || depth > 28) return;
+                if (Array.isArray(node)) {
+                    var write = 0;
+                    for (var read = 0; read < node.length; read++) {
+                        var it = node[read];
+                        if (isShortItemAnywhere(it)) {
+                            removed++;
+                            continue;
+                        }
+                        if (it && typeof it === "object") walk(it, depth + 1);
+                        if (write !== read) node[write] = it;
+                        write++;
+                    }
+                    if (write !== node.length) node.length = write;
+                    return;
+                }
+                for (var k in node) {
+                    if (!Object.prototype.hasOwnProperty.call(node, k)) continue;
+                    var child = node[k];
+                    if (child && typeof child === "object") walk(child, depth + 1);
+                }
+            }
+            walk(response, 0);
+            if (removed > 0) youtv.report("shorts-everywhere: removed " + removed + " item(s)");
         }
     });
 

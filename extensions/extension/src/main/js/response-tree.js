@@ -3,16 +3,8 @@
     if (!window.youtv || youtv.applyTreeFilters) return;
     youtv.applyTreeFilters = function (response, filters) {
         var visited = 0;
-        var itemFilters = [];
-        var keyFilters = [];
-        for (var i = 0; i < filters.length; i++) {
-            var f = filters[i];
-            if (f.rule.item) itemFilters.push(f);
-            if (f.rule.key) keyFilters.push(f);
-        }
-        var hasItemFilters = itemFilters.length > 0;
-        var hasKeyFilters = keyFilters.length > 0;
-
+        var itemFilters = filters.filter(function (f) { return !!f.rule.item; });
+        var keyFilters = filters.filter(function (f) { return !!f.rule.key; });
         function walk(node, depth) {
             if (!node || typeof node !== "object" || depth > 30) return;
             visited++;
@@ -20,17 +12,13 @@
                 var write = 0;
                 for (var read = 0; read < node.length; read++) {
                     var item = node[read];
-                    if (hasItemFilters) {
-                        var remove = false;
-                        for (var f = 0; f < itemFilters.length; f++) {
-                            if (itemFilters[f].rule.item(item)) {
-                                itemFilters[f].removed++;
-                                remove = true;
-                                break;
-                            }
+                    var remove = false;
+                    for (var f = 0; f < itemFilters.length; f++) {
+                        if (itemFilters[f].rule.item(item)) {
+                            itemFilters[f].removed++; remove = true; break;
                         }
-                        if (remove) continue;
                     }
+                    if (remove) continue;
                     if (item && typeof item === "object") walk(item, depth + 1);
                     if (write !== read) {
                         if (read in node) node[write] = item;
@@ -41,23 +29,12 @@
                 if (write !== node.length) node.length = write;
                 return;
             }
-            if (!hasKeyFilters) {
-                for (var key in node) {
-                    if (!Object.prototype.hasOwnProperty.call(node, key)) continue;
-                    var child = node[key];
-                    if (child && typeof child === "object") walk(child, depth + 1);
-                }
-                return;
-            }
             for (var key in node) {
                 if (!Object.prototype.hasOwnProperty.call(node, key)) continue;
                 var remove = false;
                 for (var f = 0; f < keyFilters.length; f++) {
                     if (keyFilters[f].rule.key(key)) {
-                        delete node[key];
-                        keyFilters[f].removed++;
-                        remove = true;
-                        break;
+                        delete node[key]; keyFilters[f].removed++; remove = true; break;
                     }
                 }
                 if (!remove) {

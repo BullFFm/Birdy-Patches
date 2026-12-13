@@ -576,11 +576,11 @@
         var txt = panel.textContent;
         if (txt.length > 2500) return false;
         var hits = 0;
-        if (/(Качество|Quality|Calidad|Qualit[eé]|الجودة)/i.test(txt)) hits++;
-        if (/(Субтитры|Captions|Subtitles|Subt[ií]tulos|Sous-titres|الترجمة)/i.test(txt)) hits++;
-        if (/(Скорость воспроизведения|Скорость|Playback speed|Speed|Velocidad|Vitesse|السرعة)/i.test(txt)) hits++;
-        if (/(Звуковая дорожка|Аудио|Audio|Pista de audio|Piste audio|الصوت)/i.test(txt)) hits++;
-        if (/(Статистика для сисадминов|Stats for nerds|Estad[ií]sticas|Statistiques|إحصاءات)/i.test(txt)) hits++;
+        if (/(Quality|Calidad|Qualit[eé]|الجودة)/i.test(txt)) hits++;
+        if (/(Captions|Subtitles|Subt[ií]tulos|Sous-titres|الترجمة)/i.test(txt)) hits++;
+        if (/(Speed|Playback speed|Velocidad|Vitesse|السرعة)/i.test(txt)) hits++;
+        if (/(Audio|Pista de audio|Piste audio|الصوت)/i.test(txt)) hits++;
+        if (/(Stats for nerds|Estad[ií]sticas|Statistiques|إحصاءات)/i.test(txt)) hits++;
         return hits >= 2;
     }
 
@@ -942,8 +942,8 @@
     function findPivotNativeQuickNavBtn(kind) {
         if (typeof document === "undefined") return null;
         var re = kind === "search"
-            ? /^(Поиск|Search|Buscar|Rechercher|بحث)$/i
-            : /^(Главная|Home|Inicio|Accueil|الصفحة الرئيسية)$/i;
+            ? /^(Search|Buscar|Rechercher|بحث)$/i
+            : /^(Home|Inicio|Accueil|الصفحة الرئيسية)$/i;
         var btns = document.querySelectorAll("ytlr-pivot ytlr-button, ytlr-pivot [role='button']");
         for (var i = 0; i < btns.length; i++) {
             var b = btns[i];
@@ -1146,10 +1146,9 @@
             "transform:translate3d(0,0,0);backface-visibility:hidden;" +
             "font-family:Roboto,'YouTube Sans',Arial,sans-serif;";
 
-        var isRuNav = document.documentElement && document.documentElement.lang && document.documentElement.lang.indexOf("ru") === 0;
         var defs = [
-            { kind: "search", label: isRuNav ? "Поиск" : "Search" },
-            { kind: "home", label: isRuNav ? "Главная" : "Home" }
+            { kind: "search", label: "Search" },
+            { kind: "home", label: "Home" }
         ];
         quickNavBtns = [];
         for (var i = 0; i < defs.length; i++) {
