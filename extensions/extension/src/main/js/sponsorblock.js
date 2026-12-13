@@ -667,6 +667,11 @@
             clearSeekbarMarkers();
             return;
         }
+        // Most videos have no segments: do not search for the progress bar every tick for nothing.
+        if (!segments.length) {
+            clearSeekbarMarkers();
+            return;
+        }
         var bar = findProgressBar();
         if (!bar) return;
 
@@ -889,11 +894,15 @@
 
         for (var i = 0; i < segments.length; i++) {
             var s = segments[i];
+            var inRange = t >= s.start && t < s.end - 0.5;
+            // The mode costs several storage reads; it only matters for a segment being played or
+            // one that was skipped and may need re-arming.
+            if (!inRange && !s.skipped) continue;
             var mode = getCategoryMode(s.category);
             if (mode === "prompt" && s.skipped && (t < s.start - 0.5 || t >= s.end)) {
                 s.skipped = false;
             }
-            if (t >= s.start && t < s.end - 0.5) {
+            if (inRange) {
                 if (mode === "off") continue;
 
                 if (mode === "skip") {

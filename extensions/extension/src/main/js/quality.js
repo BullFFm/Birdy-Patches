@@ -1022,12 +1022,26 @@
         } catch (e) {}
     }
 
-    function applyAllTweaks(forceNow) {
+    // The 500 ms poll below needs the player and the "is this a Short" answer in three places.
+    // It passes one `shared` object so each is looked up once per tick; without it (events,
+    // timeouts) every call looks them up itself, as before.
+    function sharedPlayer(shared) {
+        if (!shared) return findPlayer();
+        if (!shared.looked) { shared.player = findPlayer(); shared.looked = true; }
+        return shared.player;
+    }
+    function sharedIsShort(shared, player) {
+        if (!shared) return isCurrentShort(player);
+        if (shared.isShort === undefined) shared.isShort = isCurrentShort(player);
+        return shared.isShort;
+    }
+
+    function applyAllTweaks(forceNow, shared) {
         if (typeof document === "undefined") return;
-        var player = findPlayer();
+        var player = sharedPlayer(shared);
         unlockSpeedOnEnvironment(player);
         if (!player) return;
-        var isShort = isCurrentShort(player);
+        var isShort = sharedIsShort(shared, player);
         var vid = getVideoId(player);
         enforceQuality(player, isShort, vid, forceNow);
         enforceSpeed(player, isShort, vid, forceNow);
@@ -1035,7 +1049,7 @@
         enforceOriginalAudio(player, isShort, vid, forceNow);
     }
 
-    function bindVideoListeners() {
+    function bindVideoListeners(shared) {
         if (typeof document === "undefined") return;
         var video = document.querySelector("video");
         if (video && !video._birdyQualityBound) {
@@ -1063,7 +1077,7 @@
             video.addEventListener("durationchange", onEvt);
             video.addEventListener("ratechange", onEvt);
         }
-        var player = findPlayer();
+        var player = sharedPlayer(shared);
         if (player && !player._birdyQualityBound && typeof player.addEventListener === "function") {
             player._birdyQualityBound = true;
             try {
@@ -1275,8 +1289,8 @@
         if (typeof document === "undefined") return;
         if (isSettingsHubActive()) return;
 
-        var player = findPlayer();
-        var isShort = isCurrentShort(player);
+        var player = sharedPlayer(shared);
+        var isShort = sharedIsShort(shared, player);
         if (!getBoolSetting(isShort ? SHORTS_CUSTOM_SPEED_KEY : VIDEO_CUSTOM_SPEED_KEY, true)) return;
 
         // Hide any default YouTube TV speed dialog or settings panel underneath (NEVER hide our own drawer)
@@ -1521,7 +1535,7 @@
         youtv.report("speed: custom drawer opened with " + SPEED_RATES.length + " rates");
     }
 
-    function checkSpeedMenuState() {
+    function checkSpeedMenuState(shared) {
         if (typeof document === "undefined") return;
 
         // If settings hub is open or we left watch/shorts, make sure speed drawer is completely closed
@@ -1535,8 +1549,8 @@
 
         updateSettingsMenuSubtitle();
 
-        var player = findPlayer();
-        var isShort = isCurrentShort(player);
+        var player = sharedPlayer(shared);
+        var isShort = sharedIsShort(shared, player);
         if (!getBoolSetting(isShort ? SHORTS_CUSTOM_SPEED_KEY : VIDEO_CUSTOM_SPEED_KEY, true)) return;
 
         // Avoid auto-reopening right after user just closed the custom speed drawer
@@ -1846,9 +1860,10 @@
     if (typeof setInterval === "function") {
         setInterval(function () {
             if (typeof document !== "undefined" && document.hidden) return;
-            bindVideoListeners();
-            applyAllTweaks(false);
-            checkSpeedMenuState();
+            var shared = {};
+            bindVideoListeners(shared);
+            applyAllTweaks(false, shared);
+            checkSpeedMenuState(shared);
         }, 500);
     }
 })();

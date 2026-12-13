@@ -464,6 +464,14 @@
     var profiling = window.__farotvDiagnostics && window.performance &&
         typeof window.performance.now === "function" ? emptyPerformance() : null;
     function clock() { return window.performance.now(); }
+    function isTinyFlatJson(result, text) {
+        if (!text || text.length >= 64) return false;
+        for (var key in result) {
+            var value = result[key];
+            if (value && typeof value === "object") return false;
+        }
+        return true;
+    }
     JSON.parse = function () {
         var started = profiling ? clock() : 0;
         var result = parse.apply(this, arguments);
@@ -472,6 +480,10 @@
         // The raw text is passed on so features can skip responses without their markers
         // (youtv.mentions): searching the text is much cheaper than walking the parsed tree.
         var text = typeof arguments[0] === "string" ? arguments[0] : "";
+        // YouTube also parses many tiny values (stored settings such as {"data":true}). Those hold no
+        // renderers or lists, so skip the per-feature checks, each of which reads localStorage.
+        // (Not while the optional diagnostics patch is on: its counters should keep seeing every parse.)
+        if (!profiling && isTinyFlatJson(result, text)) return result;
         try {
             injectSettingsCategory(result);
         } catch (e) {

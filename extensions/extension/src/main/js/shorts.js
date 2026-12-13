@@ -27,10 +27,14 @@
         var cmd = r.rendererContext && r.rendererContext.commandContext &&
             r.rendererContext.commandContext.onTap && r.rendererContext.commandContext.onTap.innertubeCommand;
         if (cmd && cmd.reelWatchEndpoint) return true;
-        var overlays = [];
-        if (Array.isArray(r.thumbnailOverlays)) overlays = overlays.concat(r.thumbnailOverlays);
+        if (hasShortsTimeOverlay(r.thumbnailOverlays)) return true;
         var th = r.header && r.header.tileHeaderRenderer;
-        if (th && Array.isArray(th.thumbnailOverlays)) overlays = overlays.concat(th.thumbnailOverlays);
+        return !!th && hasShortsTimeOverlay(th.thumbnailOverlays);
+    }
+
+    // No temporary arrays: this runs for every tile of every response.
+    function hasShortsTimeOverlay(overlays) {
+        if (!Array.isArray(overlays)) return false;
         for (var i = 0; i < overlays.length; i++) {
             var ts = overlays[i] && overlays[i].thumbnailOverlayTimeStatusRenderer;
             if (ts && ts.style === "SHORTS") return true;
@@ -62,48 +66,20 @@
         }
     });
 
+    // Shorts anywhere in a response (tiles, shelves, overlays). Joins the shared tree pass
+    // (response-tree.js) instead of walking the response a second time.
     youtv.feature({
         id: "shorts-everywhere",
         nameKey: "shorts.everywhere.title",
         summaryKey: "shorts.everywhere.summary",
         defaultEnabled: true,
-        onResponse: function (response, settings, text) {
-            if (!isHideEverywhereEnabled()) return;
-            if (!response || typeof response !== "object") return;
-            if (text && typeof text === "string" &&
-                text.indexOf("reelWatchEndpoint") === -1 &&
-                text.indexOf("SHORTS") === -1 &&
-                text.indexOf("reelItemRenderer") === -1 &&
-                text.indexOf("reelShelfRenderer") === -1 &&
-                text.indexOf("shortsLockupViewModel") === -1) {
-                return;
-            }
-            var removed = 0;
-            function walk(node, depth) {
-                if (!node || typeof node !== "object" || depth > 28) return;
-                if (Array.isArray(node)) {
-                    var write = 0;
-                    for (var read = 0; read < node.length; read++) {
-                        var it = node[read];
-                        if (isShortItemAnywhere(it)) {
-                            removed++;
-                            continue;
-                        }
-                        if (it && typeof it === "object") walk(it, depth + 1);
-                        if (write !== read) node[write] = it;
-                        write++;
-                    }
-                    if (write !== node.length) node.length = write;
-                    return;
-                }
-                for (var k in node) {
-                    if (!Object.prototype.hasOwnProperty.call(node, k)) continue;
-                    var child = node[k];
-                    if (child && typeof child === "object") walk(child, depth + 1);
-                }
-            }
-            walk(response, 0);
-            if (removed > 0) youtv.report("shorts-everywhere: removed " + removed + " item(s)");
+        treeFilter: {
+            markers: ["reelWatchEndpoint", "SHORTS", "reelItemRenderer", "reelShelfRenderer", "shortsLockupViewModel"],
+            eligible: function (response) {
+                return !!response && typeof response === "object" && isHideEverywhereEnabled();
+            },
+            item: isShortItemAnywhere,
+            report: function (removed) { youtv.report("shorts-everywhere: removed " + removed + " item(s)"); }
         }
     });
 

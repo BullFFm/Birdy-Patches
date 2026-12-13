@@ -666,6 +666,9 @@
 
     function syncDimInsideSettingsMenu() {
         if (typeof document === "undefined") return;
+        // Nothing to decorate unless the Screen Dimming menu entry is enabled (the old poll checked
+        // this too, but focus and key handlers did not and walked every button on screen).
+        if (!playerFeature || !playerFeature.enabled() || !playerFeature.settings.get("show_dim_menu")) return;
         ensureCtrlUiSheet();
         var label = (youtv.t("player.dim.menu_title") || "Screen Dimming").toLowerCase();
         var valText = (dimActive ? (sessionDimLevel + "%") : (youtv.t("player.dim.off_label") || "Off")) + "  ›";
@@ -1339,36 +1342,47 @@
         }
     }
 
+    // One query that says whether any of our four control buttons is on screen. Most of the time
+    // (controls closed) none is, and updateControlButtonDom would run four queries to find that out.
+    var CONTROL_BUTTONS_SELECTOR = "[aria-label='Volume Boost'], [aria-label='Sleep Timer'], " +
+        "[aria-label='Screen Dimming Toggle'], [aria-label='Video Queue']";
+    function anyControlButtonPresent() {
+        if (typeof document === "undefined" || typeof document.querySelector !== "function") return false;
+        return !!document.querySelector(CONTROL_BUTTONS_SELECTOR);
+    }
+
     function syncPlayerButtonStates() {
-        updateControlButtonDom("Volume Boost", "boost", volumeBoostActive, "Boost", "Boost", "");
-        var rem = sleepDeadline - Date.now();
-        var sleepOn = sleepPresetMins > 0 && rem > 0;
-        var remStr = sleepOn ? formatRemaining(rem) : "";
-        updateControlButtonDom(
-            "Sleep Timer",
-            "sleep",
-            sleepOn,
-            "Sleep " + remStr,
-            "Sleep",
-            remStr
-        );
-        updateControlButtonDom(
-            "Screen Dimming Toggle",
-            "dim",
-            dimActive,
-            "Dim",
-            "Dim",
-            ""
-        );
-        var qCount = (window.birdyQueue && typeof window.birdyQueue.count === "function") ? window.birdyQueue.count() : 0;
-        updateControlButtonDom(
-            "Video Queue",
-            "queue",
-            qCount > 0,
-            qCount > 0 ? ("Queue (" + qCount + ")") : "Queue",
-            "Queue",
-            qCount > 0 ? String(qCount) : ""
-        );
+        if (anyControlButtonPresent()) {
+            updateControlButtonDom("Volume Boost", "boost", volumeBoostActive, "Boost", "Boost", "");
+            var rem = sleepDeadline - Date.now();
+            var sleepOn = sleepPresetMins > 0 && rem > 0;
+            var remStr = sleepOn ? formatRemaining(rem) : "";
+            updateControlButtonDom(
+                "Sleep Timer",
+                "sleep",
+                sleepOn,
+                "Sleep " + remStr,
+                "Sleep",
+                remStr
+            );
+            updateControlButtonDom(
+                "Screen Dimming Toggle",
+                "dim",
+                dimActive,
+                "Dim",
+                "Dim",
+                ""
+            );
+            var qCount = (window.birdyQueue && typeof window.birdyQueue.count === "function") ? window.birdyQueue.count() : 0;
+            updateControlButtonDom(
+                "Video Queue",
+                "queue",
+                qCount > 0,
+                qCount > 0 ? ("Queue (" + qCount + ")") : "Queue",
+                "Queue",
+                qCount > 0 ? String(qCount) : ""
+            );
+        }
         syncDimInsideSettingsMenu();
     }
     if (typeof window !== "undefined") window.birdySyncQueueButton = syncPlayerButtonStates;
@@ -1875,10 +1889,8 @@
                     enabled && !!playerFeature.settings.get("hide_watermark")
                 );
                 applyDimOverlay();
-                if (enabled && playerFeature.settings.get("show_dim_menu")) {
-                    syncDimInsideSettingsMenu();
-                }
                 syncQuickNavBar();
+                // Also runs syncDimInsideSettingsMenu(), so it is not called separately here.
                 syncPlayerButtonStates();
                 // Keep YouTube's Last Active Client Time fresh so "Continue watching?" never pauses playback
                 var playingVid = document.querySelector ? document.querySelector("video") : null;

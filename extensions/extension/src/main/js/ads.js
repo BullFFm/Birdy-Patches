@@ -84,11 +84,17 @@
         return hit;
     }
 
+    // Looked up by the item's own keys (usually 1-3) instead of testing all ~48 ad keys on every
+    // list item of every response.
+    var hasOwn = Object.prototype.hasOwnProperty;
+    var AD_ITEM_KEY_SET = Object.create(null);
+    for (var k = 0; k < AD_ITEM_KEYS.length; k++) AD_ITEM_KEY_SET[AD_ITEM_KEYS[k]] = true;
+
     function isAdItem(item) {
         if (!item || typeof item !== "object" || Array.isArray(item)) return false;
         if (item.isAd === true) return true;
-        for (var i = 0; i < AD_ITEM_KEYS.length; i++) {
-            if (Object.prototype.hasOwnProperty.call(item, AD_ITEM_KEYS[i])) return true;
+        for (var key in item) {
+            if (AD_ITEM_KEY_SET[key] === true && hasOwn.call(item, key)) return true;
         }
         var ep = (item.command && item.command.reelWatchEndpoint) || item.reelWatchEndpoint;
         if (ep && (ep.adParams || ep.adBreakParams || ep.adPlaybackContext || ep.adClientParams)) return true;
@@ -155,9 +161,7 @@
 
         function hideShortsLeftQrCards() {
             try {
-                var isShort = (typeof window.birdyIsShortsPlayerActive === "function" && window.birdyIsShortsPlayerActive()) ||
-                    (typeof window.birdyIsCurrentShort === "function" && window.birdyIsCurrentShort());
-                if (!isShort) return;
+                // Only called once the caller has established that a Short is playing.
                 var vw = window.innerWidth || 1920;
                 var vh = window.innerHeight || 1080;
                 var maxLeftRight = vw * 0.34;
@@ -256,17 +260,32 @@
             } catch (e) {}
         }
 
+        // The QR-card scans query every image/canvas and measure each one (forced layout), so they run
+        // at most about once per second; the cheap Shorts-ad check below still runs on every tick.
+        var QR_SCAN_INTERVAL_MS = 900;
+        var lastQrScanAt = 0;
+
+        // birdyIsShortsPlayerActive() already includes birdyIsCurrentShort().
+        function isShortPlayingNow() {
+            if (typeof window.birdyIsShortsPlayerActive === "function") return !!window.birdyIsShortsPlayerActive();
+            return typeof window.birdyIsCurrentShort === "function" && !!window.birdyIsCurrentShort();
+        }
+
         setInterval(function () {
             if (document.hidden) return;
             var adsOn = !!(adsFeature && adsFeature.enabled());
             syncQrAdCss(adsOn);
             if (!adsOn) return;
-            var isShortNow = (typeof window.birdyIsShortsPlayerActive === "function" && window.birdyIsShortsPlayerActive()) ||
-                (typeof window.birdyIsCurrentShort === "function" && window.birdyIsCurrentShort());
-            if (isShortNow) {
-                hideShortsLeftQrCards();
-            } else if (/watch/i.test(String(location.hash || ""))) {
-                hideWatchQrCards();
+            var isShortNow = isShortPlayingNow();
+            var tickAt = Date.now();
+            if (tickAt - lastQrScanAt >= QR_SCAN_INTERVAL_MS) {
+                if (isShortNow) {
+                    lastQrScanAt = tickAt;
+                    hideShortsLeftQrCards();
+                } else if (/watch/i.test(String(location.hash || ""))) {
+                    lastQrScanAt = tickAt;
+                    hideWatchQrCards();
+                }
             }
             if (Date.now() - lastSkipAt < 1200) return;
             var overlay = document.querySelector
