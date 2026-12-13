@@ -136,12 +136,12 @@
 
     // Fallback DOM skip for any Shorts ad that bypasses JSON filtering
     if (typeof document !== "undefined" && typeof setInterval === "function") {
-        var SPONSORED_RE = /^(Sponsored|Ad|Anuncio|Patrocinado|إعلان|ممول|مُموَّل)$/i;
+        var SPONSORED_RE = /^(Sponsored|Ad|Anuncio|Patrocinado|Реклама|Спонсор|إعلان|ممول|مُموَّل)$/i;
         var lastSkipAt = 0;
 
         function hasShortsAdBadge(root) {
             if (!root) return false;
-            if (root.querySelector("ytlr-ad-badge-renderer, ytlr-ad-info-renderer, ytlr-ad-button-renderer, [idomkey*='ad-badge'], [idomkey*='ad_badge'], [class*='ad-badge'], [aria-label*='Sponsored']")) {
+            if (root.querySelector("ytlr-ad-badge-renderer, ytlr-ad-info-renderer, ytlr-ad-button-renderer, [idomkey*='ad-badge'], [idomkey*='ad_badge'], [class*='ad-badge'], [aria-label*='Sponsored'], [aria-label*='Реклама']")) {
                 return true;
             }
             var nodes = root.querySelectorAll("yt-formatted-string, span, div");
@@ -207,7 +207,7 @@
         }
 
         var QR_URL_RE = /qr[_-]?code|qrcode|chart\.googleapis|shopping|pause[_-]?ad|companion[_-]?ad/i;
-        var QR_TEXT_RE = /↗|scan|qr/i;
+        var QR_TEXT_RE = /↗|\b(scan|qr)\b|сканир|отсканир|камер|перейти|подробнее|магазин|купить/i;
 
         function hideWatchQrCards() {
             try {
