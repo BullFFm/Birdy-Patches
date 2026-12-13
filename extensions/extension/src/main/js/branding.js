@@ -1,4 +1,4 @@
-﻿// Branding: replaces the YouTube wordmark (top bar, sign-in screen) with the app's own (BirdyTV by
+// Branding: replaces the YouTube wordmark (top bar, sign-in screen) with the app's own (BirdyTV by
 // default). Only active when the "Custom branding" patch set window.__youtvBranding to the app name.
 // The wordmark is an element whose inline style sets a gstatic image as background; a constructed
 // stylesheet (the page's CSP blocks <style> elements) overrides it with !important.
@@ -6,13 +6,12 @@
     if (!window.youtv || !window.__youtvBranding || window.__youtvBrandingDone) return;
     window.__youtvBrandingDone = true;
 
-    var brandName = String(window.__youtvBranding);
+    var name = String(window.__youtvBranding);
     // "BirdyTV" -> "Birdy" in white + "TV" in red.
-    var mainLabel = brandName;
-    var accentLabel = "";
-    if (brandName.length > 2 && /TV$/.test(brandName)) {
-        mainLabel = brandName.slice(0, -2);
-        accentLabel = "TV";
+    var main = name, accent = "";
+    if (name.length > 2 && /TV$/.test(name)) {
+        main = name.slice(0, -2);
+        accent = "TV";
     }
     function esc(s) {
         return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -43,155 +42,104 @@
     var iconUrl = "data:image/svg+xml," + encodeURIComponent(
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">' + MARK + '</svg>');
 
-    var width = 64 + Math.round(brandName.length * 24);
+    var width = 64 + Math.round(name.length * 24);
     var svg =
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + width + ' 56">' +
         '<svg x="0" y="2" width="52" height="52" viewBox="0 0 512 512">' + MARK + '</svg>' +
         '<text x="62" y="40" font-family="Roboto, Arial, sans-serif" font-weight="700" font-size="38" letter-spacing="-0.5">' +
-        '<tspan fill="#FFFFFF">' + esc(mainLabel) + '</tspan>' +
-        (accentLabel ? '<tspan fill="#FF2028">' + accentLabel + '</tspan>' : '') +
+        '<tspan fill="#FFFFFF">' + esc(main) + '</tspan>' +
+        (accent ? '<tspan fill="#FF2028">' + accent + '</tspan>' : '') +
         '</text></svg>';
     var url = "data:image/svg+xml," + encodeURIComponent(svg);
 
     // ---- accent colour ------------------------------------------------------------------------
     // YouTube TV's red accent is maintained and unified into Birdy Red.
-    var RED_GLOBAL = /rgba?\(225, 0, 45(?:, [0-9.]+)?\)|rgb\(255, 0, 51\)|rgb\(255, 0, 0\)|rgb\(255, 39, 145\)|#ff0033\b|#f03\b|#ff0000\b|#f00\b|#ff2791\b/gi;
-    var PINK_ACCENT = /39, 145|2791/i;
-    var ALPHA_RED = /225, 0, 45, ([0-9.]+)/;
-
-    function replaceRedMatch(m) {
-        if (PINK_ACCENT.test(m)) return "#FF3741";
-        var alpha = ALPHA_RED.exec(m);
-        return alpha ? "rgba(255, 32, 40, " + alpha[1] + ")" : "#FF2028";
-    }
-
+    var RED = /rgba?\(225, 0, 45(?:, [0-9.]+)?\)|rgb\(255, 0, 51\)|rgb\(255, 0, 0\)|rgb\(255, 39, 145\)|#ff0033\b|#f03\b|#ff0000\b|#f00\b|#ff2791\b/gi;
     function redAccent(value) {
-        RED_GLOBAL.lastIndex = 0;
-        return value.replace(RED_GLOBAL, replaceRedMatch);
+        return value.replace(RED, function (m) {
+            if (/39, 145|2791/i.test(m)) return "#FF3741";
+            var alpha = /225, 0, 45, ([0-9.]+)/.exec(m);
+            return alpha ? "rgba(255, 32, 40, " + alpha[1] + ")" : "#FF2028";
+        });
     }
-
-    function hasRed(value) {
-        if (!value) return false;
-        RED_GLOBAL.lastIndex = 0;
-        return RED_GLOBAL.test(value);
-    }
-
-    var accentSheet = new CSSStyleSheet();
-    var seenRules = Object.create(null);
+    var accent = new CSSStyleSheet();
+    var seenRules = {};
     var accentRules = [];
     // Walk CSS in small scheduled slices instead of scanning all sheets in one task.
     var pendingRules = [];
     var scanning = false;
     var rescan = false;
     var lastSheetCount = -1;
-    var rulesBeforeScan = 0;
     var metrics = window.__farotvDiagnostics ? { passes: 0, slices: 0, rules: 0, ms: 0, maxSliceMs: 0 } : null;
     if (metrics) window.__farotvBrandingPerformance = metrics;
-
     function now() {
         return window.performance && typeof performance.now === "function" ? performance.now() : Date.now();
     }
-
-    function recordSlice(started, count) {
-        if (!metrics) return;
-        var elapsed = now() - started;
-        metrics.slices++;
-        metrics.rules += count;
-        metrics.ms += elapsed;
-        if (elapsed > metrics.maxSliceMs) metrics.maxSliceMs = elapsed;
-    }
-
     function collectRule(rule) {
-        var style = rule.style;
-        var selector = rule.selectorText;
-        if (!style || !selector) return;
-        var css = style.cssText;
-        if (!hasRed(css)) return;
-        var dedupKey = selector + "\0" + css;
-        if (seenRules[dedupKey]) return;
-        seenRules[dedupKey] = true;
-
+        if (!rule.style || !rule.selectorText) return;
+        var css = rule.style.cssText;
+        RED.lastIndex = 0;
+        if (!RED.test(css) || seenRules[rule.selectorText + css]) return;
+        seenRules[rule.selectorText + css] = true;
         var decls = [];
-        var len = style.length;
-        for (var j = 0; j < len; j++) {
-            var prop = style[j];
-            var value = style.getPropertyValue(prop);
-            if (!hasRed(value)) continue;
+        for (var j = 0; j < rule.style.length; j++) {
+            var prop = rule.style[j];
+            var value = rule.style.getPropertyValue(prop);
+            RED.lastIndex = 0;
+            if (!RED.test(value)) continue;
             decls.push(prop + ": " + redAccent(value) + " !important");
         }
-        if (decls.length) {
-            accentRules.push(selector + " { " + decls.join("; ") + " }");
-        }
+        if (decls.length) accentRules.push(rule.selectorText + " { " + decls.join("; ") + " }");
     }
-
     function scanSlice() {
         var started = now();
         var count = 0;
         while (pendingRules.length && count < 64 && (count === 0 || now() - started < 4)) {
             var frame = pendingRules[pendingRules.length - 1];
             try {
-                if (frame.index >= frame.rules.length) {
-                    pendingRules.pop();
-                    continue;
-                }
+                if (frame.index >= frame.rules.length) { pendingRules.pop(); continue; }
                 var rule = frame.rules[frame.index++];
                 count++;
                 if (rule.cssRules && !rule.selectorText) {
                     pendingRules.push({ rules: rule.cssRules, index: 0 });
-                } else {
-                    collectRule(rule);
-                }
-            } catch (ignored) {
-                pendingRules.pop();
-            }
+                } else collectRule(rule);
+            } catch (ignored) { pendingRules.pop(); }
         }
-        if (pendingRules.length) {
-            recordSlice(started, count);
-            setTimeout(scanSlice, 0);
-            return;
+        function recordSlice() {
+            if (!metrics) return;
+            var elapsed = now() - started;
+            metrics.slices++; metrics.rules += count; metrics.ms += elapsed;
+            metrics.maxSliceMs = Math.max(metrics.maxSliceMs, elapsed);
         }
+        if (pendingRules.length) { recordSlice(); setTimeout(scanSlice, 0); return; }
         if (accentRules.length !== rulesBeforeScan) {
             try {
-                accentSheet.replaceSync(accentRules.join("\n"));
+                accent.replaceSync(accentRules.join("\n"));
                 youtv.report("branding: " + accentRules.length + " red rule(s) recoloured");
-            } catch (e) {
-                youtv.report("branding: recolour failed: " + e);
-            }
+            } catch (e) { youtv.report("branding: recolour failed: " + e); }
         }
         scanning = false;
-        recordSlice(started, count);
-        if (rescan) {
-            rescan = false;
-            recolor();
-        }
+        recordSlice();
+        if (rescan) { rescan = false; recolor(); }
     }
-
+    var rulesBeforeScan = 0;
     function recolor() {
         var sheets = document.styleSheets;
-        if (!sheets || sheets.length === lastSheetCount) return;
-        if (scanning) {
-            rescan = true;
-            return;
-        }
+        if (sheets.length === lastSheetCount) return;
+        if (scanning) { rescan = true; return; }
         lastSheetCount = sheets.length;
         rulesBeforeScan = accentRules.length;
         // Push backwards so rules retain their original cascade order.
         for (var i = sheets.length - 1; i >= 0; i--) {
-            try {
-                pendingRules.push({ rules: sheets[i].cssRules, index: 0 });
-            } catch (ignored) {}
+            try { pendingRules.push({ rules: sheets[i].cssRules, index: 0 }); } catch (ignored) {}
         }
         scanning = true;
         if (metrics) metrics.passes++;
         setTimeout(scanSlice, 0);
     }
-
     try {
-        if (Array.isArray(document.adoptedStyleSheets)) {
-            document.adoptedStyleSheets = document.adoptedStyleSheets.concat([accentSheet]);
-        }
+        document.adoptedStyleSheets = document.adoptedStyleSheets.concat([accent]);
     } catch (e) {}
-
     recolor();
     // YouTube loads more stylesheets as you move around; check again for a while.
     var checks = 0;
@@ -220,10 +168,8 @@
             '[style*="yt_logo_premium_landing_page"], [style*="farotv=brand"] { background-image: url("' + iconUrl + '") !important;' +
             " background-size: contain !important; background-repeat: no-repeat !important;" +
             " background-position: center !important; background-color: transparent !important; }");
-        if (Array.isArray(document.adoptedStyleSheets)) {
-            document.adoptedStyleSheets = document.adoptedStyleSheets.concat([sheet]);
-        }
-        youtv.report("branding: " + brandName);
+        document.adoptedStyleSheets = document.adoptedStyleSheets.concat([sheet]);
+        youtv.report("branding: " + name);
     } catch (e) {
         youtv.report("branding failed: " + e);
     }

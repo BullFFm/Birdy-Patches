@@ -1,14 +1,8 @@
-﻿// DeArrow: replaces clickbait YouTube titles and thumbnails with community-submitted
+// DeArrow: replaces clickbait YouTube titles and thumbnails with community-submitted
 // alternatives from https://sponsor.ajay.app/api/branding and https://dearrow-thumb.ajay.app.
 // Supports optional title/thumbnail DeArrow icons and automatic title cleanup.
 (function () {
     if (!window.youtv || !youtv.request) return;
-
-    var hasOwn = Object.prototype.hasOwnProperty;
-    var VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
-    var THUMB_PATH_RE = /\/vi\/([A-Za-z0-9_-]{11})\//;
-    var RENDERER_KEYS = ["gridVideoRenderer", "videoRenderer", "compactVideoRenderer", "playlistVideoRenderer"];
-    var MENTION_KEYS = ["tileRenderer", "gridVideoRenderer", "videoRenderer", "compactVideoRenderer", "videoDetails"];
 
     var feature = youtv.feature({
         id: "dearrow",
@@ -58,10 +52,6 @@
         vs: 1, with: 1
     };
 
-    function capitalizeFirst(ch) {
-        return ch.toUpperCase();
-    }
-
     function cleanUpTitle(raw) {
         if (!raw || typeof raw !== "string") return raw;
         var s = raw.replace(/\s+/g, " ").trim();
@@ -72,8 +62,7 @@
         if (!letters || letters.length < 4) return s;
         var upper = 0;
         for (var i = 0; i < letters.length; i++) {
-            var ch = letters[i];
-            if (ch >= "A" && ch <= "Z") upper++;
+            if (letters[i] >= "A" && letters[i] <= "Z") upper++;
         }
         var mostlyUpper = (upper / letters.length) > 0.55;
         var words = s.split(" ");
@@ -90,7 +79,7 @@
                 if (w > 0 && w < words.length - 1 && SMALL_WORDS[bare.toLowerCase()]) {
                     words[w] = lower;
                 } else {
-                    words[w] = lower.replace(/[a-z]/, capitalizeFirst);
+                    words[w] = lower.replace(/[a-z]/, function (c) { return c.toUpperCase(); });
                 }
             }
         }
@@ -100,40 +89,18 @@
     // ---- Branding Cache & Queue ---------------------------------------------------------------
     var CACHE_TTL = 10 * 60 * 1000;
     var MAX_CACHE = 200;
-    var MAX_THUMB_CACHE = 80;
-    var MAX_APPLIED = 300;
     var MAX_CONCURRENT = 5;
 
     var brandingCache = new Map(); // videoId -> { time, title, thumbUrl }
     var inFlight = new Map();      // videoId -> [callbacks]
     var thumbDataCache = new Map(); // thumbUrl -> { time, dataUrl }
     var thumbInFlight = new Map();  // thumbUrl -> [callbacks]
+    var MAX_THUMB_CACHE = 80;
     var queue = [];
     var activeRequests = 0;
 
     var appliedThumbs = new Map(); // videoId -> thumbUrl
     var appliedTitles = new Map(); // videoId -> title
-
-    function pruneTimeMap(map, now, limit) {
-        map.forEach(function (val, key) {
-            if (!val || (now - val.time) >= CACHE_TTL) map.delete(key);
-        });
-        while (map.size >= limit) {
-            var oldest = map.keys().next().value;
-            if (oldest === undefined) break;
-            map.delete(oldest);
-        }
-    }
-
-    function setBoundedValue(map, key, value, limit) {
-        if (map.has(key)) map.delete(key);
-        while (map.size >= limit) {
-            var oldest = map.keys().next().value;
-            if (oldest === undefined) break;
-            map.delete(oldest);
-        }
-        map.set(key, value);
-    }
 
     function parseBranding(videoId, body) {
         var data;
@@ -181,46 +148,38 @@
         activeRequests++;
         var url = "https://sponsor.ajay.app/api/branding?videoID=" + videoId;
         youtv.request(url, function (status, body) {
-            if (activeRequests > 0) activeRequests--;
-            var now = Date.now();
+            activeRequests = Math.max(0, activeRequests - 1);
             var entry = null;
             if (status === 200) {
                 entry = parseBranding(videoId, body);
             } else if (status === 404) {
-                entry = { time: now, title: null, thumbUrl: null };
+                entry = { time: Date.now(), title: null, thumbUrl: null };
             }
             if (entry) {
-                if (brandingCache.has(videoId)) brandingCache.delete(videoId);
-                pruneTimeMap(brandingCache, now, MAX_CACHE);
+                if (!brandingCache.has(videoId) && brandingCache.size >= MAX_CACHE) {
+                    brandingCache.delete(brandingCache.keys().next().value);
+                }
                 brandingCache.set(videoId, entry);
             }
-            var cbs = inFlight.get(videoId);
+            var cbs = inFlight.get(videoId) || [];
             inFlight.delete(videoId);
-            if (cbs) {
-                for (var i = 0; i < cbs.length; i++) {
-                    try { cbs[i](entry); } catch (e) {}
-                }
+            for (var i = 0; i < cbs.length; i++) {
+                try { cbs[i](entry); } catch (e) {}
             }
             pumpQueue();
         });
     }
 
     function fetchBranding(videoId, callback) {
-        var now = Date.now();
         var cached = brandingCache.get(videoId);
-        if (cached) {
-            if ((now - cached.time) < CACHE_TTL) {
-                brandingCache.delete(videoId);
-                brandingCache.set(videoId, cached);
-                callback(cached);
-                return;
-            }
-            brandingCache.delete(videoId);
+        if (cached && (Date.now() - cached.time) < CACHE_TTL) {
+            callback(cached);
+            return;
         }
+        if (cached) brandingCache.delete(videoId);
 
-        var waiting = inFlight.get(videoId);
-        if (waiting) {
-            waiting.push(callback);
+        if (inFlight.has(videoId)) {
+            inFlight.get(videoId).push(callback);
             return;
         }
         inFlight.set(videoId, [callback]);
@@ -246,30 +205,20 @@
         if (Array.isArray(titleObj.runs)) {
             var out = "";
             for (var i = 0; i < titleObj.runs.length; i++) {
-                var run = titleObj.runs[i];
-                if (run && typeof run.text === "string") out += run.text;
+                if (titleObj.runs[i] && typeof titleObj.runs[i].text === "string") {
+                    out += titleObj.runs[i].text;
+                }
             }
             return out;
         }
         return "";
     }
 
-    function applyThumbToTarget(target, dataUrl) {
-        if (!dataUrl) return;
-        if (target.thumbObj && Array.isArray(target.thumbObj.thumbnails)) {
-            target.thumbObj.thumbnails = [
-                { url: dataUrl, width: 1280, height: 720 }
-            ];
-        }
-        setBoundedValue(appliedThumbs, target.videoId, dataUrl, MAX_APPLIED);
-        syncDomThumbnails();
-    }
-
-    function applyToTarget(target, entry, settingsState) {
-        var useTitles = settingsState.useTitles;
-        var useThumbs = settingsState.useThumbs;
-        var showTitleIcon = settingsState.showTitleIcon;
-        var doCleanup = settingsState.doCleanup;
+    function applyToTarget(target, entry) {
+        var useTitles = feature.settings.get("titles") !== false;
+        var useThumbs = feature.settings.get("thumbnails") !== false;
+        var showTitleIcon = feature.settings.get("show_title_icon") !== false;
+        var doCleanup = feature.settings.get("cleanup_titles") === true;
 
         if (useTitles && entry && entry.title) {
             var finalTitle = doCleanup ? cleanUpTitle(entry.title) : entry.title;
@@ -278,7 +227,7 @@
             if (target.videoDetails && typeof target.videoDetails.title === "string") {
                 target.videoDetails.title = displayTitle;
             }
-            setBoundedValue(appliedTitles, target.videoId, displayTitle, MAX_APPLIED);
+            appliedTitles.set(target.videoId, displayTitle);
         } else if (doCleanup) {
             if (target.titleObj) {
                 var orig = getTitleText(target.titleObj);
@@ -292,68 +241,71 @@
 
         if (useThumbs && entry && entry.thumbUrl) {
             fetchThumbDataUrl(entry.thumbUrl, function (dataUrl) {
-                applyThumbToTarget(target, dataUrl);
+                if (!dataUrl) return;
+                if (target.thumbObj && Array.isArray(target.thumbObj.thumbnails)) {
+                    target.thumbObj.thumbnails = [
+                        { url: dataUrl, width: 1280, height: 720 }
+                    ];
+                }
+                appliedThumbs.set(target.videoId, dataUrl);
+                syncDomThumbnails();
             });
         }
     }
 
     function fetchThumbDataUrl(thumbUrl, callback) {
-        var now = Date.now();
         var cached = thumbDataCache.get(thumbUrl);
-        if (cached) {
-            if ((now - cached.time) < CACHE_TTL) {
-                thumbDataCache.delete(thumbUrl);
-                thumbDataCache.set(thumbUrl, cached);
-                callback(cached.dataUrl);
-                return;
-            }
-            thumbDataCache.delete(thumbUrl);
+        if (cached && (Date.now() - cached.time) < CACHE_TTL) {
+            callback(cached.dataUrl);
+            return;
         }
+        if (cached) thumbDataCache.delete(thumbUrl);
 
-        var waiting = thumbInFlight.get(thumbUrl);
-        if (waiting) {
-            waiting.push(callback);
+        if (thumbInFlight.has(thumbUrl)) {
+            thumbInFlight.get(thumbUrl).push(callback);
             return;
         }
         thumbInFlight.set(thumbUrl, [callback]);
         youtv.request(thumbUrl, function (status, body) {
             var dataUrl = (status === 200 && typeof body === "string" && body.indexOf("data:image/") === 0) ? body : null;
             if (dataUrl) {
-                if (thumbDataCache.has(thumbUrl)) thumbDataCache.delete(thumbUrl);
-                pruneTimeMap(thumbDataCache, Date.now(), MAX_THUMB_CACHE);
+                if (!thumbDataCache.has(thumbUrl) && thumbDataCache.size >= MAX_THUMB_CACHE) {
+                    thumbDataCache.delete(thumbDataCache.keys().next().value);
+                }
                 thumbDataCache.set(thumbUrl, { time: Date.now(), dataUrl: dataUrl });
             }
-            var cbs = thumbInFlight.get(thumbUrl);
+            var cbs = thumbInFlight.get(thumbUrl) || [];
             thumbInFlight.delete(thumbUrl);
-            if (cbs) {
-                for (var i = 0; i < cbs.length; i++) {
-                    try { cbs[i](dataUrl); } catch (e) {}
-                }
+            for (var i = 0; i < cbs.length; i++) {
+                try { cbs[i](dataUrl); } catch (e) {}
             }
         });
     }
 
     function collectTargets(node, depth, out) {
-        if (!node || typeof node !== "object" || depth > 25) return;
+        if (!node || typeof node !== "object" || depth > 25) return out;
         if (Array.isArray(node)) {
             for (var i = 0; i < node.length; i++) collectTargets(node[i], depth + 1, out);
-            return;
+            return out;
         }
 
-        if (node.tileRenderer && typeof node.tileRenderer.contentId === "string" && VIDEO_ID_RE.test(node.tileRenderer.contentId)) {
+        if (node.tileRenderer && typeof node.tileRenderer.contentId === "string") {
             var tr = node.tileRenderer;
-            var meta = tr.metadata && tr.metadata.tileMetadataRenderer;
-            var hdr = tr.header && tr.header.tileHeaderRenderer;
-            out.push({
-                videoId: tr.contentId,
-                titleObj: meta && meta.title,
-                thumbObj: hdr && hdr.thumbnail
-            });
+            if (/^[A-Za-z0-9_-]{11}$/.test(tr.contentId)) {
+                var meta = tr.metadata && tr.metadata.tileMetadataRenderer;
+                var hdr = tr.header && tr.header.tileHeaderRenderer;
+                out.push({
+                    videoId: tr.contentId,
+                    titleObj: meta && meta.title,
+                    thumbObj: hdr && hdr.thumbnail
+                });
+            }
         }
 
-        for (var k = 0; k < RENDERER_KEYS.length; k++) {
-            var vr = node[RENDERER_KEYS[k]];
-            if (vr && typeof vr.videoId === "string" && VIDEO_ID_RE.test(vr.videoId)) {
+        var keys = ["gridVideoRenderer", "videoRenderer", "compactVideoRenderer", "playlistVideoRenderer"];
+        for (var k = 0; k < keys.length; k++) {
+            var vr = node[keys[k]];
+            if (vr && typeof vr.videoId === "string" && /^[A-Za-z0-9_-]{11}$/.test(vr.videoId)) {
                 out.push({
                     videoId: vr.videoId,
                     titleObj: vr.title,
@@ -362,7 +314,7 @@
             }
         }
 
-        if (node.videoDetails && typeof node.videoDetails.videoId === "string" && VIDEO_ID_RE.test(node.videoDetails.videoId)) {
+        if (node.videoDetails && typeof node.videoDetails.videoId === "string" && /^[A-Za-z0-9_-]{11}$/.test(node.videoDetails.videoId)) {
             out.push({
                 videoId: node.videoDetails.videoId,
                 videoDetails: node.videoDetails,
@@ -371,41 +323,34 @@
         }
 
         for (var prop in node) {
-            if (hasOwn.call(node, prop)) {
+            if (Object.prototype.hasOwnProperty.call(node, prop)) {
                 var val = node[prop];
                 if (val && typeof val === "object") collectTargets(val, depth + 1, out);
             }
         }
-    }
-
-    function scheduleTargetUpdate(target, settingsState, needBranding) {
-        if (settingsState.doCleanup) applyToTarget(target, null, settingsState);
-        if (!needBranding) return;
-        fetchBranding(target.videoId, function (entry) {
-            if (entry && (entry.title || entry.thumbUrl)) {
-                applyToTarget(target, entry, settingsState);
-            }
-        });
+        return out;
     }
 
     function onApiResponse(response, settings, text) {
         if (!feature.enabled()) return;
-        if (!youtv.mentions(text, MENTION_KEYS)) return;
+        if (!youtv.mentions(text, ["tileRenderer", "gridVideoRenderer", "videoRenderer", "compactVideoRenderer", "videoDetails"])) return;
 
-        var targets = [];
-        collectTargets(response, 0, targets);
+        var targets = collectTargets(response, 0, []);
         if (!targets.length) return;
 
-        var settingsState = {
-            useTitles: feature.settings.get("titles") !== false,
-            useThumbs: feature.settings.get("thumbnails") !== false,
-            showTitleIcon: feature.settings.get("show_title_icon") !== false,
-            doCleanup: feature.settings.get("cleanup_titles") === true
-        };
-        var needBranding = settingsState.useTitles || settingsState.useThumbs;
+        var doCleanup = feature.settings.get("cleanup_titles") === true;
+        var needBranding = feature.settings.get("titles") !== false || feature.settings.get("thumbnails") !== false;
 
         for (var i = 0; i < targets.length; i++) {
-            scheduleTargetUpdate(targets[i], settingsState, needBranding);
+            (function (target) {
+                if (doCleanup) applyToTarget(target, null);
+                if (!needBranding) return;
+                fetchBranding(target.videoId, function (entry) {
+                    if (entry && (entry.title || entry.thumbUrl)) {
+                        applyToTarget(target, entry);
+                    }
+                });
+            })(targets[i]);
         }
     }
 
@@ -452,7 +397,7 @@
             if (!vid) {
                 var src = img.getAttribute("src") || "";
                 if (src.indexOf("/vi/") === -1) continue;
-                var m = THUMB_PATH_RE.exec(src);
+                var m = /\/vi\/([A-Za-z0-9_-]{11})\//.exec(src);
                 if (!m) continue;
                 vid = m[1];
             }
@@ -474,16 +419,15 @@
                 if (!bgVid) {
                     var bg = (el.style && el.style.backgroundImage) || "";
                     if (!bg || bg.indexOf("/vi/") === -1) continue;
-                    var bm = THUMB_PATH_RE.exec(bg);
+                    var bm = /\/vi\/([A-Za-z0-9_-]{11})\//.exec(bg);
                     if (!bm) continue;
                     bgVid = bm[1];
                 }
                 var bgDataUrl = appliedThumbs.get(bgVid);
                 if (!bgDataUrl) continue;
 
-                var expectedBg = 'url("' + bgDataUrl + '")';
-                if (el.getAttribute("data-birdy-da-bg-vid") !== bgVid || (el.style && el.style.backgroundImage !== expectedBg)) {
-                    el.style.backgroundImage = expectedBg;
+                if (!el.getAttribute("data-birdy-da-bg-vid")) {
+                    el.style.backgroundImage = 'url("' + bgDataUrl + '")';
                     el.setAttribute("data-birdy-da-bg-vid", bgVid);
                 }
                 if (showThumbIcon) attachThumbBadge(el);

@@ -1,60 +1,38 @@
-﻿// Shared offline catalogs are embedded by Gradle from src/main/locales/*.json.
+// Shared offline catalogs are embedded by Gradle from src/main/locales/*.json.
 (function () {
     if (window.farotvI18n) return;
     var catalogs = window.__farotvTranslations || {};
     var listener = null;
     var lastLanguage = null;
-    var cachedRawLang = undefined;
-    var cachedParsedLang = null;
-    var PLACEHOLDER_RE = /\{([A-Za-z0-9_]+)\}/g;
-    var hasOwn = Object.prototype.hasOwnProperty;
-
-    function resolveSavedLanguage() {
-        var saved = localStorage.getItem("yt.leanback.default::YOUTV_LANGUAGE");
-        if (saved === null) {
-            cachedRawLang = null;
-            cachedParsedLang = null;
-            return null;
-        }
-        if (saved === cachedRawLang) {
-            return cachedParsedLang;
-        }
-        var resolved = null;
-        try {
-            var parsed = JSON.parse(saved);
-            var candidate = typeof parsed === "string" ? parsed : (parsed && parsed.data);
-            if (candidate && candidate !== "auto") resolved = candidate;
-        } catch (ignored) {}
-        cachedRawLang = saved;
-        cachedParsedLang = resolved;
-        return resolved;
-    }
 
     function configuredLanguage() {
         // User preference in Birdy Settings overrides YouTube/system language
         try {
-            var fromStorage = resolveSavedLanguage();
-            if (fromStorage) return fromStorage;
+            var saved = localStorage.getItem("yt.leanback.default::YOUTV_LANGUAGE");
+            if (saved !== null) {
+                var parsed = JSON.parse(saved);
+                var l = (typeof parsed === "string" ? parsed : (parsed && parsed.data));
+                if (l && l !== "auto") return l;
+            }
         } catch (ignored) {}
 
         // YouTube's explicit UI language takes precedence over the device/browser language.
         try {
             if (window.ytcfg && typeof window.ytcfg.get === "function") {
                 var hl = window.ytcfg.get("HL");
-                if (hl) return hl;
                 var context = window.ytcfg.get("INNERTUBE_CONTEXT");
+                if (hl) return hl;
                 if (context && context.client && context.client.hl) return context.client.hl;
             }
         } catch (ignored) {}
-
         var html = document.documentElement;
         return (html && html.lang) || navigator.language || "en";
     }
 
     function locale() {
         var requested = String(configuredLanguage()).toLowerCase().replace(/_/g, "-");
-        var language = hasOwn.call(catalogs, requested) ? requested : requested.split("-")[0];
-        if (!hasOwn.call(catalogs, language)) language = "en";
+        var language = Object.prototype.hasOwnProperty.call(catalogs, requested) ? requested : requested.split("-")[0];
+        if (!Object.prototype.hasOwnProperty.call(catalogs, language)) language = "en";
         if (lastLanguage !== language) {
             lastLanguage = language;
             if (listener) listener(language);
@@ -63,22 +41,12 @@
     }
 
     function t(key, values) {
-        var currentLocale = locale();
-        var selected = hasOwn.call(catalogs, currentLocale) ? catalogs[currentLocale] : null;
-        var fallback = hasOwn.call(catalogs, "en") ? catalogs.en : null;
-
-        var value;
-        if (selected && hasOwn.call(selected, key)) {
-            value = selected[key];
-        } else if (fallback && hasOwn.call(fallback, key)) {
-            value = fallback[key];
-        }
+        var selected = catalogs[locale()] || {};
+        var fallback = catalogs.en || {};
+        var value = Object.prototype.hasOwnProperty.call(selected, key) ? selected[key] : fallback[key];
         if (typeof value !== "string") return key;
-        if (!values || value.indexOf("{") === -1) return value;
-
-        PLACEHOLDER_RE.lastIndex = 0;
-        return value.replace(PLACEHOLDER_RE, function (token, name) {
-            return hasOwn.call(values, name) ? String(values[name]) : token;
+        return value.replace(/\{([A-Za-z0-9_]+)\}/g, function (token, name) {
+            return values && Object.prototype.hasOwnProperty.call(values, name) ? String(values[name]) : token;
         });
     }
 
@@ -86,17 +54,11 @@
         t: t,
         locale: locale,
         direction: function () { return locale() === "ar" ? "rtl" : "ltr"; },
-        onChange: function (callback) {
-            listener = callback;
-            lastLanguage = null;
-            locale();
-        },
+        onChange: function (callback) { listener = callback; lastLanguage = null; locale(); },
         setLanguage: function (lang) {
             try {
                 localStorage.setItem("yt.leanback.default::YOUTV_LANGUAGE", JSON.stringify(String(lang)));
             } catch (e) {}
-            cachedRawLang = undefined;
-            cachedParsedLang = null;
             lastLanguage = null;
             locale();
         }

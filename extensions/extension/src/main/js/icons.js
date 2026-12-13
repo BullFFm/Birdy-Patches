@@ -1,4 +1,4 @@
-﻿// Illustrations for the switches of our settings section, in the style of YouTube TV's own setting
+// Illustrations for the switches of our settings section, in the style of YouTube TV's own setting
 // pictures (cyan, red, yellow and teal shapes on the dark background).
 // A setting thumbnail must be an http(s) image (a data: URL is not drawn), so runtime.js gives each
 // switch a gstatic picture with "?farotv=<icon>" appended, and a constructed stylesheet replaces
@@ -7,8 +7,8 @@
     if (!window.youtv || !youtv.setIcons) return;
     // Navigation can inject the bundle repeatedly into the same document.
     // Rebuild only if our sheet was removed; each new document gets its own sheet.
-    var sheets = document.adoptedStyleSheets;
-    if (window.__farotvIconsSheet && sheets && sheets.indexOf(window.__farotvIconsSheet) !== -1) return;
+    if (window.__farotvIconsSheet &&
+        document.adoptedStyleSheets.indexOf(window.__farotvIconsSheet) !== -1) return;
 
     var C = "#0598C9", L = "#3FD3FF", R = "#FF4E45", Y = "#FFE27A", T = "#19E3B1", W = "#F1F1F1";
     var STROKE = ' fill="none" stroke-linecap="round" stroke-linejoin="round" ';
@@ -82,46 +82,29 @@
         '<circle cx="72" cy="54" r="44.5" fill="#1b1b1b"/><circle cx="72" cy="54" r="43" fill="#000"/>' +
         eye(57, true) + eye(87, false);
 
-    var BG_PROPS =
-        " background-size: contain !important;" +
-        " background-repeat: no-repeat !important;" +
-        " background-position: center !important;" +
-        " background-color: transparent !important; }";
-
-    function buildIconUrl(name) {
-        var viewBox = name === "creator" ? "21 3 102 102" : "0 0 144 108";
+    function url(name) {
         return "data:image/svg+xml," + encodeURIComponent(
-            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="' + viewBox + '">' + ICONS[name] + '</svg>'
-        );
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="' + (name === "creator" ? "21 3 102 102" : "0 0 144 108") + '">' +
+            ICONS[name] + '</svg>');
     }
 
-    var names = Object.keys(ICONS);
-    var rules = [];
-    var iconUrls = [];
-    for (var i = 0; i < names.length; i++) {
-        var iconName = names[i];
-        var iconUrl = buildIconUrl(iconName);
-        iconUrls.push(iconUrl);
-        rules.push(
-            '[style*="birdy=' + iconName + '"], [style*="farotv=' + iconName + '"] { background-image: url("' + iconUrl + '") !important;' + BG_PROPS
-        );
-    }
-
+    var rules = Object.keys(ICONS).map(function (name) {
+        return '[style*="birdy=' + name + '"], [style*="farotv=' + name + '"] { background-image: url("' + url(name) + '") !important;' +
+            " background-size: contain !important; background-repeat: no-repeat !important;" +
+            " background-position: center !important; background-color: transparent !important; }";
+    });
     try {
         var sheet = new CSSStyleSheet();
         sheet.replaceSync(rules.join("\n"));
-        if (sheets && typeof sheets.concat === "function") {
-            document.adoptedStyleSheets = sheets.concat([sheet]);
-        }
+        document.adoptedStyleSheets = document.adoptedStyleSheets.concat([sheet]);
         window.__farotvIconsSheet = sheet;
     } catch (e) {
         youtv.report("icons failed: " + e);
     }
-
     youtv.setIcons({
         ads: "ads", player: "player", "player.related": "related", "premium-promos": "premium",
         shorts: "shorts", topics: "topics", sponsorblock: "sponsorblock", "sponsorblock-colors": "sponsorblock", ryd: "ryd"
     });
     // For the preview page (branding/icons-preview.html).
-    youtv.iconUrls = iconUrls;
+    youtv.iconUrls = Object.keys(ICONS).map(url);
 })();

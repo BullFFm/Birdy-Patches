@@ -3,54 +3,55 @@
 //
 // Based on the runtime core of DylanDuff/utv-runtime (MIT License, Copyright (c) 2026 Dylan Duff):
 // JSON.parse hook for InnerTube responses and settings registered as YouTube client settings.
+//
+// youtv.feature({
+//     id: "shorts",                     // [a-z0-9-]+, unique; becomes the client setting YOUTV_SHORTS
+//     name: "Ocultar Shorts",           // switch title in Ajustes > YouTV
+//     summary: "...",                   // switch description
+//     defaultEnabled: true,             // true if omitted
+//     restart: false,                   // true: changing it shows the "restart needed" dialog
+//     settings: [{ key: "x", title: "...", summary: "...", default: false }],  // optional extra switches
+//     onResponse: function (response, settings, text) { ... }  // every parsed InnerTube response, only while
+// });                                                    // enabled; settings.get("x") reads an extra
 (function () {
     if (location.hostname !== "www.youtube.com" || window.youtv) return;
 
     var parse = JSON.parse;
     var t = window.farotvI18n.t;
-    var hasOwn = Object.prototype.hasOwnProperty;
 
     // ---- log ----------------------------------------------------------------------------------
+    // Console output of injected code never reaches logcat. report() briefly sets document.title to
+    // "tvp:<message>"; the patched navigation observer (titleWasSet) logs it under the tag TvPatches.
     var reportQueue = [];
-    var reportHead = 0;
     var savedTitle = null;
-    var flushScheduled = false;
-
-    function scheduleFlush() {
-        if (flushScheduled) return;
-        flushScheduled = true;
-        setTimeout(flushReports, 0);
-    }
-
     function report(message) {
         reportQueue.push(message);
-        if (!flushScheduled) scheduleFlush();
+        if (reportQueue.length === 1 && savedTitle === null) setTimeout(flushReports, 0);
     }
-
     function flushReports() {
-        flushScheduled = false;
         if (savedTitle === null) savedTitle = document.title;
-        if (reportHead >= reportQueue.length) {
-            reportQueue.length = 0;
-            reportHead = 0;
+        if (reportQueue.length === 0) {
             document.title = savedTitle;
             savedTitle = null;
             return;
         }
-        document.title = "tvp:" + reportQueue[reportHead++];
-        scheduleFlush();
+        document.title = "tvp:" + reportQueue.shift();
+        setTimeout(flushReports, 0);
     }
 
     // ---- settings -----------------------------------------------------------------------------
+    // Registered as YouTube client settings, so the app draws, toggles and stores them itself:
+    // localStorage "yt.leanback.default::<key>" = {"data": <bool>}.
     var STORAGE_PREFIX = "yt.leanback.default::";
     var CATEGORY_ID = "SETTING_CAT_YOUTV";
-    var RESTART_SETTING = { key: "YOUTV_RESTART_REQUEST", defaultValue: false };
+    var RESTART_SETTING = { key: "YOUTV_RESTART_REQUEST", defaultValue: false };  // see restart dialog
     var OPEN_HUB_SETTING = { key: "BIRDY_OPEN_HUB_REQUEST", defaultValue: false };
     var ENTER_PIP_SETTING = { key: "BIRDY_ENTER_PIP_REQUEST", defaultValue: false };
-    var settings = [];
-    var registry = null;
-    var defaults = null;
+    var settings = [];          // { key, title, summary, defaultValue } in display order
+    var registry = null;        // YouTube's known client settings ({ KEY: true })
+    var defaults = null;        // YouTube's client setting defaults (Map)
 
+    // Cache decoding, not storage reads: native switches must take effect immediately.
     var decodedSettings = Object.create(null);
     function readSetting(setting) {
         try {
@@ -74,6 +75,8 @@
         defaults.set(setting.key, setting.defaultValue);
     }
 
+    // Both objects are minified, so find them by content: the registry is the plain object holding
+    // ENABLE_PREVIEWS_WITH_SOUND: true, the defaults are the Map with that key.
     function findRegistry() {
         var namespace = window._yttv;
         if (!namespace) return false;
@@ -92,7 +95,7 @@
             registry = defaults = null;
             return false;
         }
-        for (var j = 0; j < settings.length; j++) registerSetting(settings[j]);
+        settings.forEach(registerSetting);
         registerSetting(RESTART_SETTING);
         registerSetting(OPEN_HUB_SETTING);
         registerSetting(ENTER_PIP_SETTING);
@@ -101,6 +104,9 @@
     }
 
     // ---- restart dialog -----------------------------------------------------------------------
+    // Switches marked restart: true open YouTube's own confirmation dialog. Its "Reiniciar" button
+    // stores the hidden client setting YOUTV_RESTART_REQUEST; the storage hook below sees that write
+    // and reloads youtube.com/tv, which fetches the menu (guide) again, like a fresh start.
     var CLOSE_POPUP = { signalAction: { signal: "CLOSE_POPUP" } };
 
     function restartDialogCommand() {
@@ -124,6 +130,8 @@
         } } } };
     }
 
+    // The switch reads its on/off state from enableServiceEndpoint.setClientSettingEndpoint, so that
+    // key has to stay at the top level. The dialog goes in a commandExecutorCommand next to it.
     function settingCommand(setting, value) {
         var save = clientSettingEndpoint(setting.key, value);
         if (!setting.restart) return save;
@@ -131,26 +139,16 @@
         return save;
     }
 
-    function hasTrueFlag(value) {
-        if (typeof value === "string") return value.indexOf("true") !== -1;
-        if (value === true) return true;
-        return false;
-    }
-
     function isRestartRequest(key, value) {
-        return key === STORAGE_PREFIX + RESTART_SETTING.key && hasTrueFlag(value);
+        return key === STORAGE_PREFIX + RESTART_SETTING.key && String(value).indexOf("true") !== -1;
     }
 
     function isOpenHubRequest(key, value) {
-        return key === STORAGE_PREFIX + OPEN_HUB_SETTING.key && hasTrueFlag(value);
+        return key === STORAGE_PREFIX + OPEN_HUB_SETTING.key && String(value).indexOf("true") !== -1;
     }
 
     function isEnterPipRequest(key, value) {
-        return key === STORAGE_PREFIX + ENTER_PIP_SETTING.key && hasTrueFlag(value);
-    }
-
-    function safeRemoveItem(key) {
-        try { localStorage.removeItem(key); } catch (e) {}
+        return key === STORAGE_PREFIX + ENTER_PIP_SETTING.key && String(value).indexOf("true") !== -1;
     }
 
     var restarting = false;
@@ -158,34 +156,33 @@
         if (restarting) return;
         restarting = true;
         report("restart requested");
-        safeRemoveItem(STORAGE_PREFIX + RESTART_SETTING.key);
+        try { localStorage.removeItem(STORAGE_PREFIX + RESTART_SETTING.key); } catch (e) {}
         setTimeout(function () { location.reload(); }, 300);
     }
 
     try {
         var setItem = Storage.prototype.setItem;
         Storage.prototype.setItem = function (key, value) {
-            var result = setItem.call(this, key, value);
+            var result = setItem.apply(this, arguments);
             try {
-                if (this === localStorage) {
-                    if (isRestartRequest(key, value)) {
-                        restartApp();
-                    } else if (isOpenHubRequest(key, value)) {
-                        safeRemoveItem(STORAGE_PREFIX + OPEN_HUB_SETTING.key);
-                        if (window.birdyTvSettingsHub && typeof window.birdyTvSettingsHub.open === "function") {
-                            setTimeout(function () { window.birdyTvSettingsHub.open(); }, 0);
-                        }
-                    } else if (isEnterPipRequest(key, value)) {
-                        safeRemoveItem(STORAGE_PREFIX + ENTER_PIP_SETTING.key);
-                        report("@enterpip");
+                if (this === localStorage && isRestartRequest(key, value)) restartApp();
+                if (this === localStorage && isOpenHubRequest(key, value)) {
+                    try { localStorage.removeItem(STORAGE_PREFIX + OPEN_HUB_SETTING.key); } catch (e) {}
+                    if (window.birdyTvSettingsHub && typeof window.birdyTvSettingsHub.open === "function") {
+                        setTimeout(function () { window.birdyTvSettingsHub.open(); }, 0);
                     }
+                }
+                if (this === localStorage && isEnterPipRequest(key, value)) {
+                    try { localStorage.removeItem(STORAGE_PREFIX + ENTER_PIP_SETTING.key); } catch (e) {}
+                    report("@enterpip");
                 }
             } catch (e) {}
             return result;
         };
-        safeRemoveItem(STORAGE_PREFIX + RESTART_SETTING.key);
-        safeRemoveItem(STORAGE_PREFIX + OPEN_HUB_SETTING.key);
-        safeRemoveItem(STORAGE_PREFIX + ENTER_PIP_SETTING.key);
+        // A leftover request (for example the app was closed before the reload) is dropped.
+        localStorage.removeItem(STORAGE_PREFIX + RESTART_SETTING.key);
+        localStorage.removeItem(STORAGE_PREFIX + OPEN_HUB_SETTING.key);
+        localStorage.removeItem(STORAGE_PREFIX + ENTER_PIP_SETTING.key);
     } catch (e) {
         report("restart hook failed: " + e);
     }
@@ -204,53 +201,37 @@
         return { setClientSettingEndpoint: { settingDatas: [{ clientSettingEnum: { item: key }, boolValue: value }] } };
     }
 
+    // The Settings response is items[] of settingCategoryCollectionRenderer. Ours goes right after
+    // the first category, and only once the registry is patched (so every switch can be stored).
+    // Title of our settings section: "<app name> Patches" ("BirdyTV Patches").
     function sectionTitle() {
         return t("section.title", { brand: window.__youtvBranding || "BirdyTV" });
     }
 
+    // Changes to YouTube's own first settings category (sent by the server):
+    // - "Compras y membresias" (itemId MANAGE_PURCHASES_AND_MEMBERSHIPS*) is removed;
+    // - the "Obtener YouTube Premium" card (itemId PREMIUM_LANDING_PAGE*) is removed.
+    // "Acerca de": "Ayuda" (ABOUT_HELP) and "Enviar comentarios" (the action item whose command
+    // is a feedback one) are removed, and two items about the bundle and its author go first.
     var GSTATIC_PICTURE = "https://www.gstatic.com/ytlr/img/autoplay.png?birdy=";
 
+    // Built every time the Settings page loads: the YouTube version comes from the installed app
+    // (TvScripts sets window.__youtubeVersion), the list from the features that are switched on.
     var FEATURE_LABELS = [
         ["ads", "about.ads"], ["shorts", "about.shorts"], ["sponsorblock", "about.sponsorblock"],
         ["ryd", "about.ryd"], ["premium-promos", "about.premium-promos"]
     ];
 
-    var features = [];
-    var featuresById = Object.create(null);
-
-    function isFeatureEnabledById(id) {
-        var feature = featuresById[id];
-        return feature ? feature.enabled() : false;
-    }
-
     function aboutSummary() {
-        var on = [];
-        for (var i = 0; i < FEATURE_LABELS.length; i++) {
-            var pair = FEATURE_LABELS[i];
-            if (isFeatureEnabledById(pair[0])) on.push(t(pair[1]));
-        }
+        var on = FEATURE_LABELS.filter(function (pair) {
+            for (var i = 0; i < features.length; i++) {
+                if (features[i].id === pair[0]) return features[i].enabled();
+            }
+            return false;
+        }).map(function (pair) { return t(pair[1]); });
         var list = on.length > 1 ? on.slice(0, -1).join(", ") + t("list.and") + on[on.length - 1] : (on[0] || "");
         var youtube = window.__youtubeVersion ? "YouTube " + window.__youtubeVersion : "YouTube";
         return t("about.summary", { youtube: youtube, features: list ? ": " + list + "." : "." });
-    }
-
-    function hasFeedbackKey(obj, depth) {
-        if (!obj || typeof obj !== "object" || depth > 4) return false;
-        if (obj.feedbackEndpoint || obj.getReportFormEndpoint) return true;
-        for (var k in obj) {
-            if (!hasOwn.call(obj, k)) continue;
-            if (/feedback/i.test(k)) return true;
-            var v = obj[k];
-            if (typeof v === "string" && /feedback/i.test(v)) return true;
-            if (v && typeof v === "object" && hasFeedbackKey(v, depth + 1)) return true;
-        }
-        return false;
-    }
-
-    function isFeedbackAction(action) {
-        if (!action || action.itemId) return false;
-        var target = action.serviceEndpoint || action;
-        return hasFeedbackKey(target, 0);
     }
 
     function adjustAbout(category) {
@@ -259,22 +240,15 @@
             var item = items[i] || {};
             var readOnly = item.settingReadOnlyItemRenderer;
             var action = item.settingActionRenderer;
-            if ((readOnly && readOnly.itemId === "ABOUT_HELP") || isFeedbackAction(action)) {
-                items.splice(i, 1);
-                continue;
-            }
-            if (action && /^(FAROTV|BIRDY)_/.test(action.itemId || "")) {
+            if ((readOnly && readOnly.itemId === "ABOUT_HELP") ||
+                (action && !action.itemId && /feedback/i.test(JSON.stringify(action.serviceEndpoint || action)))) {
                 items.splice(i, 1);
             }
         }
-    }
-
-    function firstRenderer(item) {
-        if (!item || typeof item !== "object") return null;
-        for (var key in item) {
-            if (hasOwn.call(item, key)) return item[key];
+        for (var k = items.length - 1; k >= 0; k--) {
+            var own = items[k] && items[k].settingActionRenderer;
+            if (own && /^(FAROTV|BIRDY)_/.test(own.itemId || "")) items.splice(k, 1);
         }
-        return null;
     }
 
     function adjustYouTubeCategories(items) {
@@ -286,15 +260,18 @@
                 continue;
             }
             for (var j = category.items.length - 1; j >= 0; j--) {
-                var card = firstRenderer(category.items[j]);
+                // Signed out these are settingActionRenderer; signed in, "Compras y membresias"
+                // is a settingsPaneRenderer (QR code). The itemId is the same in both.
+                var item = category.items[j];
+                var card = item && item[Object.keys(item)[0]];
                 if (!card || typeof card !== "object") continue;
                 var itemId = card.itemId || "";
-                if (itemId.indexOf("MANAGE_PURCHASES_AND_MEMBERSHIPS") === 0) {
+                if (/^MANAGE_PURCHASES_AND_MEMBERSHIPS/.test(itemId)) {
                     category.items.splice(j, 1);
                     report("settings: purchases and memberships hidden");
                     continue;
                 }
-                if (itemId.indexOf("PREMIUM_") === 0) {
+                if (/^PREMIUM_/.test(itemId)) {
                     category.items.splice(j, 1);
                     report("settings: premium card hidden");
                 }
@@ -302,6 +279,8 @@
         }
     }
 
+    // Pictures of our switches (icons.js): a gstatic picture tagged "?farotv=<icon>" that a
+    // stylesheet replaces. Sub-switches use their feature's icon unless they have their own.
     var icons = {};
     function setIcons(map) { icons = map || {}; }
     function settingThumbnail(setting) {
@@ -312,9 +291,8 @@
 
     function injectSettingsCategory(response) {
         var items = response.items;
-        if (!Array.isArray(items)) return;
-        adjustYouTubeCategories(items);
-        if (!registry || !settings.length) return;
+        if (Array.isArray(items)) adjustYouTubeCategories(items);
+        if (!registry || !settings.length || !Array.isArray(items)) return;
         var isSettings = false;
         for (var i = 0; i < items.length; i++) {
             var category = items[i] && items[i].settingCategoryCollectionRenderer;
@@ -338,16 +316,19 @@
             } }
         } };
 
-        var insertAt = items.length > 1 ? 1 : items.length;
-        items.splice(insertAt, 0, { settingCategoryCollectionRenderer: {
+        var categoryItems = [hubItem];
+
+        items.splice(1, 0, { settingCategoryCollectionRenderer: {
             title: runs(sectionTitle()),
             categoryId: CATEGORY_ID,
             focused: false,
-            items: [hubItem]
+            items: categoryItems
         } });
     }
 
     // ---- features -----------------------------------------------------------------------------
+    var features = [];
+
     function settingKey(id, key) {
         return ("YOUTV_" + id + (key ? "_" + key : "")).toUpperCase().replace(/[^A-Z0-9]/g, "_");
     }
@@ -355,7 +336,9 @@
     function defineFeature(definition) {
         var id = definition && definition.id;
         if (!/^[a-z0-9-]+$/.test(id || "")) return report("feature rejected: invalid id " + id);
-        if (featuresById[id]) return featuresById[id];
+        for (var i = 0; i < features.length; i++) {
+            if (features[i].id === id) return;
+        }
 
         var master = {
             feature: id,
@@ -367,11 +350,9 @@
             defaultValue: definition.defaultEnabled !== false,
             restart: !!definition.restart
         };
-        var extras = Object.create(null);
+        var extras = {};
         var own = [master];
-        var extraDefs = definition.settings || [];
-        for (var j = 0; j < extraDefs.length; j++) {
-            var extra = extraDefs[j];
+        (definition.settings || []).forEach(function (extra) {
             var setting = {
                 feature: id,
                 extra: extra.key,
@@ -385,28 +366,29 @@
             };
             extras[extra.key] = setting;
             own.push(setting);
-        }
-        for (var k = 0; k < own.length; k++) {
-            var item = own[k];
-            settings.push(item);
-            if (registry) registerSetting(item);
-        }
+        });
+        own.forEach(function (setting) {
+            settings.push(setting);
+            if (registry) registerSetting(setting);
+        });
 
         var feature = {
             id: id,
             definition: definition,
             enabled: function () { return readSetting(master); },
             settings: {
-                get: function (key) { return hasOwn.call(extras, key) ? readSetting(extras[key]) : undefined; }
+                get: function (key) { return extras[key] ? readSetting(extras[key]) : undefined; }
             }
         };
         features.push(feature);
-        featuresById[id] = feature;
         return feature;
     }
 
     // ---- network ------------------------------------------------------------------------------
-    var pending = Object.create(null);
+    // The page's Content Security Policy blocks requests to other sites, so the app's Java side
+    // makes them (TvScripts.onTitle sees "@req <id> <url>", only for an allow-list of hosts) and
+    // hands the answer back through youtv.deliver(id, status, body).
+    var pending = {};
     var pendingUrls = Object.create(null);
     var nextRequest = 1;
 
@@ -440,11 +422,10 @@
         delete pending[id];
         if (entry.url) delete pendingUrls[entry.url];
         clearTimeout(entry.timer);
-        var callbacks = entry.callbacks;
-        for (var i = 0; i < callbacks.length; i++) {
-            try { callbacks[i](status, body); }
+        entry.callbacks.forEach(function (callback) {
+            try { callback(status, body); }
             catch (e) { report("request " + id + " callback failed: " + e); }
-        }
+        });
     }
 
     // ---- shared tree filters ------------------------------------------------------------------
@@ -464,50 +445,38 @@
             } catch (e) { report(feature.id + ": prepare failed: " + e); }
         }
         var visited = active.length ? youtv.applyTreeFilters(response, active) : 0;
-        for (var j = 0; j < active.length; j++) {
-            if (active[j].removed && active[j].rule.report) active[j].rule.report(active[j].removed);
+        for (var i = 0; i < active.length; i++) {
+            if (active[i].removed && active[i].rule.report) active[i].rule.report(active[i].removed);
         }
         if (profiling) {
             var stats = profiling.treeFilters;
             var elapsed = clock() - started;
-            stats.responses++;
-            stats.walks += active.length ? 1 : 0;
-            stats.rules += active.length;
-            stats.nodes += visited;
-            stats.ms += elapsed;
-            if (elapsed > stats.maxMs) stats.maxMs = elapsed;
+            stats.responses++; stats.walks += active.length ? 1 : 0;
+            stats.rules += active.length; stats.nodes += visited;
+            stats.ms += elapsed; stats.maxMs = Math.max(stats.maxMs, elapsed);
         }
     }
 
     // ---- response hook ------------------------------------------------------------------------
     function emptyPerformance() {
-        return {
-            responses: 0, chars: 0, parseMs: 0, scriptsMs: 0, maxScriptsMs: 0,
-            features: Object.create(null),
-            treeFilters: { responses: 0, walks: 0, rules: 0, nodes: 0, ms: 0, maxMs: 0 }
-        };
+        return { responses: 0, chars: 0, parseMs: 0, scriptsMs: 0, maxScriptsMs: 0, features: {}, treeFilters: { responses: 0, walks: 0, rules: 0, nodes: 0, ms: 0, maxMs: 0 } };
     }
     var profiling = window.__farotvDiagnostics && window.performance &&
         typeof window.performance.now === "function" ? emptyPerformance() : null;
     function clock() { return window.performance.now(); }
-
-    JSON.parse = function (rawText, reviver) {
+    JSON.parse = function () {
         var started = profiling ? clock() : 0;
-        var result = reviver !== undefined
-            ? parse.call(this, rawText, reviver)
-            : parse.call(this, rawText);
+        var result = parse.apply(this, arguments);
         if (!result || typeof result !== "object") return result;
         var parsedAt = profiling ? clock() : 0;
-        var text = typeof rawText === "string" ? rawText : "";
-
+        // The raw text is passed on so features can skip responses without their markers
+        // (youtv.mentions): searching the text is much cheaper than walking the parsed tree.
+        var text = typeof arguments[0] === "string" ? arguments[0] : "";
         try {
-            if (!text || text.indexOf("settingCategoryCollectionRenderer") !== -1) {
-                injectSettingsCategory(result);
-            }
+            injectSettingsCategory(result);
         } catch (e) {
             report("settings: inject failed: " + e);
         }
-
         var treeDone = false;
         for (var i = 0; i < features.length; i++) {
             var feature = features[i];
@@ -529,19 +498,16 @@
             if (profiling) {
                 var own = profiling.features[feature.id] || { calls: 0, ms: 0, maxMs: 0 };
                 var elapsed = clock() - featureStart;
-                own.calls++;
-                own.ms += elapsed;
-                if (elapsed > own.maxMs) own.maxMs = elapsed;
+                own.calls++; own.ms += elapsed; own.maxMs = Math.max(own.maxMs, elapsed);
                 profiling.features[feature.id] = own;
             }
         }
         if (profiling) {
             var scriptsMs = clock() - parsedAt;
-            profiling.responses++;
-            profiling.chars += text.length;
+            profiling.responses++; profiling.chars += text.length;
             profiling.parseMs += parsedAt - started;
             profiling.scriptsMs += scriptsMs;
-            if (scriptsMs > profiling.maxScriptsMs) profiling.maxScriptsMs = scriptsMs;
+            profiling.maxScriptsMs = Math.max(profiling.maxScriptsMs, scriptsMs);
         }
         return result;
     };
@@ -549,11 +515,12 @@
     window.youtv = {
         report: report,
         t: t,
-        locale: function () { return window.farotvI18n.locale(); },
+        locale: window.farotvI18n.locale,
         rawParse: parse,
         feature: defineFeature,
         request: request,
         translate: translate,
+        // true if the response text contains any of the markers (or the text is unknown).
         mentions: function (text, markers) {
             if (!text) return true;
             for (var i = 0; i < markers.length; i++) {
@@ -569,12 +536,10 @@
             return snapshot;
         },
         status: function () {
-            var list = [];
-            for (var i = 0; i < features.length; i++) {
-                var f = features[i];
-                list.push(f.id + (f.enabled() ? " (on)" : " (off)"));
-            }
-            return { registry: !!registry, features: list };
+            return {
+                registry: !!registry,
+                features: features.map(function (f) { return f.id + (f.enabled() ? " (on)" : " (off)"); })
+            };
         }
     };
     report("runtime loaded on " + location.href);

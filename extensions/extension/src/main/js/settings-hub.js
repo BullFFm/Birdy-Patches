@@ -225,53 +225,39 @@
     }
 
     // ---- Storage helpers ----------------------------------------------------------------------
-    var storageCache = Object.create(null);
-
-    function readParsedStorage(key) {
-        var fullKey = STORAGE_PREFIX + key;
-        try {
-            var raw = localStorage.getItem(fullKey);
-            var entry = storageCache[fullKey];
-            if (!entry || entry.raw !== raw) {
-                var parsed;
-                if (raw !== null) {
-                    parsed = JSON.parse(raw);
-                }
-                entry = storageCache[fullKey] = { raw: raw, parsed: parsed };
-            }
-            return entry.parsed;
-        } catch (e) {}
-        return undefined;
-    }
-
-    function writeCachedStorage(key, valToSerialize) {
-        var fullKey = STORAGE_PREFIX + key;
-        try {
-            var raw = JSON.stringify(valToSerialize);
-            localStorage.setItem(fullKey, raw);
-            storageCache[fullKey] = { raw: raw, parsed: valToSerialize };
-        } catch (e) {}
-    }
-
     function getBool(key, def) {
-        var parsed = readParsedStorage(key);
-        if (parsed && typeof parsed.data === "boolean") return parsed.data;
+        try {
+            var raw = localStorage.getItem(STORAGE_PREFIX + key);
+            if (raw !== null) {
+                var parsed = JSON.parse(raw);
+                if (parsed && typeof parsed.data === "boolean") return parsed.data;
+            }
+        } catch (e) {}
         return def !== undefined ? def : true;
     }
 
     function setBool(key, val) {
-        writeCachedStorage(key, { data: !!val });
+        try {
+            localStorage.setItem(STORAGE_PREFIX + key, JSON.stringify({ data: !!val }));
+        } catch (e) {}
     }
 
     function getString(key, def) {
-        var parsed = readParsedStorage(key);
-        if (typeof parsed === "string") return parsed;
-        if (parsed && typeof parsed.data === "string") return parsed.data;
+        try {
+            var raw = localStorage.getItem(STORAGE_PREFIX + key);
+            if (raw !== null) {
+                var parsed = JSON.parse(raw);
+                if (typeof parsed === "string") return parsed;
+                if (parsed && typeof parsed.data === "string") return parsed.data;
+            }
+        } catch (e) {}
         return def !== undefined ? def : "";
     }
 
     function setString(key, val) {
-        writeCachedStorage(key, String(val));
+        try {
+            localStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(String(val)));
+        } catch (e) {}
     }
 
     function getSponsorMode(key) {
@@ -2061,10 +2047,6 @@
         focusArea = "sidebar";
         updateFocusUI();
 
-        if (closeKeyupTimer) {
-            clearTimeout(closeKeyupTimer);
-            closeKeyupTimer = null;
-        }
         window.removeEventListener("keydown", onKeyDown, true);
         window.addEventListener("keydown", onKeyDown, true);
         window.removeEventListener("keyup", stopEvent, true);
@@ -2072,17 +2054,12 @@
         youtv.report("settings-hub: opened");
     }
 
-    var closeKeyupTimer = null;
-
     function closeHub() {
         closeDropdown();
-        closeColorPicker(false);
         if (!screenEl) return;
         screenEl.classList.remove("show");
         window.removeEventListener("keydown", onKeyDown, true);
-        if (closeKeyupTimer) clearTimeout(closeKeyupTimer);
-        closeKeyupTimer = setTimeout(function () {
-            closeKeyupTimer = null;
+        setTimeout(function () {
             window.removeEventListener("keyup", stopEvent, true);
         }, 250);
         youtv.report("settings-hub: closed");

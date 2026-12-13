@@ -6,24 +6,12 @@
 (function () {
     if (!window.youtv) return;
 
-    var hasOwn = Object.prototype.hasOwnProperty;
-
     function isShorts(item) {
         if (!item || typeof item !== "object") return false;
         var entry = item.guideEntryRenderer;
         if (entry) return !!(entry.navigationEndpoint && entry.navigationEndpoint.reelWatchEndpoint);
         var shelf = item.shelfRenderer;
         return !!shelf && shelf.tvhtml5ShelfRendererType === "TVHTML5_SHELF_RENDERER_TYPE_SHORTS";
-    }
-
-    function hasShortsOverlay(overlays) {
-        if (!Array.isArray(overlays)) return false;
-        for (var i = 0; i < overlays.length; i++) {
-            var ov = overlays[i];
-            var ts = ov && ov.thumbnailOverlayTimeStatusRenderer;
-            if (ts && ts.style === "SHORTS") return true;
-        }
-        return false;
     }
 
     function isShortItemAnywhere(item) {
@@ -39,72 +27,26 @@
         var cmd = r.rendererContext && r.rendererContext.commandContext &&
             r.rendererContext.commandContext.onTap && r.rendererContext.commandContext.onTap.innertubeCommand;
         if (cmd && cmd.reelWatchEndpoint) return true;
-        if (hasShortsOverlay(r.thumbnailOverlays)) return true;
+        var overlays = [];
+        if (Array.isArray(r.thumbnailOverlays)) overlays = overlays.concat(r.thumbnailOverlays);
         var th = r.header && r.header.tileHeaderRenderer;
-        if (th && hasShortsOverlay(th.thumbnailOverlays)) return true;
+        if (th && Array.isArray(th.thumbnailOverlays)) overlays = overlays.concat(th.thumbnailOverlays);
+        for (var i = 0; i < overlays.length; i++) {
+            var ts = overlays[i] && overlays[i].thumbnailOverlayTimeStatusRenderer;
+            if (ts && ts.style === "SHORTS") return true;
+        }
         return false;
     }
 
-    function parseBoolSetting(key) {
+    function isHideEverywhereEnabled() {
         try {
-            var raw = localStorage.getItem(key);
+            var raw = localStorage.getItem("yt.leanback.default::YOUTV_SHORTS_EVERYWHERE");
             if (!raw) return false;
             var p = youtv.rawParse ? youtv.rawParse(raw) : JSON.parse(raw);
             return p === true || (p && p.data === true);
         } catch (e) {
             return false;
         }
-    }
-
-    function isHideEverywhereEnabled() {
-        return parseBoolSetting("yt.leanback.default::YOUTV_SHORTS_EVERYWHERE");
-    }
-
-    function filterShortsArray(arr, depth, stack, counter) {
-        var len = arr.length;
-        var write = 0;
-        var nextDepth = depth + 1;
-        for (var read = 0; read < len; read++) {
-            var it = arr[read];
-            if (isShortItemAnywhere(it)) {
-                counter.removed++;
-                continue;
-            }
-            if (it && typeof it === "object" && nextDepth <= 28) {
-                stack.push({ node: it, depth: nextDepth });
-            }
-            if (write !== read) arr[write] = it;
-            write++;
-        }
-        if (write !== len) arr.length = write;
-    }
-
-    function stripShortsEverywhere(response) {
-        var counter = { removed: 0 };
-        var stack = [{ node: response, depth: 0 }];
-        while (stack.length > 0) {
-            var current = stack.pop();
-            var node = current.node;
-            var depth = current.depth;
-            if (!node || typeof node !== "object" || depth > 28) continue;
-
-            if (Array.isArray(node)) {
-                filterShortsArray(node, depth, stack, counter);
-                continue;
-            }
-
-            var nextDepth = depth + 1;
-            if (nextDepth <= 28) {
-                for (var k in node) {
-                    if (!hasOwn.call(node, k)) continue;
-                    var child = node[k];
-                    if (child && typeof child === "object") {
-                        stack.push({ node: child, depth: nextDepth });
-                    }
-                }
-            }
-        }
-        return counter.removed;
     }
 
     youtv.feature({
@@ -136,7 +78,31 @@
                 text.indexOf("shortsLockupViewModel") === -1) {
                 return;
             }
-            var removed = stripShortsEverywhere(response);
+            var removed = 0;
+            function walk(node, depth) {
+                if (!node || typeof node !== "object" || depth > 28) return;
+                if (Array.isArray(node)) {
+                    var write = 0;
+                    for (var read = 0; read < node.length; read++) {
+                        var it = node[read];
+                        if (isShortItemAnywhere(it)) {
+                            removed++;
+                            continue;
+                        }
+                        if (it && typeof it === "object") walk(it, depth + 1);
+                        if (write !== read) node[write] = it;
+                        write++;
+                    }
+                    if (write !== node.length) node.length = write;
+                    return;
+                }
+                for (var k in node) {
+                    if (!Object.prototype.hasOwnProperty.call(node, k)) continue;
+                    var child = node[k];
+                    if (child && typeof child === "object") walk(child, depth + 1);
+                }
+            }
+            walk(response, 0);
             if (removed > 0) youtv.report("shorts-everywhere: removed " + removed + " item(s)");
         }
     });
@@ -150,15 +116,22 @@
             return cachedAutoScroll;
         }
         autoScrollCheckedAt = now;
-        cachedAutoScroll = parseBoolSetting("yt.leanback.default::YOUTV_SHORTS_AUTOSCROLL");
-        return cachedAutoScroll;
+        try {
+            var raw = localStorage.getItem("yt.leanback.default::YOUTV_SHORTS_AUTOSCROLL");
+            if (!raw) {
+                cachedAutoScroll = false;
+                return false;
+            }
+            var p = youtv.rawParse ? youtv.rawParse(raw) : JSON.parse(raw);
+            cachedAutoScroll = p === true || (p && p.data === true);
+            return cachedAutoScroll;
+        } catch (e) {
+            cachedAutoScroll = false;
+            return false;
+        }
     }
 
     if (typeof document !== "undefined" && typeof window !== "undefined") {
-        var SHORTS_EL_SELECTOR = "ytlr-shorts-page, ytlr-reel-player-overlay-renderer, ytlr-shorts-player-overlay-renderer, ytlr-reel-video-renderer, ytlr-shorts-player, [class*='reel-player-overlay'], [class*='shorts-player']";
-        var SHORT_ID_RE = /(?:\/shorts\/|[?&#]v=)([A-Za-z0-9_-]{11})/;
-        var SHORTS_URL_RE = /\/shorts\b|reelWatchEndpoint|isShorts|\breel\b/i;
-
         var lastUserKeyAt = 0;
         var lastAdvanceAt = 0;
         var lastShortVid = "";
@@ -230,7 +203,7 @@
                     return true;
                 }
                 var href = (location.href || "") + " " + (location.hash || "");
-                if (SHORTS_URL_RE.test(href)) return true;
+                if (/\/shorts\b|reelWatchEndpoint|isShorts|\breel\b/i.test(href)) return true;
                 var player = findShortPlayer();
                 if (player && typeof player.getPlayerResponse === "function") {
                     var pr = player.getPlayerResponse();
@@ -238,7 +211,9 @@
                 }
                 if (video && hasShortsAncestor(video)) return true;
                 if (typeof document.querySelector === "function") {
-                    var shortsEl = document.querySelector(SHORTS_EL_SELECTOR);
+                    var shortsEl = document.querySelector(
+                        "ytlr-shorts-page, ytlr-reel-player-overlay-renderer, ytlr-shorts-player-overlay-renderer, ytlr-reel-video-renderer, ytlr-shorts-player, [class*='reel-player-overlay'], [class*='shorts-player']"
+                    );
                     if (shortsEl && isElementVisible(shortsEl)) return true;
                 }
                 if (video && video.videoHeight > video.videoWidth && video.videoWidth > 0) {
@@ -262,7 +237,7 @@
                     if (d && d.video_id) return String(d.video_id);
                 }
             } catch (e) {}
-            var m = SHORT_ID_RE.exec((location.hash || "") + " " + (location.href || ""));
+            var m = /(?:\/shorts\/|[?&#]v=)([A-Za-z0-9_-]{11})/.exec((location.hash || "") + " " + (location.href || ""));
             return m ? m[1] : "";
         }
 
@@ -285,6 +260,8 @@
             return { cur: cur, dur: dur };
         }
 
+        var lastLoggedVid = "";
+
         function findActiveVideo() {
             if (typeof document.querySelectorAll !== "function") {
                 return typeof document.querySelector === "function" ? document.querySelector("video") : null;
@@ -305,19 +282,18 @@
             return best || vids[0];
         }
 
-        function dispatchArrowDown(target, type) {
-            var ev = new KeyboardEvent(type, { key: "ArrowDown", code: "ArrowDown", bubbles: true, cancelable: true });
-            try { Object.defineProperty(ev, "keyCode", { get: function () { return 40; } }); } catch (e) {}
-            try { Object.defineProperty(ev, "which", { get: function () { return 40; } }); } catch (e) {}
-            target.dispatchEvent(ev);
-        }
-
         function fireDownKey() {
             inSyntheticDown = true;
             try {
                 var target = document.activeElement || document.body || window;
-                dispatchArrowDown(target, "keydown");
-                dispatchArrowDown(target, "keyup");
+                var ev = new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", bubbles: true, cancelable: true });
+                try { Object.defineProperty(ev, "keyCode", { get: function () { return 40; } }); } catch (e) {}
+                try { Object.defineProperty(ev, "which", { get: function () { return 40; } }); } catch (e) {}
+                target.dispatchEvent(ev);
+                var evUp = new KeyboardEvent("keyup", { key: "ArrowDown", code: "ArrowDown", bubbles: true, cancelable: true });
+                try { Object.defineProperty(evUp, "keyCode", { get: function () { return 40; } }); } catch (e) {}
+                try { Object.defineProperty(evUp, "which", { get: function () { return 40; } }); } catch (e) {}
+                target.dispatchEvent(evUp);
             } catch (e) {
             } finally {
                 inSyntheticDown = false;
@@ -361,11 +337,13 @@
 
             var userRecentlyPressed = (now - lastUserKeyAt) < 1200;
 
+            // Detect loop-back (works even if video.duration is NaN/Infinity or slightly off)
             if (!userRecentlyPressed && prevShortTime > 2.5 && cur < 1.5 && (prevShortTime - cur) > 2.0) {
                 triggerNextShort("loop", video);
                 return;
             }
 
+            // Detect reaching the very end of the Short when duration is valid
             if (isFinite(dur) && dur >= 1.2 && dur <= 190) {
                 if (!userRecentlyPressed && prevShortTime > 0.5 && cur >= dur - 0.35) {
                     triggerNextShort("end", video);

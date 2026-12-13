@@ -915,7 +915,7 @@
         }
         var target = queueRows[queueFocusIdx];
         if (target && typeof target.scrollIntoView === "function") {
-            try { target.scrollIntoView({ block: "nearest" }); } catch (e) {}
+            try { target.scrollIntoView({ block: "nearest", behavior: "smooth" }); } catch (e) {}
         }
     }
 
@@ -1140,10 +1140,10 @@
         return changed;
     }
 
-    function sendInnerTubeRequest(endpointPath, extraBody, cb) {
+    function postInnerTubeApi(endpointPath, extraBody, cb) {
         var ctx = getInnerTubeContext();
         if (!ctx || typeof XMLHttpRequest === "undefined") {
-            if (cb) cb("No InnerTube context", null);
+            if (cb) cb("No context", null);
             return;
         }
         var key = "";
@@ -1152,10 +1152,7 @@
             if (m) key = decodeURIComponent(m[1]);
             else if (window.ytcfg && typeof window.ytcfg.get === "function") key = window.ytcfg.get("INNERTUBE_API_KEY") || "";
         } catch (e) {}
-        var url = endpointPath === "browse"
-            ? getInnerTubeBrowseUrl()
-            : ("/youtubei/v1/" + endpointPath + (key ? ("?key=" + encodeURIComponent(key) + "&prettyPrint=false") : "?prettyPrint=false"));
-
+        var url = "/youtubei/v1/" + endpointPath + (key ? ("?key=" + encodeURIComponent(key) + "&prettyPrint=false") : "?prettyPrint=false");
         try {
             var xhr = new XMLHttpRequest();
             xhr.open("POST", url, true);
@@ -1172,42 +1169,15 @@
             }
             xhr.onload = function () {
                 if (xhr.status >= 200 && xhr.status < 300) {
-                    if (!xhr.responseText) {
-                        if (cb) cb(null, null);
-                        return;
-                    }
-                    try {
-                        var parsed = JSON.parse(xhr.responseText);
-                        if (endpointPath === "browse" && isLongPressMenuEnabled()) {
-                            try { injectMenuInPanelResponse(parsed); } catch (eInj) {}
-                        }
-                        if (cb) cb(null, parsed);
-                    } catch (e2) {
-                        if (endpointPath === "browse") youtv.report("browse-overlay: parse err " + e2);
-                        if (cb) cb("Parse error", null);
-                    }
+                    var parsed = null;
+                    try { parsed = JSON.parse(xhr.responseText); } catch (e2) {}
+                    if (cb) cb(null, parsed);
                 } else {
-                    if (endpointPath === "browse") {
-                        var bIdLog = extraBody && extraBody.browseId ? (" for " + extraBody.browseId) : "";
-                        youtv.report("browse-overlay: HTTP " + xhr.status + bIdLog);
-                    }
                     if (cb) cb("HTTP " + xhr.status, null);
                 }
             };
-            xhr.onerror = function () {
-                if (endpointPath === "browse") {
-                    var bIdLog = extraBody && extraBody.browseId ? (" for " + extraBody.browseId) : "";
-                    youtv.report("browse-overlay: network err" + bIdLog);
-                }
-                if (cb) cb("Network error", null);
-            };
-            xhr.ontimeout = function () {
-                if (endpointPath === "browse") {
-                    var bIdLog = extraBody && extraBody.browseId ? (" for " + extraBody.browseId) : "";
-                    youtv.report("browse-overlay: timeout" + bIdLog);
-                }
-                if (cb) cb("Timeout", null);
-            };
+            xhr.onerror = function () { if (cb) cb("Network error", null); };
+            xhr.ontimeout = function () { if (cb) cb("Timeout", null); };
             var payload = { context: ctx };
             if (extraBody && typeof extraBody === "object") {
                 for (var k in extraBody) {
@@ -1216,13 +1186,8 @@
             }
             xhr.send(JSON.stringify(payload));
         } catch (e3) {
-            if (endpointPath === "browse") youtv.report("browse-overlay: send err " + e3);
             if (cb) cb(String(e3), null);
         }
-    }
-
-    function postInnerTubeApi(endpointPath, extraBody, cb) {
-        sendInnerTubeRequest(endpointPath, extraBody, cb);
     }
 
     function extractLongPressMeta(cmd) {
@@ -1680,12 +1645,57 @@
     }
 
     function fetchInnerTubeBrowse(browseId, cb) {
-        if (!getInnerTubeContext() || typeof XMLHttpRequest === "undefined") {
+        var ctx = getInnerTubeContext();
+        if (!ctx || typeof XMLHttpRequest === "undefined") {
             youtv.report("browse-overlay: no InnerTube context for " + browseId);
-            if (cb) cb("No InnerTube context", null);
+            cb("No InnerTube context", null);
             return;
         }
-        sendInnerTubeRequest("browse", { browseId: browseId }, cb);
+        var url = getInnerTubeBrowseUrl();
+        try {
+            var xhr = new XMLHttpRequest();
+            xhr.open("POST", url, true);
+            xhr.withCredentials = true;
+            xhr.timeout = 10000;
+            var hasContentType = false;
+            for (var h in capturedApiHeaders) {
+                if (!Object.prototype.hasOwnProperty.call(capturedApiHeaders, h)) continue;
+                if (h.toLowerCase() === "content-type") hasContentType = true;
+                try { xhr.setRequestHeader(h, capturedApiHeaders[h]); } catch (e0) {}
+            }
+            if (!hasContentType) {
+                try { xhr.setRequestHeader("Content-Type", "application/json"); } catch (e1) {}
+            }
+            xhr.onload = function () {
+                if (xhr.status >= 200 && xhr.status < 300 && xhr.responseText) {
+                    try {
+                        var parsedData = JSON.parse(xhr.responseText);
+                        if (isLongPressMenuEnabled()) {
+                            try { injectMenuInPanelResponse(parsedData); } catch (eInj) {}
+                        }
+                        cb(null, parsedData);
+                    } catch (e2) {
+                        youtv.report("browse-overlay: parse err " + e2);
+                        cb("Parse error", null);
+                    }
+                } else {
+                    youtv.report("browse-overlay: HTTP " + xhr.status + " for " + browseId);
+                    cb("HTTP " + xhr.status, null);
+                }
+            };
+            xhr.onerror = function () {
+                youtv.report("browse-overlay: network err for " + browseId);
+                cb("Network error", null);
+            };
+            xhr.ontimeout = function () {
+                youtv.report("browse-overlay: timeout for " + browseId);
+                cb("Timeout", null);
+            };
+            xhr.send(JSON.stringify({ context: ctx, browseId: browseId }));
+        } catch (e) {
+            youtv.report("browse-overlay: send err " + e);
+            cb(String(e), null);
+        }
     }
 
     function fetchLibraryShelves(cb) {
