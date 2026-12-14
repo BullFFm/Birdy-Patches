@@ -2706,9 +2706,6 @@
             "ytlr-search-page, ytlr-search-container, ytlr-page-manager {" +
             "  background-color: transparent !important;" +
             "  background-image: none !important;" +
-            "}" +
-            "html body .birdy-yt-screen .birdy-yt-sidebar {" +
-            "  background: rgba(0,0,0,0.28) !important;" +
             "}";
 
         styleEl.textContent = css;
