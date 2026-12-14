@@ -11,18 +11,17 @@
     var AD_ITEM_KEYS = [
         "adSlotRenderer", "inFeedAdLayoutRenderer", "promotedVideoRenderer",
         "compactPromotedVideoRenderer", "promotedSparklesWebRenderer", "promotedSparklesTextSearchRenderer",
-        "reelAdRenderer", "shortsAdRenderer", "shortsAdsRenderer", "adParams", "adBreakParams",
-        "adClientParams", "adPlaybackContext", "adBreakServiceRenderer", "adRenderer",
+        "reelAdRenderer", "shortsAdRenderer", "shortsAdsRenderer",
+        "adBreakServiceRenderer", "adRenderer",
         "adPlacementRenderer", "reelPlayerAdOverlayRenderer", "adInfoRenderer", "adBadgeRenderer",
-        "REEL_PLAYER_OVERLAY_STYLE_AD", "actionCompanionAdRenderer", "companionAdRenderer",
+        "actionCompanionAdRenderer", "companionAdRenderer",
         "displayAdRenderer", "adPlayerOverlayRenderer", "invideoOverlayAdRenderer",
-        "adActionInterstitialRenderer", "brandInteractionRenderer", "bannerPromoRenderer",
-        "statementBannerRenderer", "qrCodeAdRenderer", "qrCodeBannerRenderer", "qrCodeRenderer",
+        "adActionInterstitialRenderer", "brandInteractionRenderer",
+        "qrCodeAdRenderer", "qrCodeBannerRenderer", "qrCodeRenderer",
         "shortsQrCodeRenderer", "reelQrCodeRenderer", "shortsAdOverlayRenderer",
         "reelAdOverlayRenderer", "pauseAdRenderer", "shoppingOverlayRenderer",
         "shoppingTimelyShelfRenderer", "productOverlayRenderer", "productListRenderer",
-        "productCarouselRenderer", "merchandiseShelfRenderer", "sponsoredProductRenderer",
-        "adLayoutLoggingData", "adSlotLoggingData"
+        "productCarouselRenderer", "merchandiseShelfRenderer", "sponsoredProductRenderer"
     ];
 
     var AD_ITEM_KEY_SET = Object.create(null);

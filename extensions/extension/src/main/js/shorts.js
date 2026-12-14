@@ -100,7 +100,7 @@
         id: "shorts-everywhere",
         nameKey: "shorts.everywhere.title",
         summaryKey: "shorts.everywhere.summary",
-        defaultEnabled: true,
+        defaultEnabled: false,
         treeFilter: {
             markers: ["reelWatchEndpoint", "SHORTS", "reelItemRenderer", "reelShelfRenderer", "shortsLockupViewModel"],
             eligible: function (response) {
