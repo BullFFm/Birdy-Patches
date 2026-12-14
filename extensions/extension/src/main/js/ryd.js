@@ -18,25 +18,10 @@
 
     var numberFormatter = null;
     var formatterLocale = null;
-    var cachedLocale = null;
-    var localeCheckedAt = 0;
 
-    function getLocale(now) {
-        if (cachedLocale !== null && now - localeCheckedAt < 5000) {
-            return cachedLocale;
-        }
+    function compact(n) {
         try {
-            cachedLocale = typeof youtv.locale === "function" ? youtv.locale() : "en";
-        } catch (e) {
-            cachedLocale = "en";
-        }
-        localeCheckedAt = now;
-        return cachedLocale;
-    }
-
-    function compact(n, now) {
-        try {
-            var language = getLocale(now);
+            var language = typeof youtv.locale === "function" ? youtv.locale() : "en";
             if (!numberFormatter || formatterLocale !== language) {
                 numberFormatter = new Intl.NumberFormat(language, { notation: "compact", maximumFractionDigits: 1 });
                 formatterLocale = language;
@@ -52,13 +37,13 @@
         return { simpleText: value, accessibility: { accessibilityData: { label: label } } };
     }
 
-    function apply(renderer, dislikes, now) {
+    function apply(renderer, dislikes) {
         var label = youtv.t("ryd.count", { count: dislikes });
-        var count = compact(dislikes, now);
+        var count = compact(dislikes);
         renderer.dislikeCountText = text(count, label);
         renderer.dislikeCountWithUndislikeText = text(count, label);
         renderer.dislikeCountWithDislikeText = text(
-            compact(dislikes + 1, now),
+            compact(dislikes + 1),
             youtv.t("ryd.count", { count: dislikes + 1 })
         );
     }
@@ -126,7 +111,7 @@
             setCached(id, data.dislikes, doneAt);
 
             for (var i = 0; i < pending.length; i++) {
-                apply(pending[i], data.dislikes, doneAt);
+                apply(pending[i], data.dislikes);
             }
             youtv.report("ryd: " + id + " " + data.dislikes + " dislikes");
         });
@@ -160,7 +145,7 @@
                     if (cached.expires > now) {
                         cache.delete(id);
                         cache.set(id, cached);
-                        apply(renderer, cached.dislikes, now);
+                        apply(renderer, cached.dislikes);
                         continue;
                     }
                     cache.delete(id);

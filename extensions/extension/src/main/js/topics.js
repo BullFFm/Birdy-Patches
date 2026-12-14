@@ -8,15 +8,18 @@
     var TOPIC_KEYS = ["gaming", "music", "news", "sports", "podcasts", "movies"];
     var PREFIX = "FEtopics_";
     var PREFIX_LEN = PREFIX.length;
+    var MARKERS = [PREFIX];
 
-    var topicSettings = TOPIC_KEYS.map(function (key) {
-        return {
-            key: "hide_" + key,
-            titleKey: "topics." + key + ".title",
+    var topicSettings = [];
+    for (var s = 0; s < TOPIC_KEYS.length; s++) {
+        var k = TOPIC_KEYS[s];
+        topicSettings.push({
+            key: "hide_" + k,
+            titleKey: "topics." + k + ".title",
             default: true,
             restart: true
-        };
-    });
+        });
+    }
 
     function readHideMap(settings) {
         var map = Object.create(null);
@@ -50,7 +53,7 @@
         settings: topicSettings,
         onResponse: function (response, settings, text) {
             if (!response || !Array.isArray(response.items) || !response.items.length) return;
-            if (typeof text === "string" && typeof youtv.mentions === "function" && !youtv.mentions(text, [PREFIX])) {
+            if (typeof text === "string" && typeof youtv.mentions === "function" && !youtv.mentions(text, MARKERS)) {
                 return;
             }
 
@@ -64,25 +67,27 @@
                 var entries = section && section.items;
                 if (!Array.isArray(entries) || !entries.length) continue;
 
-                var kept = null;
-                for (var j = 0; j < entries.length; j++) {
+                var len = entries.length;
+                var write = 0;
+                for (var j = 0; j < len; j++) {
                     var entry = entries[j];
                     var renderer = entry && entry.guideEntryRenderer;
-                    var browse = renderer && renderer.navigationEndpoint && renderer.navigationEndpoint.browseEndpoint;
+                    var nav = renderer && renderer.navigationEndpoint;
+                    var browse = nav && nav.browseEndpoint;
                     var browseId = browse && browse.browseId;
 
                     if (shouldHideBrowseId(browseId, hideMap)) {
-                        if (!kept) {
-                            kept = entries.slice(0, j);
-                        }
                         removed++;
-                    } else if (kept) {
-                        kept.push(entry);
+                    } else {
+                        if (write !== j) {
+                            entries[write] = entry;
+                        }
+                        write++;
                     }
                 }
 
-                if (kept) {
-                    section.items = kept;
+                if (write !== len) {
+                    entries.length = write;
                 }
             }
 
