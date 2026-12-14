@@ -787,132 +787,15 @@
     var quickNavDimmedStyles = [];
     var quickNavPrevActiveEl = null;
 
-    function isLightBgColor(bg) {
-        if (!bg || bg === "transparent" || bg === "rgba(0, 0, 0, 0)") return false;
-        var m = bg.match(/rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\s*\)/);
-        if (!m) return false;
-        var a = m[4] !== undefined ? parseFloat(m[4]) : 1;
-        return a >= 0.7 && parseInt(m[1], 10) >= 210 && parseInt(m[2], 10) >= 210 && parseInt(m[3], 10) >= 210;
-    }
-
-    function suppressNativeFocusVisuals(append) {
-        if (!append) restoreNativeFocusVisuals();
-        if (typeof document === "undefined") return;
-        var list = document.querySelectorAll("[class*='focus'], [focused]");
-        for (var i = 0; i < list.length; i++) {
-            var el = list[i];
-            if (!el || (el.closest && el.closest("#birdy-quick-nav-bar"))) continue;
-            var removedClasses = [];
-            if (el.classList) {
-                for (var c = el.classList.length - 1; c >= 0; c--) {
-                    var cls = el.classList[c];
-                    if (/focus/i.test(cls) && cls.indexOf("birdy-") !== 0) {
-                        removedClasses.push(cls);
-                        el.classList.remove(cls);
-                    }
-                }
-            }
-            var hadAttr = !!(el.hasAttribute && el.hasAttribute("focused"));
-            var attrVal = hadAttr ? el.getAttribute("focused") : null;
-            if (hadAttr) el.removeAttribute("focused");
-            if (removedClasses.length || hadAttr) {
-                quickNavHiddenFocus.push({ el: el, classes: removedClasses, hadAttr: hadAttr, attrVal: attrVal });
-            }
-        }
-        // Class-name-independent fallback: dim any player button whose computed background is white (focused)
-        try {
-            if (typeof window.getComputedStyle === "function") {
-                var btns = document.querySelectorAll("ytlr-button, ytlr-toggle-button-renderer, [role='button']");
-                for (var b = 0; b < btns.length; b++) {
-                    var btn = btns[b];
-                    if (!btn || (btn.closest && btn.closest("#birdy-quick-nav-bar, ytlr-pivot"))) continue;
-                    var targets = [btn];
-                    var inner = btn.querySelectorAll ? btn.querySelectorAll("div, span") : [];
-                    for (var ii = 0; ii < inner.length && ii < 6; ii++) targets.push(inner[ii]);
-                    var dimmedThisBtn = false;
-                    for (var ti = 0; ti < targets.length; ti++) {
-                        var t = targets[ti];
-                        if (t._birdyQuickDimmed) continue;
-                        var cs = window.getComputedStyle(t);
-                        if (cs && isLightBgColor(cs.backgroundColor)) {
-                            t._birdyQuickDimmed = true;
-                            quickNavDimmedStyles.push({
-                                el: t,
-                                bg: t.style.backgroundColor,
-                                col: t.style.color
-                            });
-                            t.style.setProperty("background-color", "rgba(255, 255, 255, 0.16)", "important");
-                            t.style.setProperty("color", "#f1f1f1", "important");
-                            dimmedThisBtn = true;
-                        }
-                    }
-                    if (dimmedThisBtn && btn.querySelectorAll) {
-                        var icons = btn.querySelectorAll("yt-icon, ytlr-icon, svg, path, span");
-                        for (var ic = 0; ic < icons.length; ic++) {
-                            var ico = icons[ic];
-                            if (ico._birdyQuickDimmed) continue;
-                            ico._birdyQuickDimmed = true;
-                            quickNavDimmedStyles.push({
-                                el: ico,
-                                bg: null,
-                                col: ico.style.color,
-                                fill: ico.style.fill
-                            });
-                            ico.style.setProperty("color", "#f1f1f1", "important");
-                            ico.style.setProperty("fill", "#f1f1f1", "important");
-                        }
-                    }
-                }
-            }
-        } catch (eStyle) {}
-        try {
-            var ae = document.activeElement;
-            if (ae && ae !== document.body && ae !== document.documentElement && typeof ae.blur === "function") {
-                if (!quickNavPrevActiveEl) quickNavPrevActiveEl = ae;
-                ae.blur();
-            }
-        } catch (eBlur) {}
+    function suppressNativeFocusVisuals() {
+        // Не удаляем .zylon-focus и focused из DOM и не вызываем blur(),
+        // чтобы движок YouTube TV (Zylon) не терял активную карточку в ytlr-pivot.
     }
 
     function restoreNativeFocusVisuals() {
-        var pv = typeof document !== "undefined" ? document.querySelector("ytlr-pivot") : null;
-        for (var i = 0; i < quickNavHiddenFocus.length; i++) {
-            var rec = quickNavHiddenFocus[i];
-            try {
-                // Never restore stale .zylon-focus onto a suggested video tile inside ytlr-pivot
-                if (pv && rec.el && pv.contains(rec.el)) continue;
-                if (rec.classes && rec.el.classList) {
-                    for (var c = 0; c < rec.classes.length; c++) rec.el.classList.add(rec.classes[c]);
-                }
-                if (rec.hadAttr && rec.el.setAttribute) rec.el.setAttribute("focused", rec.attrVal || "");
-            } catch (e) {}
-        }
         quickNavHiddenFocus = [];
-        for (var s = 0; s < quickNavDimmedStyles.length; s++) {
-            var ds = quickNavDimmedStyles[s];
-            try {
-                delete ds.el._birdyQuickDimmed;
-                if (ds.bg !== null) {
-                    if (ds.bg) ds.el.style.backgroundColor = ds.bg;
-                    else ds.el.style.removeProperty("background-color");
-                }
-                if (ds.col) ds.el.style.color = ds.col;
-                else ds.el.style.removeProperty("color");
-                if (ds.fill !== undefined) {
-                    if (ds.fill) ds.el.style.fill = ds.fill;
-                    else ds.el.style.removeProperty("fill");
-                }
-            } catch (e2) {}
-        }
         quickNavDimmedStyles = [];
-        if (quickNavPrevActiveEl) {
-            try {
-                if (!(pv && pv.contains(quickNavPrevActiveEl)) && typeof quickNavPrevActiveEl.focus === "function") {
-                    quickNavPrevActiveEl.focus();
-                }
-            } catch (eFoc) {}
-            quickNavPrevActiveEl = null;
-        }
+        quickNavPrevActiveEl = null;
     }
 
     function createQuickNavIcon(kind) {
@@ -944,11 +827,7 @@
         if (typeof document !== "undefined" && document.documentElement && document.documentElement.classList) {
             document.documentElement.classList.toggle("birdy-quick-nav-active", !!quickNavFocused);
         }
-        if (quickNavFocused) {
-            suppressNativeFocusVisuals(quickNavHiddenFocus.length > 0);
-            setTimeout(function () { if (quickNavFocused) suppressNativeFocusVisuals(true); }, 150);
-            setTimeout(function () { if (quickNavFocused) suppressNativeFocusVisuals(true); }, 300);
-        } else if (quickNavHiddenFocus.length) {
+        if (!quickNavFocused && quickNavHiddenFocus.length) {
             restoreNativeFocusVisuals();
         }
         for (var i = 0; i < quickNavBtns.length; i++) {
@@ -1172,7 +1051,7 @@
             quickNavOpacity = op;
             quickNavOpacityAt = frameAt;
         }
-        var topY = Math.round(r.top + 12);
+        var topY = Math.max(16, Math.round(r.top - 72));
         var onScreen = op >= 0.05 && r.width > 40 && r.height > 40 && topY < vh - 10 && (topY + 72) > 0 && r.left < vw - 10;
         if (!onScreen) {
             if (quickNavEl.style.visibility !== "hidden") quickNavEl.style.visibility = "hidden";
@@ -1328,13 +1207,12 @@
                 ".birdy-dim-backdrop { animation: birdyDimFadeIn 0.3s ease-out forwards !important; }\n" +
                 ".birdy-dim-backdrop.closing { animation: birdyDimFadeOut 0.22s ease-in forwards !important; }\n" +
                 "#birdy-dim-list::-webkit-scrollbar { display: none !important; width: 0 !important; }\n" +
-                "html.birdy-has-quick-nav ytlr-pivot { position: relative !important; padding-top: 92px !important; box-sizing: border-box !important; }\n" +
-                ".birdy-quick-nav-active ytlr-transport-controls .focused, .birdy-quick-nav-active ytlr-transport-controls [focused], .birdy-quick-nav-active ytlr-transport-controls .zylon-focus," +
+                                ".birdy-quick-nav-active ytlr-transport-controls .focused, .birdy-quick-nav-active ytlr-transport-controls [focused], .birdy-quick-nav-active ytlr-transport-controls .zylon-focus," +
                 " .birdy-quick-nav-active ytlr-transport-controls-renderer .focused, .birdy-quick-nav-active ytlr-transport-controls-renderer [focused], .birdy-quick-nav-active ytlr-transport-controls-renderer .zylon-focus," +
                 " .birdy-quick-nav-active ytlr-watch-metadata .focused, .birdy-quick-nav-active ytlr-watch-metadata [focused], .birdy-quick-nav-active ytlr-watch-metadata .zylon-focus {" +
                 " background-color: rgba(255, 255, 255, 0.14) !important; color: #f1f1f1 !important; box-shadow: none !important; outline: none !important; transition: none !important; }\n" +
                 ".birdy-quick-nav-active .birdy-btn-focused::before { background-color: #f1f1f1 !important; }\n" +
-                ".birdy-quick-nav-active ytlr-pivot .focused, .birdy-quick-nav-active ytlr-pivot [focused] {" +
+                ".birdy-quick-nav-active ytlr-pivot .focused, .birdy-quick-nav-active ytlr-pivot [focused], .birdy-quick-nav-active ytlr-pivot .zylon-focus {" +
                 " outline: none !important; box-shadow: none !important; border-color: transparent !important; }\n" +
                 "[aria-label='Screen Dimming Menu']::before, .birdy-dim-menu-row::before { content: ''; position: absolute; left: 26px; top: 50%; width: 32px; height: 32px;" +
                 " -webkit-transform: translateY(-50%); transform: translateY(-50%);" +
@@ -1560,7 +1438,7 @@
             var code = e.keyCode || e.which;
             if (document.getElementById("birdy-queue-drawer-backdrop") || document.getElementById("birdy-browse-overlay-backdrop")) return;
             // Handle custom Quick Actions pill bar focus & D-pad navigation (ONLY when Search / native overlays are NOT open)
-            if (quickNavEl && quickNavEl.style.display === "flex") {
+            if (quickNavEl && quickNavEl.style.visibility === "visible") {
                 if (isNativeOverlayOrSearchOpen()) {
                     quickNavPivotDepth = 0;
                     if (quickNavFocused) {
@@ -1661,7 +1539,7 @@
                         "[idomkey='progress-bar'], [idomkey='slider'], ytlr-progress-bar, ytlr-multi-markers-player-bar-renderer, ytlr-scrubber, [role='slider']"
                     ));
                     var barInPlayerPosition = !!(barVisible && !onSeekbar &&
-                        qRectD && qRectD.height > 20 && qRectD.top > vhD * 0.42 && qRectD.top < vhD - 10);
+                        qRectD && qRectD.height > 20 && qRectD.top > vhD * 0.30 && qRectD.top < vhD - 10);
                     if (!pivotHasFocus && barInPlayerPosition) {
                         quickNavPivotDepth = 0;
                         var focList = document.querySelectorAll(".zylon-focus, .focused, [focused]");
@@ -1926,7 +1804,7 @@
             if (settings.get("show_pip")) injectPipButton(controls);
             if (settings.get("show_boost")) injectBoostButton(controls);
             if (settings.get("show_sleep")) injectSleepButton(controls);
-            if (settings.get("show_dim_menu")) injectDimMenuItem(controls, response);
+            if (settings.get("show_dim_menu")) injectDimMenuItem(controls);
             if (settings.get("show_dim_btn")) injectDimToggleButton(controls);
             if (settings.get("show_queue")) injectQueueButton(controls);
             if (removed) youtv.report("player: removed " + removed + " button(s)");
