@@ -17,6 +17,7 @@ import java.net.URL;
 import java.net.URLEncoder;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.regex.Pattern;
 
 import javax.net.ssl.HttpsURLConnection;
 
@@ -37,6 +38,8 @@ final class NetBridge {
             "translate.googleapis.com",         // Caption auto-translation fallback
     };
     private static final int MAX_BODY = 512 * 1024;
+    private static final Pattern DIGITS = Pattern.compile("[0-9]+");
+    private static final Pattern LANGUAGE = Pattern.compile("[A-Za-z0-9_:-]{2,25}");
 
     private static final ExecutorService executor = Executors.newFixedThreadPool(4);
     private static final Handler main = new Handler(Looper.getMainLooper());
@@ -50,7 +53,7 @@ final class NetBridge {
         if (space <= 0) return;
         final String id = rest.substring(0, space);
         final String url = rest.substring(space + 1);
-        if (!id.matches("[0-9]+")) return;
+        if (!DIGITS.matcher(id).matches()) return;
         if (!isAllowed(url)) {
             Log.w(TvScripts.TAG, "request blocked: " + url);
             deliver(id, 0, "");
@@ -76,7 +79,7 @@ final class NetBridge {
                     if (in == null) {
                         body = "";
                     } else {
-                        byte[] raw = readBytes(in);
+                        byte[] raw = readBytes(in, c.getContentLength());
                         if (status == 200 && contentType != null && contentType.toLowerCase(java.util.Locale.US).startsWith("image/")) {
                             int semi = contentType.indexOf(';');
                             String mime = (semi > 0 ? contentType.substring(0, semi) : contentType).trim();
@@ -112,7 +115,7 @@ final class NetBridge {
         if (s2 <= s1 + 1) return;
         final String lang = rest.substring(s1 + 1, s2);
         final String jsonText = rest.substring(s2 + 1);
-        if (!id.matches("[0-9]+") || !lang.matches("[A-Za-z0-9_:-]{2,25}")) {
+        if (!DIGITS.matcher(id).matches() || !LANGUAGE.matcher(lang).matches()) {
             deliver(id, 0, "");
             return;
         }
@@ -180,7 +183,8 @@ final class NetBridge {
             outStatus[0] = st;
             InputStream in = st >= 400 ? c.getErrorStream() : c.getInputStream();
             if (in == null) return "";
-            return new String(readBytes(in), "UTF-8");
+            byte[] raw = readBytes(in, c.getContentLength());
+            return new String(raw, "UTF-8");
         } catch (Throwable t) {
             outStatus[0] = 0;
             return "";
@@ -201,9 +205,12 @@ final class NetBridge {
         return false;
     }
 
-    private static byte[] readBytes(InputStream in) throws Exception {
+    private static byte[] readBytes(InputStream in, int expectedLength) throws Exception {
         try (InputStream input = in) {
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            // Sized from Content-Length when known: thumbnails run to hundreds of KB, and growing
+            // the buffer from 32 bytes copied them over and over.
+            ByteArrayOutputStream out = new ByteArrayOutputStream(
+                    expectedLength > 0 ? Math.min(expectedLength, MAX_BODY + 8192) : 8192);
             byte[] buf = new byte[8192];
             int n;
             while ((n = input.read(buf)) > 0) {

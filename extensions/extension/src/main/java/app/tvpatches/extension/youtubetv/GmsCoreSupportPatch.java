@@ -278,7 +278,9 @@ public final class GmsCoreSupportPatch {
      * Google Play Services has updated the security provider ("Blocked unpatched use of SSL
      * stack"). Without MicroG-RE that never happens, so use Android's own TLS provider.
      */
-    static SSLSocketFactory platformSocketFactory() throws Exception {
+    static synchronized SSLSocketFactory platformSocketFactory() throws Exception {
+        // synchronized: NetBridge calls this from several threads, and a second factory would
+        // not share the connection pool of the first.
         if (platformSocketFactory != null) return platformSocketFactory;
         Provider chosen = Security.getProvider("AndroidOpenSSL");
         if (chosen == null || chosen.getService("SSLContext", "TLS") == null) {

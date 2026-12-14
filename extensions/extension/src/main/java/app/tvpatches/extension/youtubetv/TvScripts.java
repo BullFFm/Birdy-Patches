@@ -81,7 +81,9 @@ public final class TvScripts {
 
     private static boolean inject() {
         int tzOffsetMin = java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000;
-        return evaluate("window.__birdyTzOffsetMin=" + tzOffsetMin + ";\n" + script());
+        // Two evaluations in order instead of concatenating: that would copy the whole bundle
+        // (over a megabyte as UTF-16) on every injection.
+        return evaluate("window.__birdyTzOffsetMin=" + tzOffsetMin + ";") && evaluate(script());
     }
 
     /** Runs JavaScript in the page. Call on the main thread. */
