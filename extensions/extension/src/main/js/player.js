@@ -35,9 +35,20 @@
         var type = item.type || "";
         if (spec.types && spec.types.some(function (t) { return type === P + t; })) return true;
         var button = item.button || {};
+        var rendererKeys = Object.keys(button);
         if (spec.key === "subscribe" && button.subscribeButtonRenderer) return true;
-        if (spec.key === "join" && (button.sponsorshipsOfferButtonRenderer || /sponsorship/i.test(JSON.stringify(button)))) return true;
-        if (spec.key === "shop" && /shopping|product|merch|storefront|local_mall/i.test(JSON.stringify(button))) return true;
+        if (spec.key === "join") {
+            if (button.sponsorshipsOfferButtonRenderer) return true;
+            for (var jk = 0; jk < rendererKeys.length; jk++) {
+                if (/sponsorship/i.test(rendererKeys[jk])) return true;
+            }
+        }
+        if (spec.key === "shop") {
+            if (/shopping|product|merch|storefront|local_mall/i.test(type)) return true;
+            for (var sk = 0; sk < rendererKeys.length; sk++) {
+                if (/shopping|product|merch|storefront|local_mall/i.test(rendererKeys[sk])) return true;
+            }
+        }
         var icon = iconOf(item);
         return !!icon && !!spec.icons && spec.icons.indexOf(icon) !== -1;
     }
@@ -197,12 +208,20 @@
         });
     }
 
+    function isInsideTransportControls(el) {
+        return !!(el && el.closest && el.closest("ytlr-transport-controls, ytlr-transport-controls-renderer"));
+    }
+
     function isBoostElement(el) {
         var cur = el;
+        var inControls = isInsideTransportControls(el);
         while (cur && cur !== document.documentElement) {
             if (cur.getAttribute && cur.getAttribute("aria-label") === "Volume Boost") return true;
-            var t = cur.textContent ? cur.textContent.trim() : "";
-            if (t === "Boost" || t === "Boost ON" || t === "Boost +100%") return true;
+            if (inControls) {
+                var t = cur.textContent ? cur.textContent.trim() : "";
+                if (t && t.length < 40 && (t === "Boost" || t === "Boost ON" || t === "Boost +100%")) return true;
+            }
+            if (cur.tagName && /^(YTLR-TRANSPORT-CONTROLS|YTLR-TRANSPORT-CONTROLS-RENDERER)$/i.test(cur.tagName)) break;
             cur = cur.parentElement;
         }
         return false;
@@ -283,10 +302,14 @@
 
     function isSleepElement(el) {
         var cur = el;
+        var inControls = isInsideTransportControls(el);
         while (cur && cur !== document.documentElement) {
             if (cur.getAttribute && cur.getAttribute("aria-label") === "Sleep Timer") return true;
-            var t = cur.textContent ? cur.textContent.trim() : "";
-            if (t === "Sleep" || /^Sleep\s/.test(t)) return true;
+            if (inControls) {
+                var t = cur.textContent ? cur.textContent.trim() : "";
+                if (t && t.length < 40 && (t === "Sleep" || /^Sleep\s/.test(t))) return true;
+            }
+            if (cur.tagName && /^(YTLR-TRANSPORT-CONTROLS|YTLR-TRANSPORT-CONTROLS-RENDERER)$/i.test(cur.tagName)) break;
             cur = cur.parentElement;
         }
         return false;
@@ -352,10 +375,15 @@
                 root.appendChild(dimOverlayEl);
             }
         }
-        if (dimActive && sessionDimLevel > 0) {
+        var featureOn = !playerFeature || playerFeature.enabled();
+        if (featureOn && dimActive && sessionDimLevel > 0) {
             dimOverlayEl.style.display = "block";
             dimOverlayEl.style.opacity = String(Math.max(0, Math.min(1, sessionDimLevel / 100)));
         } else {
+            if (!featureOn && dimActive) {
+                dimActive = false;
+                saveDimSession();
+            }
             dimOverlayEl.style.opacity = "0";
             dimOverlayEl.style.display = "none";
         }
@@ -787,15 +815,132 @@
     var quickNavDimmedStyles = [];
     var quickNavPrevActiveEl = null;
 
-    function suppressNativeFocusVisuals() {
-        // Не удаляем .zylon-focus и focused из DOM и не вызываем blur(),
-        // чтобы движок YouTube TV (Zylon) не терял активную карточку в ytlr-pivot.
+    function isLightBgColor(bg) {
+        if (!bg || bg === "transparent" || bg === "rgba(0, 0, 0, 0)") return false;
+        var m = bg.match(/rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\s*\)/);
+        if (!m) return false;
+        var a = m[4] !== undefined ? parseFloat(m[4]) : 1;
+        return a >= 0.7 && parseInt(m[1], 10) >= 210 && parseInt(m[2], 10) >= 210 && parseInt(m[3], 10) >= 210;
+    }
+
+    function suppressNativeFocusVisuals(append) {
+        if (!append) restoreNativeFocusVisuals();
+        if (typeof document === "undefined") return;
+        var list = document.querySelectorAll("[class*='focus'], [focused]");
+        for (var i = 0; i < list.length; i++) {
+            var el = list[i];
+            if (!el || (el.closest && el.closest("#birdy-quick-nav-bar"))) continue;
+            var removedClasses = [];
+            if (el.classList) {
+                for (var c = el.classList.length - 1; c >= 0; c--) {
+                    var cls = el.classList[c];
+                    if (/focus/i.test(cls) && cls.indexOf("birdy-") !== 0) {
+                        removedClasses.push(cls);
+                        el.classList.remove(cls);
+                    }
+                }
+            }
+            var hadAttr = !!(el.hasAttribute && el.hasAttribute("focused"));
+            var attrVal = hadAttr ? el.getAttribute("focused") : null;
+            if (hadAttr) el.removeAttribute("focused");
+            if (removedClasses.length || hadAttr) {
+                quickNavHiddenFocus.push({ el: el, classes: removedClasses, hadAttr: hadAttr, attrVal: attrVal });
+            }
+        }
+        // Class-name-independent fallback: dim any player button whose computed background is white (focused)
+        try {
+            if (typeof window.getComputedStyle === "function") {
+                var btns = document.querySelectorAll("ytlr-button, ytlr-toggle-button-renderer, [role='button']");
+                for (var b = 0; b < btns.length; b++) {
+                    var btn = btns[b];
+                    if (!btn || (btn.closest && btn.closest("#birdy-quick-nav-bar, ytlr-pivot"))) continue;
+                    var targets = [btn];
+                    var inner = btn.querySelectorAll ? btn.querySelectorAll("div, span") : [];
+                    for (var ii = 0; ii < inner.length && ii < 6; ii++) targets.push(inner[ii]);
+                    var dimmedThisBtn = false;
+                    for (var ti = 0; ti < targets.length; ti++) {
+                        var t = targets[ti];
+                        if (t._birdyQuickDimmed) continue;
+                        var cs = window.getComputedStyle(t);
+                        if (cs && isLightBgColor(cs.backgroundColor)) {
+                            t._birdyQuickDimmed = true;
+                            quickNavDimmedStyles.push({
+                                el: t,
+                                bg: t.style.backgroundColor,
+                                col: t.style.color
+                            });
+                            t.style.setProperty("background-color", "rgba(255, 255, 255, 0.16)", "important");
+                            t.style.setProperty("color", "#f1f1f1", "important");
+                            dimmedThisBtn = true;
+                        }
+                    }
+                    if (dimmedThisBtn && btn.querySelectorAll) {
+                        var icons = btn.querySelectorAll("yt-icon, ytlr-icon, svg, path, span");
+                        for (var ic = 0; ic < icons.length; ic++) {
+                            var ico = icons[ic];
+                            if (ico._birdyQuickDimmed) continue;
+                            ico._birdyQuickDimmed = true;
+                            quickNavDimmedStyles.push({
+                                el: ico,
+                                bg: null,
+                                col: ico.style.color,
+                                fill: ico.style.fill
+                            });
+                            ico.style.setProperty("color", "#f1f1f1", "important");
+                            ico.style.setProperty("fill", "#f1f1f1", "important");
+                        }
+                    }
+                }
+            }
+        } catch (eStyle) {}
+        try {
+            var ae = document.activeElement;
+            if (ae && ae !== document.body && ae !== document.documentElement && typeof ae.blur === "function") {
+                if (!quickNavPrevActiveEl) quickNavPrevActiveEl = ae;
+                ae.blur();
+            }
+        } catch (eBlur) {}
     }
 
     function restoreNativeFocusVisuals() {
+        var pv = typeof document !== "undefined" ? document.querySelector("ytlr-pivot") : null;
+        for (var i = 0; i < quickNavHiddenFocus.length; i++) {
+            var rec = quickNavHiddenFocus[i];
+            try {
+                // Never restore stale .zylon-focus onto a suggested video tile inside ytlr-pivot
+                if (pv && rec.el && pv.contains(rec.el)) continue;
+                if (rec.classes && rec.el.classList) {
+                    for (var c = 0; c < rec.classes.length; c++) rec.el.classList.add(rec.classes[c]);
+                }
+                if (rec.hadAttr && rec.el.setAttribute) rec.el.setAttribute("focused", rec.attrVal || "");
+            } catch (e) {}
+        }
         quickNavHiddenFocus = [];
+        for (var s = 0; s < quickNavDimmedStyles.length; s++) {
+            var ds = quickNavDimmedStyles[s];
+            try {
+                delete ds.el._birdyQuickDimmed;
+                if (ds.bg !== null) {
+                    if (ds.bg) ds.el.style.backgroundColor = ds.bg;
+                    else ds.el.style.removeProperty("background-color");
+                }
+                if (ds.col) ds.el.style.color = ds.col;
+                else ds.el.style.removeProperty("color");
+                if (ds.fill !== undefined) {
+                    if (ds.fill) ds.el.style.fill = ds.fill;
+                    else ds.el.style.removeProperty("fill");
+                }
+            } catch (e2) {}
+        }
         quickNavDimmedStyles = [];
-        quickNavPrevActiveEl = null;
+        if (quickNavPrevActiveEl) {
+            try {
+                if (!(pv && pv.contains(quickNavPrevActiveEl)) && typeof quickNavPrevActiveEl.focus === "function") {
+                    quickNavPrevActiveEl.focus();
+                }
+            } catch (eFoc) {}
+            quickNavPrevActiveEl = null;
+        }
     }
 
     function createQuickNavIcon(kind) {
@@ -827,7 +972,11 @@
         if (typeof document !== "undefined" && document.documentElement && document.documentElement.classList) {
             document.documentElement.classList.toggle("birdy-quick-nav-active", !!quickNavFocused);
         }
-        if (!quickNavFocused && quickNavHiddenFocus.length) {
+        if (quickNavFocused) {
+            suppressNativeFocusVisuals(quickNavHiddenFocus.length > 0);
+            setTimeout(function () { if (quickNavFocused) suppressNativeFocusVisuals(true); }, 150);
+            setTimeout(function () { if (quickNavFocused) suppressNativeFocusVisuals(true); }, 300);
+        } else if (quickNavHiddenFocus.length) {
             restoreNativeFocusVisuals();
         }
         for (var i = 0; i < quickNavBtns.length; i++) {
@@ -1051,7 +1200,7 @@
             quickNavOpacity = op;
             quickNavOpacityAt = frameAt;
         }
-        var topY = Math.round(r.top - 68);
+        var topY = Math.round(r.top + 12);
         var onScreen = op >= 0.05 && r.width > 40 && r.height > 40 && topY < vh - 10 && (topY + 72) > 0 && r.left < vw - 10;
         if (!onScreen) {
             if (quickNavEl.style.visibility !== "hidden") quickNavEl.style.visibility = "hidden";
@@ -1077,7 +1226,7 @@
         bar.id = "birdy-quick-nav-bar";
         bar.style.cssText =
             "position:fixed;top:0;left:4.5%;display:flex;flex-direction:row;align-items:center;gap:16px;" +
-            "z-index:25;pointer-events:none;background:transparent;visibility:hidden;" +
+            "z-index:25;pointer-events:auto;background:transparent;visibility:hidden;" +
             "transform:translate3d(0,0,0);backface-visibility:hidden;" +
             "font-family:Roboto,'YouTube Sans',Arial,sans-serif;";
 
@@ -1207,12 +1356,13 @@
                 ".birdy-dim-backdrop { animation: birdyDimFadeIn 0.3s ease-out forwards !important; }\n" +
                 ".birdy-dim-backdrop.closing { animation: birdyDimFadeOut 0.22s ease-in forwards !important; }\n" +
                 "#birdy-dim-list::-webkit-scrollbar { display: none !important; width: 0 !important; }\n" +
-                                ".birdy-quick-nav-active ytlr-transport-controls .focused, .birdy-quick-nav-active ytlr-transport-controls [focused], .birdy-quick-nav-active ytlr-transport-controls .zylon-focus," +
+                "html.birdy-has-quick-nav ytlr-pivot { position: relative !important; padding-top: 92px !important; box-sizing: border-box !important; }\n" +
+                ".birdy-quick-nav-active ytlr-transport-controls .focused, .birdy-quick-nav-active ytlr-transport-controls [focused], .birdy-quick-nav-active ytlr-transport-controls .zylon-focus," +
                 " .birdy-quick-nav-active ytlr-transport-controls-renderer .focused, .birdy-quick-nav-active ytlr-transport-controls-renderer [focused], .birdy-quick-nav-active ytlr-transport-controls-renderer .zylon-focus," +
                 " .birdy-quick-nav-active ytlr-watch-metadata .focused, .birdy-quick-nav-active ytlr-watch-metadata [focused], .birdy-quick-nav-active ytlr-watch-metadata .zylon-focus {" +
                 " background-color: rgba(255, 255, 255, 0.14) !important; color: #f1f1f1 !important; box-shadow: none !important; outline: none !important; transition: none !important; }\n" +
                 ".birdy-quick-nav-active .birdy-btn-focused::before { background-color: #f1f1f1 !important; }\n" +
-                ".birdy-quick-nav-active ytlr-pivot .focused, .birdy-quick-nav-active ytlr-pivot [focused], .birdy-quick-nav-active ytlr-pivot .zylon-focus {" +
+                ".birdy-quick-nav-active ytlr-pivot .focused, .birdy-quick-nav-active ytlr-pivot [focused] {" +
                 " outline: none !important; box-shadow: none !important; border-color: transparent !important; }\n" +
                 "[aria-label='Screen Dimming Menu']::before, .birdy-dim-menu-row::before { content: ''; position: absolute; left: 26px; top: 50%; width: 32px; height: 32px;" +
                 " -webkit-transform: translateY(-50%); transform: translateY(-50%);" +
@@ -1365,6 +1515,14 @@
         });
     }
 
+    var lastEnterPipAt = 0;
+    function requestEnterPip() {
+        var now = Date.now();
+        if (now - lastEnterPipAt < 500) return;
+        lastEnterPipAt = now;
+        youtv.report("@enterpip");
+    }
+
     function isPipElement(el) {
         var cur = el;
         while (cur && cur !== document.documentElement) {
@@ -1377,7 +1535,7 @@
     if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
         document.addEventListener("click", function (e) {
             if (isPipElement(e.target)) {
-                youtv.report("@enterpip");
+                requestEnterPip();
             } else if (isBoostElement(e.target)) {
                 if (e.preventDefault) e.preventDefault();
                 if (e.stopPropagation) e.stopPropagation();
@@ -1438,7 +1596,7 @@
             var code = e.keyCode || e.which;
             if (document.getElementById("birdy-queue-drawer-backdrop") || document.getElementById("birdy-browse-overlay-backdrop")) return;
             // Handle custom Quick Actions pill bar focus & D-pad navigation (ONLY when Search / native overlays are NOT open)
-            if (quickNavEl && quickNavEl.style.visibility === "visible") {
+            if (quickNavEl && quickNavEl.style.display === "flex") {
                 if (isNativeOverlayOrSearchOpen()) {
                     quickNavPivotDepth = 0;
                     if (quickNavFocused) {
@@ -1539,7 +1697,7 @@
                         "[idomkey='progress-bar'], [idomkey='slider'], ytlr-progress-bar, ytlr-multi-markers-player-bar-renderer, ytlr-scrubber, [role='slider']"
                     ));
                     var barInPlayerPosition = !!(barVisible && !onSeekbar &&
-                        qRectD && qRectD.height > 20 && qRectD.top > vhD * 0.30 && qRectD.top < vhD - 10);
+                        qRectD && qRectD.height > 20 && qRectD.top > vhD * 0.42 && qRectD.top < vhD - 10);
                     if (!pivotHasFocus && barInPlayerPosition) {
                         quickNavPivotDepth = 0;
                         var focList = document.querySelectorAll(".zylon-focus, .focused, [focused]");
@@ -1685,7 +1843,7 @@
                 var focEl = allFoc && allFoc.length ? allFoc[allFoc.length - 1] : null;
                 var focusedPip = document.querySelector("[aria-label='Picture-in-Picture'].focused, .focused [aria-label='Picture-in-Picture']");
                 if (isPipElement(document.activeElement) || focusedPip) {
-                    youtv.report("@enterpip");
+                    requestEnterPip();
                     return;
                 }
                 var focusedBoost = document.querySelector("[aria-label='Volume Boost'].focused, .focused [aria-label='Volume Boost']");
@@ -1804,7 +1962,7 @@
             if (settings.get("show_pip")) injectPipButton(controls);
             if (settings.get("show_boost")) injectBoostButton(controls);
             if (settings.get("show_sleep")) injectSleepButton(controls);
-            if (settings.get("show_dim_menu")) injectDimMenuItem(controls);
+            if (settings.get("show_dim_menu")) injectDimMenuItem(controls, response);
             if (settings.get("show_dim_btn")) injectDimToggleButton(controls);
             if (settings.get("show_queue")) injectQueueButton(controls);
             if (removed) youtv.report("player: removed " + removed + " button(s)");
@@ -1815,30 +1973,6 @@
     if (typeof setInterval === "function" && typeof document !== "undefined") {
         setInterval(function () {
             if (!playerFeature) return;
-            if (!document.hidden) {
-                var enabled = playerFeature.enabled();
-                applyPlayerCss(
-                    enabled && !!playerFeature.settings.get("related"),
-                    enabled && !!playerFeature.settings.get("hide_endscreen"),
-                    enabled && !!playerFeature.settings.get("hide_watermark")
-                );
-                applyDimOverlay();
-                syncQuickNavBar();
-                // Also runs syncDimInsideSettingsMenu(), so it is not called separately here.
-                syncPlayerButtonStates();
-                // Keep YouTube's Last Active Client Time fresh so "Continue watching?" never pauses playback
-                var playingVid = document.querySelector ? document.querySelector("video") : null;
-                if (playingVid && !playingVid.paused) {
-                    try { window._lact = Date.now(); } catch (eLact) {}
-                }
-                var youThere = document.querySelector ? document.querySelector("ytlr-you-there-renderer") : null;
-                if (youThere) {
-                    var yesBtn = youThere.querySelector("ytlr-button, [role='button'], button");
-                    if (yesBtn && typeof yesBtn.click === "function") {
-                        try { yesBtn.click(); } catch (eYt) {}
-                    }
-                }
-            }
             if (sleepDeadline > 0 && Date.now() >= sleepDeadline) {
                 sleepDeadline = 0;
                 sleepPresetMins = 0;
@@ -1847,9 +1981,37 @@
                 if (video && !video.paused) {
                     try { video.pause(); } catch (e) {}
                 }
-                showPlayerToast(youtv.t("player.sleep_timer.paused") || "Sleep Timer: Playback paused");
-                youtv.report("player: sleep timer paused playback");
-                syncPlayerButtonStates();
+                try { showPlayerToast(youtv.t("player.sleep_timer.paused") || "Sleep Timer: Playback paused"); } catch (eToast) {}
+                try { youtv.report("player: sleep timer paused playback"); } catch (eRep) {}
+                try { syncPlayerButtonStates(); } catch (eSync) {}
+            }
+            if (!document.hidden) {
+                var enabled = playerFeature.enabled();
+                try {
+                    applyPlayerCss(
+                        enabled && !!playerFeature.settings.get("related"),
+                        enabled && !!playerFeature.settings.get("hide_endscreen"),
+                        enabled && !!playerFeature.settings.get("hide_watermark")
+                    );
+                } catch (eCss) {}
+                try { applyDimOverlay(); } catch (eDim) {}
+                try { syncQuickNavBar(); } catch (eNav) {}
+                // Also runs syncDimInsideSettingsMenu(), so it is not called separately here.
+                try { syncPlayerButtonStates(); } catch (eBtn) {}
+                // Keep YouTube's Last Active Client Time fresh so "Continue watching?" never pauses playback
+                try {
+                    var playingVid = document.querySelector ? document.querySelector("video") : null;
+                    if (playingVid && !playingVid.paused) {
+                        window._lact = Date.now();
+                    }
+                    var youThere = document.querySelector ? document.querySelector("ytlr-you-there-renderer") : null;
+                    if (youThere) {
+                        var yesBtn = youThere.querySelector("ytlr-button, [role='button'], button");
+                        if (yesBtn && typeof yesBtn.click === "function") {
+                            yesBtn.click();
+                        }
+                    }
+                } catch (eYt) {}
             }
         }, 1000);
     }
@@ -1897,7 +2059,11 @@
             } catch (e) {}
         });
         ["visibilitychange", "webkitvisibilitychange", "blur", "pagehide", "freeze"].forEach(function (type) {
-            var block = function (e) { if (window.__birdyBackgroundActive) e.stopImmediatePropagation(); };
+            var block = function (e) {
+                if (!window.__birdyBackgroundActive) return;
+                if (type === "blur" && e && e.target !== window && e.target !== document) return;
+                e.stopImmediatePropagation();
+            };
             try {
                 document.addEventListener(type, block, true);
                 window.addEventListener(type, block, true);
@@ -2356,9 +2522,19 @@
         return r <= 42 && g <= 42 && b <= 42;
     }
 
+    function pruneDetachedThemeSurfaces() {
+        for (var p = clearedThemeSurfaces.length - 1; p >= 0; p--) {
+            var node = clearedThemeSurfaces[p];
+            if (!node || node.isConnected === false) {
+                clearedThemeSurfaces.splice(p, 1);
+            }
+        }
+    }
+
     function clearYtOpaqueSurfaces() {
         if (typeof document === "undefined" || typeof window.getComputedStyle !== "function") return;
         if (isVideoPlaybackRoute()) return;
+        pruneDetachedThemeSurfaces();
         var vw = window.innerWidth || 1920;
         var vh = window.innerHeight || 1080;
 

@@ -115,9 +115,6 @@
         if (node.reelWatchEndpoint && typeof node.reelWatchEndpoint.videoId === "string") {
             rememberShortId(node.reelWatchEndpoint.videoId);
         }
-        if (node.videoDetails && node.videoDetails.isShortsEligible && typeof node.videoDetails.videoId === "string") {
-            rememberShortId(node.videoDetails.videoId);
-        }
         for (var k in node) {
             if (Object.prototype.hasOwnProperty.call(node, k)) {
                 var v = node[k];
@@ -362,16 +359,20 @@
         fetch(url, { credentials: "omit" })
             .then(function (res) { return res && res.ok ? res.json() : null; })
             .then(function (data) {
-                var title = data && typeof data.title === "string" ? data.title : null;
-                if (title) {
-                    if (!oembedCache.has(vid) && oembedCache.size >= MAX_OEMBED_CACHE) {
-                        oembedCache.delete(oembedCache.keys().next().value);
-                    }
-                    oembedCache.set(vid, title);
+                var title = data && typeof data.title === "string" ? data.title : "";
+                if (!oembedCache.has(vid) && oembedCache.size >= MAX_OEMBED_CACHE) {
+                    oembedCache.delete(oembedCache.keys().next().value);
                 }
-                finishOembed(vid, title);
+                oembedCache.set(vid, title);
+                finishOembed(vid, title || null);
             })
-            .catch(function () { finishOembed(vid, null); });
+            .catch(function () {
+                if (!oembedCache.has(vid) && oembedCache.size >= MAX_OEMBED_CACHE) {
+                    oembedCache.delete(oembedCache.keys().next().value);
+                }
+                oembedCache.set(vid, "");
+                finishOembed(vid, null);
+            });
     }
 
     function finishOembed(vid, title) {
@@ -386,7 +387,7 @@
 
     function fetchOriginalTitle(vid, cb) {
         if (oembedCache.has(vid)) {
-            cb(oembedCache.get(vid));
+            cb(oembedCache.get(vid) || null);
             return;
         }
         if (oembedInFlight.has(vid)) {
@@ -568,12 +569,11 @@
         if (inOnApiResponse) return;
         inOnApiResponse = true;
         try {
-            if (youtv.mentions(text, ["reelWatchEndpoint", "isShortsEligible", "reelPlayerOverlayRenderer"])) {
+            if (youtv.mentions(text, ["reelWatchEndpoint", "reelPlayerOverlayRenderer"])) {
                 collectShortsIds(response, 0);
             }
 
             var isShortResp = !!(
-                (response.videoDetails && response.videoDetails.isShortsEligible) ||
                 (response.videoDetails && shortsVideoIds.has(response.videoDetails.videoId)) ||
                 (response.microformat && response.microformat.playerMicroformatRenderer &&
                     typeof response.microformat.playerMicroformatRenderer.canonicalUrl === "string" &&
@@ -678,7 +678,8 @@
         try {
             if (player && typeof player.getPlayerResponse === "function") {
                 var pr = player.getPlayerResponse();
-                if (pr && pr.videoDetails && pr.videoDetails.isShortsEligible) return true;
+                var canon = pr && pr.microformat && pr.microformat.playerMicroformatRenderer && pr.microformat.playerMicroformatRenderer.canonicalUrl;
+                if (typeof canon === "string" && canon.indexOf("/shorts/") !== -1) return true;
             }
         } catch (e) {}
         var vid = getVideoId(player);
@@ -709,6 +710,9 @@
     var currentVideoOverrideQuality = null;
     var lastCaptionVid = null;
     var lastCaptionLang = null;
+    var manualCaptionVid = null;
+    var captionRetryVid = null;
+    var captionRetryCount = 0;
     var lastAudioVid = null;
 
     function enforceQuality(player, isShort, vid, forceNow) {
@@ -723,7 +727,7 @@
             ? currentVideoOverrideQuality
             : getStringSetting(isShort ? SHORTS_QUALITY_KEY : VIDEO_QUALITY_KEY, "auto");
         if (!desired || desired === "auto") {
-            if (lastAppliedTarget !== null || forceNow || currentVideoOverrideQuality === "auto") {
+            if (lastAppliedTarget !== null || forceNow) {
                 try {
                     if (typeof player.setPlaybackQualityRange === "function") {
                         player.setPlaybackQualityRange("tiny", "highres");
@@ -739,15 +743,20 @@
             return;
         }
 
-        var avail = typeof player.getAvailableQualityLevels === "function"
-            ? player.getAvailableQualityLevels()
-            : [];
+        var avail = [];
+        var current = null;
+        try {
+            if (typeof player.getAvailableQualityLevels === "function") {
+                avail = player.getAvailableQualityLevels();
+            }
+            if (typeof player.getPlaybackQuality === "function") {
+                current = player.getPlaybackQuality();
+            }
+        } catch (e) {
+            return;
+        }
         var target = pickBestQuality(desired, avail);
         if (!target) return;
-
-        var current = typeof player.getPlaybackQuality === "function"
-            ? player.getPlaybackQuality()
-            : null;
 
         if (!forceNow && current === target && lastAppliedVid === vid && lastAppliedTarget === target) {
             return;
@@ -776,12 +785,22 @@
     }
 
     function enforceCaptions(player, isShort, vid, forceNow) {
+        if (forceNow) {
+            manualCaptionVid = null;
+            captionRetryCount = 0;
+        }
+        if (!forceNow && vid && manualCaptionVid === vid) return;
         var desiredLang = getStringSetting(isShort ? SHORTS_CAPTION_KEY : VIDEO_CAPTION_KEY, "auto");
         if (!desiredLang || desiredLang === "auto") {
             lastCaptionLang = "auto";
             return;
         }
         if (!forceNow && lastCaptionVid === vid && lastCaptionLang === desiredLang) return;
+        if (vid !== captionRetryVid) {
+            captionRetryVid = vid;
+            captionRetryCount = 0;
+        }
+        if (!forceNow && captionRetryCount >= 3) return;
 
         try {
             if (typeof player.loadModule === "function") player.loadModule("captions");
@@ -887,12 +906,12 @@
 
                 var activeTrack = (typeof player.getOption === "function") ? player.getOption("captions", "track") : null;
                 var activeLang = activeTrack && ((activeTrack.translationLanguage && activeTrack.translationLanguage.languageCode) || activeTrack.languageCode);
-                if (activeLang && langMatches(activeLang, desiredLang)) {
+                if (desiredLang === "video" || (activeLang && langMatches(activeLang, desiredLang))) {
                     lastCaptionVid = vid;
                     lastCaptionLang = desiredLang;
+                    captionRetryCount = 0;
                 } else {
-                    lastCaptionVid = vid;
-                    lastCaptionLang = desiredLang;
+                    captionRetryCount++;
                 }
                 youtv.report("captions: set " + (isShort ? "shorts" : "video") + " to " + desiredLang);
             }
@@ -933,8 +952,10 @@
     function unlockSpeedOnEnvironment(player) {
         if (!window._birdyYtcfgSpeedUnlocked) {
             try {
+                var patchedAny = false;
                 var setFlags = function (flags) {
                     if (!flags || typeof flags !== "object") return;
+                    patchedAny = true;
                     flags.html5_disable_playback_rate_on_tv = false;
                     flags.web_player_disable_playback_speed = false;
                     flags.tv_enable_playback_rate = true;
@@ -956,7 +977,7 @@
                 if (window.yt && window.yt.config_) {
                     setFlags(window.yt.config_.EXPERIMENT_FLAGS);
                 }
-                window._birdyYtcfgSpeedUnlocked = true;
+                if (patchedAny) window._birdyYtcfgSpeedUnlocked = true;
             } catch (e) {}
         }
         if (player && !player._birdySetOptHooked && typeof player.setOption === "function") {
@@ -1075,7 +1096,16 @@
             video.addEventListener("loadedmetadata", onEvt);
             video.addEventListener("playing", onEvt);
             video.addEventListener("durationchange", onEvt);
-            video.addEventListener("ratechange", onEvt);
+            video.addEventListener("ratechange", function () {
+                var p = findPlayer();
+                var isSh = isCurrentShort(p);
+                var customOn = getBoolSetting(isSh ? SHORTS_CUSTOM_SPEED_KEY : VIDEO_CUSTOM_SPEED_KEY, true);
+                if (!customOn && isFinite(video.playbackRate) && video.playbackRate > 0) {
+                    currentVideoOverrideRate = video.playbackRate;
+                    lastSpeedRate = video.playbackRate;
+                }
+                onEvt();
+            });
         }
         var player = sharedPlayer(shared);
         if (player && !player._birdyQualityBound && typeof player.addEventListener === "function") {
@@ -1221,7 +1251,16 @@
     var speedDrawerCloseTimer = null;
     var speedDrawerClosedAt = 0;
 
-    function closeCustomSpeedDrawer(immediate) {
+    function dismissNativeSpeedDialog() {
+        [27, 4].forEach(function (code) {
+            try {
+                var evt = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, keyCode: code, which: code });
+                (document.activeElement || document.body || window).dispatchEvent(evt);
+            } catch (e) {}
+        });
+    }
+
+    function closeCustomSpeedDrawer(immediate, dismissNative) {
         speedDrawerClosedAt = Date.now();
         if (speedDrawerCloseTimer) {
             clearTimeout(speedDrawerCloseTimer);
@@ -1256,6 +1295,7 @@
 
         var old = document.getElementById("birdy-speed-container");
         if (old && old.parentNode) old.parentNode.removeChild(old);
+        if (dismissNative) dismissNativeSpeedDialog();
     }
 
     function updateSettingsMenuSubtitle(rate) {
@@ -1340,7 +1380,7 @@
             "background: rgba(0, 0, 0, 0.45) !important; " +
             "z-index: 2147483640 !important;";
         backdrop.onclick = function () {
-            closeCustomSpeedDrawer();
+            closeCustomSpeedDrawer(false, true);
         };
         (document.body || document.documentElement).appendChild(backdrop);
 
@@ -1411,18 +1451,16 @@
             updateSettingsMenuSubtitle(rate);
             youtv.report("speed: applied " + rate + "x for current video");
 
-            closeCustomSpeedDrawer();
+            closeCustomSpeedDrawer(false, true);
 
-            // Dismiss native settings menu as well
-            [27, 4].forEach(function (code) {
-                try {
-                    var evt = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, keyCode: code, which: code });
-                    (document.activeElement || document.body || window).dispatchEvent(evt);
-                } catch (e) {}
-            });
-
-            setTimeout(function () { applyAllTweaks(true); }, 100);
-            setTimeout(function () { applyAllTweaks(true); }, 300);
+            setTimeout(function () {
+                var p = findPlayer();
+                if (p) enforceSpeed(p, isCurrentShort(p), getVideoId(p), true);
+            }, 100);
+            setTimeout(function () {
+                var p = findPlayer();
+                if (p) enforceSpeed(p, isCurrentShort(p), getVideoId(p), true);
+            }, 300);
         }
 
         var itemsList = [];
@@ -1511,7 +1549,7 @@
                     } else if (code === 4 || code === 27 || code === 37) { // Back / Escape / Left
                         if (ev && ev.preventDefault) ev.preventDefault();
                         if (ev && ev.stopPropagation) ev.stopPropagation();
-                        closeCustomSpeedDrawer();
+                        closeCustomSpeedDrawer(false, true);
                     }
                 };
             })(k);
@@ -1647,6 +1685,7 @@
             // Mark current video as manually handled so enforceCaptions does not override it
             var vid = getVideoId(p);
             if (vid) {
+                manualCaptionVid = vid;
                 lastCaptionVid = vid;
                 lastCaptionLang = langObj.code;
             }
@@ -1749,7 +1788,7 @@
                 lastAutoTranslateOpenAt = 0;
                 lastQualityMenuOpenAt = 0;
                 if (document.getElementById("birdy-custom-speed-drawer")) {
-                    closeCustomSpeedDrawer();
+                    closeCustomSpeedDrawer(false, true);
                 }
                 return;
             }
@@ -1861,9 +1900,9 @@
         setInterval(function () {
             if (typeof document !== "undefined" && document.hidden) return;
             var shared = {};
-            bindVideoListeners(shared);
-            applyAllTweaks(false, shared);
-            checkSpeedMenuState(shared);
+            try { bindVideoListeners(shared); } catch (e1) {}
+            try { applyAllTweaks(false, shared); } catch (e2) {}
+            try { checkSpeedMenuState(shared); } catch (e3) {}
         }, 500);
     }
 })();

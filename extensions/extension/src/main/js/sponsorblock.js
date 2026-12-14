@@ -64,6 +64,8 @@
     });
 
     var videoId = null;
+    var loadedCategoriesKey = "";
+    var retryTimer = null;
     var segments = [];      // { start, end, category, label, actionKey, skipped, prompted }
 
     function currentVideoId() {
@@ -137,16 +139,29 @@
         });
     }
 
-    function load(id) {
+            function load(id, isRetry) {
+        if (retryTimer) {
+            clearTimeout(retryTimer);
+            retryTimer = null;
+        }
         segments = [];
         var categories = enabledCategories();
+        loadedCategoriesKey = categories.map(function (c) { return c.key; }).join(",");
         if (!categories.length) return;
         var url = "https://sponsor.ajay.app/api/skipSegments?videoID=" + id +
             "&categories=" + encodeURIComponent(JSON.stringify(categories.map(function (c) { return c.key; })));
         requestSegments(url, function (status, body) {
             if (id !== videoId) return;
             if (status !== 200) {
-                if (status !== 404) youtv.report("sponsorblock: HTTP " + status + " for " + id);
+                if (status !== 404) {
+                    youtv.report("sponsorblock: HTTP " + status + " for " + id);
+                    if (!isRetry) {
+                        retryTimer = setTimeout(function () {
+                            retryTimer = null;
+                            if (videoId === id) load(id, true);
+                        }, 3000);
+                    }
+                }
                 return;
             }
             var list;
@@ -164,6 +179,7 @@
                 return {
                     start: s.segment[0],
                     end: s.segment[1],
+                    videoDuration: typeof s.videoDuration === "number" ? s.videoDuration : 0,
                     category: s.category,
                     label: labels[s.category] || s.category,
                     actionKey: actions[s.category] || "sponsor.prompt.action",
@@ -863,25 +879,40 @@
         updateButtonCheckmarks(pane, activeCat.key);
     }
 
+    function isPlayerSyncedToVideo(video, expectedId) {
+        if (!video || video.readyState < 1 || !isFinite(video.duration) || video.duration <= 0) return false;
+        try {
+            var player = document.getElementById("movie_player") || document.querySelector(".html5-video-player");
+            if (player && typeof player.getVideoData === "function") {
+                var data = player.getVideoData();
+                if (data && data.video_id && data.video_id !== expectedId) return false;
+            }
+        } catch (e) {}
+        return true;
+    }
+
     // ---- main playback tick -------------------------------------------------------------------
     setInterval(function () {
         if (typeof document !== "undefined" && document.hidden) return;
         var id = (feature.enabled() || (seekbarFeature && seekbarFeature.enabled())) ? currentVideoId() : null;
-        if (id !== videoId) {
+        var catKey = id ? enabledCategories().map(function (c) { return c.key; }).join(",") : "";
+        if (id !== videoId || (id && catKey !== loadedCategoriesKey)) {
             videoId = id;
             segments = [];
             hidePrompt();
             clearSeekbarMarkers();
-            if (id) load(id);
+            if (id) load(id, false);
         }
 
         if (!videoId) return;
+        var video = document.querySelector("video");
+        if (!isPlayerSyncedToVideo(video, videoId)) return;
+
         updateSeekbarMarkers();
         if (isPromptShowing()) syncPromptPosition();
 
         if (!segments.length || !feature.enabled()) return;
-        var video = document.querySelector("video");
-        if (!video || video.paused || !isFinite(video.duration)) {
+        if (video.paused) {
             if (isPromptShowing()) hidePrompt();
             return;
         }
@@ -894,12 +925,13 @@
 
         for (var i = 0; i < segments.length; i++) {
             var s = segments[i];
+            if (s.videoDuration > 0 && Math.abs(video.duration - s.videoDuration) > 2.5) continue;
             var inRange = t >= s.start && t < s.end - 0.5;
             // The mode costs several storage reads; it only matters for a segment being played or
             // one that was skipped and may need re-arming.
             if (!inRange && !s.skipped) continue;
             var mode = getCategoryMode(s.category);
-            if (mode === "prompt" && s.skipped && (t < s.start - 0.5 || t >= s.end)) {
+            if (s.skipped && (t < s.start - 0.5 || (mode === "prompt" && t >= s.end))) {
                 s.skipped = false;
             }
             if (inRange) {

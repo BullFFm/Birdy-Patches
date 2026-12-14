@@ -1070,11 +1070,12 @@
                 themePresetOptionsList(),
                 getString("YOUTV_APPEARANCE_THEME", "default"),
                 function (nextTheme) {
-                    setString("YOUTV_APPEARANCE_THEME", nextTheme);
-                    if (typeof window.birdySyncTheme === "function") window.birdySyncTheme();
                     if (nextTheme === "custom") {
                         openColorPickerModal();
+                        return;
                     }
+                    setString("YOUTV_APPEARANCE_THEME", nextTheme);
+                    if (typeof window.birdySyncTheme === "function") window.birdySyncTheme();
                 }
             ));
 
@@ -1293,9 +1294,11 @@
                 pill.className = "birdy-yt-pill" + (currentId === opt.id ? " selected" : "");
                 pill.textContent = opt.text;
                 pill.onclick = function () {
-                    onSelect(opt.id);
-                    for (var p = 0; p < pills.length; p++) {
-                        pills[p].classList.toggle("selected", p === idx);
+                    if (!pill.classList.contains("selected")) {
+                        onSelect(opt.id);
+                        for (var p = 0; p < pills.length; p++) {
+                            pills[p].classList.toggle("selected", p === idx);
+                        }
                     }
                     focusPillIndex = idx;
                     updateFocusUI();
@@ -1418,12 +1421,10 @@
             activeColorPicker.backdrop.parentNode.removeChild(activeColorPicker.backdrop);
         }
         activeColorPicker = null;
-        if (!applied && typeof window.birdySyncTheme === "function") {
+        if (typeof window.birdySyncTheme === "function") {
             window.birdySyncTheme();
         }
-        if (applied) {
-            renderContent();
-        }
+        renderContent();
         updateFocusUI();
     }
 
@@ -1855,6 +1856,11 @@
     function onKeyDown(e) {
         if (!isHubOpen()) return;
         var code = e.keyCode || e.which;
+        if (code === 37 || code === 38 || code === 39 || code === 40 ||
+            code === 13 || code === 23 || code === 66 ||
+            code === 27 || code === 4 || code === 8 || code === 10009) {
+            stopEvent(e);
+        }
 
         if (activeColorPicker) {
             var st = activeColorPicker.state;

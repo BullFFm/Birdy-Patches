@@ -4,6 +4,14 @@
 
     var hasOwn = Object.prototype.hasOwnProperty;
 
+    function safeMatchItem(fn, item) {
+        try {
+            return !!fn(item);
+        } catch (e) {
+            return false;
+        }
+    }
+
     youtv.applyTreeFilters = function (response, filters) {
         var visited = 0;
         var itemEntries = [];
@@ -32,9 +40,9 @@
                     var write = 0;
                     for (var read = 0; read < len; read++) {
                         var item = node[read];
-                        if (ir0(item)) { ie0.removed++; continue; }
-                        if (ir1(item)) { ie1.removed++; continue; }
-                        if (ir2(item)) { ie2.removed++; continue; }
+                        if (safeMatchItem(ir0, item)) { ie0.removed++; continue; }
+                        if (safeMatchItem(ir1, item)) { ie1.removed++; continue; }
+                        if (safeMatchItem(ir2, item)) { ie2.removed++; continue; }
 
                         if (item && typeof item === "object") walk3(item, depth + 1);
                         if (write !== read) {
@@ -71,7 +79,7 @@
                     var item = node[read];
                     var remove = false;
                     for (var f = 0; f < iLen; f++) {
-                        if (itemEntries[f].rule.item(item)) {
+                        if (safeMatchItem(itemEntries[f].rule.item, item)) {
                             itemEntries[f].removed++;
                             remove = true;
                             break;
