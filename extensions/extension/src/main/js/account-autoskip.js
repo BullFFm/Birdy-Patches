@@ -9,9 +9,9 @@
     var LAST_ACCOUNT_KEY = "yt.leanback.default::BIRDY_LAST_ACCOUNT";
     var SESSION_SKIPPED_KEY = "birdy_account_autoskipped";
     var STARTUP_WINDOW_MS = 25000;
-    var MIN_ATTEMPT_GAP_MS = 350;
+    var MIN_ATTEMPT_GAP_MS = 400;
     var MAX_ATTEMPTS = 6;
-    var POLL_MS = 150;
+    var POLL_MS = 300;
 
     var startedAt = Date.now();
     var startupDone = false;
@@ -35,9 +35,9 @@
         "ytlr-account-item-renderer, ytlr-profile-item-renderer, " +
         "ytlr-button, ytlr-button-renderer, [role='button']";
 
-    var HEADING_RE = /who'?s\s+watching|qui[eé]n\s+est[aá]\s+viendo|qui\s+regarde|من\s+يشاهد|choose\s+an?\s+account|select\s+an?\s+account/i;
-    var IGNORE_TILE_RE = /^(add\s+account|use\s+signed\s+out|sign\s+in|guest|kids|youtube\s+kids|remove|delete|settings|manage|añadir\s+cuenta|usar\s+sin\s+cuenta|invitado|ajouter\s+un\s+compte|utiliser\s+sans\s+compte|إضافة\s+حساب|الاستخدام\s+بدون\s+تسجيل|ضيف)$/i;
-    var SKIP_SUBSTR_RE = /add\s+account|signed\s+out|guest|إضافة\s+حساب|añadir\s+cuenta|ajouter\s+un\s+compte/i;
+    var HEADING_RE = /who'?s\s+watching|кто\s+смотрит|выберите\s+аккаунт|qui[eé]n\s+est[aá]\s+viendo|qui\s+regarde|من\s+يشاهد|choose\s+an?\s+account|select\s+an?\s+account/i;
+    var IGNORE_TILE_RE = /^(add\s+account|use\s+signed\s+out|sign\s+in|guest|kids|youtube\s+kids|remove|delete|settings|manage|добавить\s+аккаунт|войти|гость|без\s+аккаунта|использовать\s+без\s+входа|удалить|настройки|управление|añadir\s+cuenta|usar\s+sin\s+cuenta|invitado|ajouter\s+un\s+compte|utiliser\s+sans\s+compte|إضافة\s+حساب|الاستخدام\s+بدون\s+تسجيل|ضيف)$/i;
+    var SKIP_SUBSTR_RE = /add\s+account|signed\s+out|guest|добавить\s+аккаунт|без\s+аккаунта|гость|إضافة\s+حساب|añadir\s+cuenta|ajouter\s+un\s+compte/i;
     var WS_RE = /\s+/g;
 
     try {
@@ -93,22 +93,27 @@
         } catch (e) {}
     }
 
+    function findAccountScreenRoot() {
+        if (typeof document === "undefined") return null;
+        return document.querySelector(SCREEN_SELECTOR);
+    }
+
     function isWhoIsWatchingScreen() {
         if (typeof document === "undefined") return false;
         var hash = (typeof location !== "undefined" && location.hash) ? location.hash : "";
         if (/who_is_watching|FEwho_is_watching|account_selector|profile_picker/i.test(hash)) {
             return true;
         }
-        if (document.querySelector(SCREEN_SELECTOR)) {
+        if (findAccountScreenRoot()) {
             return true;
         }
         var headings = document.querySelectorAll(HEADING_SELECTOR);
-        var limit = headings.length < 40 ? headings.length : 40;
+        var limit = headings.length < 30 ? headings.length : 30;
         for (var i = 0; i < limit; i++) {
             var h = headings[i];
             var txt = (h.textContent || "").trim();
             if (!txt || txt.length >= 60 || !HEADING_RE.test(txt)) continue;
-            if (!h.getBoundingClientRect) return true;
+            if (h.offsetParent !== null || !h.getBoundingClientRect) return true;
             var r = h.getBoundingClientRect();
             if (r.width > 0 && r.height > 0) return true;
         }
@@ -133,7 +138,8 @@
 
     function findAccountTiles() {
         if (typeof document === "undefined") return [];
-        var nodes = document.querySelectorAll(TILE_SELECTOR);
+        var root = findAccountScreenRoot() || document;
+        var nodes = root.querySelectorAll(TILE_SELECTOR);
         var out = [];
         for (var i = 0; i < nodes.length; i++) {
             var el = nodes[i];
@@ -214,7 +220,7 @@
         attemptCount++;
         lastAttemptAt = now;
         saveAccount(chosen.label);
-        markStartupDone();
+        if (attemptCount >= MAX_ATTEMPTS) markStartupDone();
         youtv.report("account: auto-selecting '" + chosen.label + "' on launch (attempt " + attemptCount + ")");
         triggerSelect(chosen.el);
     }
@@ -224,7 +230,7 @@
         scheduledTry = setTimeout(function () {
             scheduledTry = 0;
             tryAutoSelectAccount();
-        }, 30);
+        }, 10);
     }
 
     function bindManualAccountTracking() {
