@@ -107,7 +107,11 @@
         }
     }
 
-    if (typeof document !== "undefined" && typeof window !== "undefined") {
+    // Only the first copy of this script may run the auto-scroll block: when the bundle is injected
+    // twice into one page, a second copy would poll again and bind its own listeners to the same
+    // video, so a Short could be advanced twice.
+    if (typeof document !== "undefined" && typeof window !== "undefined" && !window.__birdyShortsAutoScroll) {
+        window.__birdyShortsAutoScroll = true;
         var lastUserKeyAt = 0;
         var lastAdvanceAt = 0;
         var lastShortVid = "";

@@ -2071,12 +2071,16 @@
         isOpen: isHubOpen
     };
 
-    window.addEventListener("keydown", function (e) {
-        if (isHubOpen()) return;
-        var code = e.keyCode || e.which;
-        if (code === 113 /* F2 */) {
-            stopEvent(e);
-            openHub();
-        }
-    }, true);
+    // Registered once even if the bundle is injected twice (a second listener would open a second hub).
+    if (!window.__birdyHubF2Bound) {
+        window.__birdyHubF2Bound = true;
+        window.addEventListener("keydown", function (e) {
+            if (isHubOpen()) return;
+            var code = e.keyCode || e.which;
+            if (code === 113 /* F2 */) {
+                stopEvent(e);
+                openHub();
+            }
+        }, true);
+    }
 })();

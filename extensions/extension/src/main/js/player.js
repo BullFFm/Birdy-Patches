@@ -755,13 +755,24 @@
     }
 
     // ---- Custom Quick Actions Pill Bar ([Search] [Home]) above suggested videos --
-    // Runs fn once, `delay` ms after the first call; calls made while it is pending are absorbed.
-    // Key handlers use it so holding a D-pad key does not pile up one timer per repeat.
+    // Runs fn `delay` ms after a call; calls made while that timer is pending are absorbed, but
+    // they schedule one more run, so fn always runs at least `delay` ms after the LAST call (as
+    // one timer per call used to). Key handlers use it so holding a D-pad key does not pile up
+    // one timer per repeat: at most one timer is ever pending.
     function coalesce(fn, delay) {
         var pending = 0;
+        var again = false;
+        function fire() {
+            pending = 0;
+            var rerun = again;
+            again = false;
+            try { fn(); } finally {
+                if (rerun && !pending) pending = setTimeout(fire, delay);
+            }
+        }
         return function () {
-            if (pending) return;
-            pending = setTimeout(function () { pending = 0; fn(); }, delay);
+            if (pending) { again = true; return; }
+            pending = setTimeout(fire, delay);
         };
     }
 

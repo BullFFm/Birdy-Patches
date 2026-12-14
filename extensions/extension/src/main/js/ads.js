@@ -124,8 +124,12 @@
         }
     });
 
-    // Fallback DOM skip for any Shorts ad that bypasses JSON filtering
-    if (typeof document !== "undefined" && typeof setInterval === "function") {
+    // Fallback DOM skip for any Shorts ad that bypasses JSON filtering.
+    // The bundle can be injected twice into one page; only the first copy (the one that owns the
+    // "ads" feature) may run this block. A second copy has no feature object, so its poll would
+    // clear the QR-ad stylesheet that the first copy keeps in sync.
+    if (typeof document !== "undefined" && typeof setInterval === "function" && !window.__birdyAdsFallback) {
+        window.__birdyAdsFallback = true;
         var SPONSORED_RE = /^(Sponsored|Ad|Anuncio|Patrocinado|إعلان|ممول|مُموَّل)$/i;
         var lastSkipAt = 0;
 
