@@ -290,13 +290,5 @@
   "appearance.color_picker.hue": "Hue",
   "appearance.color_picker.sat": "Saturation",
   "appearance.color_picker.light": "Intensity",
-  "appearance.color_picker.apply": "Apply color",
-  "player.quick_nav.search": "Search",
-  "player.btn.boost": "Boost",
-  "player.btn.sleep": "Sleep",
-  "player.btn.dim": "Dim",
-  "player.speed.title": "Video speed",
-  "player.speed.normal": "Normal",
-  "ads.members_only.title": "Hide members-only videos",
-  "ads.members_only.summary": "Removes videos restricted to channel members from Home and recommendations"
+  "appearance.color_picker.apply": "Apply color"
 }

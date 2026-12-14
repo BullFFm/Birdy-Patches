@@ -290,13 +290,5 @@
   "appearance.color_picker.hue": "درجة اللون",
   "appearance.color_picker.sat": "التشبع",
   "appearance.color_picker.light": "الحدة",
-  "appearance.color_picker.apply": "تطبيق اللون",
-  "player.quick_nav.search": "بحث",
-  "player.btn.boost": "تضخيم",
-  "player.btn.sleep": "مؤقت",
-  "player.btn.dim": "تعتيم",
-  "player.speed.title": "سرعة التشغيل",
-  "player.speed.normal": "عادي",
-  "ads.members_only.title": "إخفاء الفيديوهات للمنتسبين فقط",
-  "ads.members_only.summary": "إزالة الفيديوهات المخصصة للمنتسبين إلى القناة من الصفحة الرئيسية والاقتراحات"
+  "appearance.color_picker.apply": "تطبيق اللون"
 }
