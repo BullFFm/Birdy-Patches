@@ -1051,7 +1051,7 @@
             quickNavOpacity = op;
             quickNavOpacityAt = frameAt;
         }
-        var topY = Math.max(16, Math.round(r.top - 72));
+        var topY = Math.round(r.top - 68);
         var onScreen = op >= 0.05 && r.width > 40 && r.height > 40 && topY < vh - 10 && (topY + 72) > 0 && r.left < vw - 10;
         if (!onScreen) {
             if (quickNavEl.style.visibility !== "hidden") quickNavEl.style.visibility = "hidden";
@@ -1077,7 +1077,7 @@
         bar.id = "birdy-quick-nav-bar";
         bar.style.cssText =
             "position:fixed;top:0;left:4.5%;display:flex;flex-direction:row;align-items:center;gap:16px;" +
-            "z-index:25;pointer-events:auto;background:transparent;visibility:hidden;" +
+            "z-index:25;pointer-events:none;background:transparent;visibility:hidden;" +
             "transform:translate3d(0,0,0);backface-visibility:hidden;" +
             "font-family:Roboto,'YouTube Sans',Arial,sans-serif;";
 
