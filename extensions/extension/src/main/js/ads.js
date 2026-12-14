@@ -6,10 +6,10 @@
 (function () {
     if (!window.youtv) return;
 
-    var AD_KEYS = ["adPlacements", "adSlots", "playerAds", "adBreakHeartbeatParams", "adSafetyReason"];
+    var hasOwn = Object.prototype.hasOwnProperty;
 
-    // Feed & overlay items that are ads (including TV QR code / companion / pause ads).
-    var AD_ITEM_KEYS = ["adSlotRenderer", "inFeedAdLayoutRenderer", "promotedVideoRenderer",
+    var AD_ITEM_KEYS = [
+        "adSlotRenderer", "inFeedAdLayoutRenderer", "promotedVideoRenderer",
         "compactPromotedVideoRenderer", "promotedSparklesWebRenderer", "promotedSparklesTextSearchRenderer",
         "reelAdRenderer", "shortsAdRenderer", "shortsAdsRenderer", "adParams", "adBreakParams",
         "adClientParams", "adPlaybackContext", "adBreakServiceRenderer", "adRenderer",
@@ -22,10 +22,43 @@
         "reelAdOverlayRenderer", "pauseAdRenderer", "shoppingOverlayRenderer",
         "shoppingTimelyShelfRenderer", "productOverlayRenderer", "productListRenderer",
         "productCarouselRenderer", "merchandiseShelfRenderer", "sponsoredProductRenderer",
-        "adLayoutLoggingData", "adSlotLoggingData"];
+        "adLayoutLoggingData", "adSlotLoggingData"
+    ];
+
+    var AD_ITEM_KEY_SET = Object.create(null);
+    for (var k = 0; k < AD_ITEM_KEYS.length; k++) {
+        AD_ITEM_KEY_SET[AD_ITEM_KEYS[k]] = true;
+    }
 
     var qrAdStyleEl = null;
     var lastQrAdCssState = null;
+    var QR_AD_CSS =
+        "ytlr-ad-overlay-renderer, ytlr-ad-player-overlay-renderer, ytlr-companion-ad-renderer, " +
+        "ytlr-action-companion-ad-renderer, ytlr-pause-ad-renderer, ytlr-qr-code-ad-renderer, " +
+        "ytlr-qr-code-banner-renderer, ytlr-shorts-qr-code-renderer, ytlr-reel-qr-code-renderer, " +
+        "ytlr-shorts-ad-overlay-renderer, ytlr-reel-ad-overlay-renderer, " +
+        "ytlr-invideo-overlay-ad-renderer, ytlr-shopping-overlay-renderer, ytlr-product-overlay-renderer, " +
+        "ytlr-shopping-timely-shelf-renderer, ytlr-product-list-renderer, ytlr-merchandise-shelf-renderer, " +
+        "[class*='qr-code-ad'], [class*='ad-qr'], [class*='pause-ad'], [class*='shopping-qr'], [class*='product-qr'], " +
+        "[class*='timely-shelf'], [idomkey*='qr-ad'], [idomkey*='ad-qr'], [idomkey*='pause-ad'], " +
+        "ytlr-watch-default [class*='qr-code'], ytlr-watch-default [class*='qrcode'], " +
+        "ytlr-player-overlay [class*='qr-code'], ytlr-player-overlay [class*='qrcode'], " +
+        "ytlr-watch-default ytlr-qr-code-renderer, ytlr-player-overlay ytlr-qr-code-renderer, " +
+        "ytlr-shorts-page [class*='qr-code'], ytlr-shorts-page [class*='qrcode'], ytlr-shorts-page [idomkey*='qr'], " +
+        "ytlr-shorts-page ytlr-qr-code-renderer, " +
+        "ytlr-reel-player-overlay-renderer [class*='qr-code'], ytlr-reel-player-overlay-renderer [class*='qrcode'], " +
+        "ytlr-reel-player-overlay-renderer [idomkey*='qr'], ytlr-reel-player-overlay-renderer ytlr-qr-code-renderer, " +
+        "ytlr-shorts-player-overlay-renderer [class*='qr-code'], ytlr-shorts-player-overlay-renderer [class*='qrcode'], " +
+        "ytlr-shorts-player-overlay-renderer [idomkey*='qr'], ytlr-shorts-player-overlay-renderer ytlr-qr-code-renderer, " +
+        "ytlr-reel-video-renderer [class*='qr-code'], ytlr-reel-video-renderer [class*='qrcode'], " +
+        "ytlr-reel-video-renderer ytlr-qr-code-renderer, " +
+        "ytlr-shorts-player [class*='qr-code'], ytlr-shorts-player [class*='qrcode'], " +
+        "ytlr-shorts-player ytlr-qr-code-renderer, " +
+        "[class*='reel-player'] [class*='qr-code'], [class*='reel-player'] [class*='qrcode'], " +
+        "[class*='reel-player'] ytlr-qr-code-renderer, " +
+        "[class*='shorts-player'] [class*='qr-code'], [class*='shorts-player'] [class*='qrcode'], " +
+        "[class*='shorts-player'] ytlr-qr-code-renderer { display: none !important; }";
+
     function syncQrAdCss(enabled) {
         if (enabled === lastQrAdCssState) return;
         if (typeof document === "undefined" || typeof document.createElement !== "function") return;
@@ -40,66 +73,50 @@
                     root.appendChild(qrAdStyleEl);
                 }
             }
-            qrAdStyleEl.textContent = enabled ? (
-                "ytlr-ad-overlay-renderer, ytlr-ad-player-overlay-renderer, ytlr-companion-ad-renderer, " +
-                "ytlr-action-companion-ad-renderer, ytlr-pause-ad-renderer, ytlr-qr-code-ad-renderer, " +
-                "ytlr-qr-code-banner-renderer, ytlr-shorts-qr-code-renderer, ytlr-reel-qr-code-renderer, " +
-                "ytlr-shorts-ad-overlay-renderer, ytlr-reel-ad-overlay-renderer, " +
-                "ytlr-invideo-overlay-ad-renderer, ytlr-shopping-overlay-renderer, ytlr-product-overlay-renderer, " +
-                "ytlr-shopping-timely-shelf-renderer, ytlr-product-list-renderer, ytlr-merchandise-shelf-renderer, " +
-                "[class*='qr-code-ad'], [class*='ad-qr'], [class*='pause-ad'], [class*='shopping-qr'], [class*='product-qr'], " +
-                "[class*='timely-shelf'], [idomkey*='qr-ad'], [idomkey*='ad-qr'], [idomkey*='pause-ad'], " +
-                "ytlr-watch-default [class*='qr-code'], ytlr-watch-default [class*='qrcode'], " +
-                "ytlr-player-overlay [class*='qr-code'], ytlr-player-overlay [class*='qrcode'], " +
-                "ytlr-watch-default ytlr-qr-code-renderer, ytlr-player-overlay ytlr-qr-code-renderer, " +
-                "ytlr-shorts-page [class*='qr-code'], ytlr-shorts-page [class*='qrcode'], ytlr-shorts-page [idomkey*='qr'], " +
-                "ytlr-shorts-page ytlr-qr-code-renderer, " +
-                "ytlr-reel-player-overlay-renderer [class*='qr-code'], ytlr-reel-player-overlay-renderer [class*='qrcode'], " +
-                "ytlr-reel-player-overlay-renderer [idomkey*='qr'], ytlr-reel-player-overlay-renderer ytlr-qr-code-renderer, " +
-                "ytlr-shorts-player-overlay-renderer [class*='qr-code'], ytlr-shorts-player-overlay-renderer [class*='qrcode'], " +
-                "ytlr-shorts-player-overlay-renderer [idomkey*='qr'], ytlr-shorts-player-overlay-renderer ytlr-qr-code-renderer, " +
-                "ytlr-reel-video-renderer [class*='qr-code'], ytlr-reel-video-renderer [class*='qrcode'], " +
-                "ytlr-reel-video-renderer ytlr-qr-code-renderer, " +
-                "ytlr-shorts-player [class*='qr-code'], ytlr-shorts-player [class*='qrcode'], " +
-                "ytlr-shorts-player ytlr-qr-code-renderer, " +
-                "[class*='reel-player'] [class*='qr-code'], [class*='reel-player'] [class*='qrcode'], " +
-                "[class*='reel-player'] ytlr-qr-code-renderer, " +
-                "[class*='shorts-player'] [class*='qr-code'], [class*='shorts-player'] [class*='qrcode'], " +
-                "[class*='shorts-player'] ytlr-qr-code-renderer { display: none !important; }"
-            ) : "";
+            qrAdStyleEl.textContent = enabled ? QR_AD_CSS : "";
             lastQrAdCssState = enabled;
         } catch (e) {}
     }
 
     function stripAds(value) {
         var hit = false;
-        for (var i = 0; i < AD_KEYS.length; i++) {
-            if (Object.prototype.hasOwnProperty.call(value, AD_KEYS[i])) {
-                delete value[AD_KEYS[i]];
-                hit = true;
-            }
-        }
+        if ("adPlacements" in value && hasOwn.call(value, "adPlacements")) { delete value.adPlacements; hit = true; }
+        if ("adSlots" in value && hasOwn.call(value, "adSlots")) { delete value.adSlots; hit = true; }
+        if ("playerAds" in value && hasOwn.call(value, "playerAds")) { delete value.playerAds; hit = true; }
+        if ("adBreakHeartbeatParams" in value && hasOwn.call(value, "adBreakHeartbeatParams")) { delete value.adBreakHeartbeatParams; hit = true; }
+        if ("adSafetyReason" in value && hasOwn.call(value, "adSafetyReason")) { delete value.adSafetyReason; hit = true; }
+
         var nested = value.playerResponse;
-        if (nested && typeof nested === "object") hit = stripAds(nested) || hit;
+        if (nested && typeof nested === "object") {
+            if (stripAds(nested)) hit = true;
+        }
         return hit;
     }
-
-    // Looked up by the item's own keys (usually 1-3) instead of testing all ~48 ad keys on every
-    // list item of every response.
-    var hasOwn = Object.prototype.hasOwnProperty;
-    var AD_ITEM_KEY_SET = Object.create(null);
-    for (var k = 0; k < AD_ITEM_KEYS.length; k++) AD_ITEM_KEY_SET[AD_ITEM_KEYS[k]] = true;
 
     function isAdItem(item) {
         if (!item || typeof item !== "object" || Array.isArray(item)) return false;
         if (item.isAd === true) return true;
+
         for (var key in item) {
             if (AD_ITEM_KEY_SET[key] === true && hasOwn.call(item, key)) return true;
         }
-        var ep = (item.command && item.command.reelWatchEndpoint) || item.reelWatchEndpoint;
-        if (ep && (ep.adParams || ep.adBreakParams || ep.adPlaybackContext || ep.adClientParams)) return true;
+
+        var ep = item.reelWatchEndpoint;
+        if (!ep) {
+            var cmd = item.command;
+            if (cmd && typeof cmd === "object") ep = cmd.reelWatchEndpoint;
+        }
+        if (ep && typeof ep === "object") {
+            if (ep.adParams || ep.adBreakParams || ep.adPlaybackContext || ep.adClientParams) return true;
+        }
+
         var overlay = item.reelPlayerOverlayRenderer;
-        if (overlay && (overlay.style === "REEL_PLAYER_OVERLAY_STYLE_AD" || overlay.adRenderer || overlay.adInfo || overlay.adBadgeRenderer)) return true;
+        if (overlay && typeof overlay === "object") {
+            if (overlay.style === "REEL_PLAYER_OVERLAY_STYLE_AD" || overlay.adRenderer || overlay.adInfo || overlay.adBadgeRenderer) {
+                return true;
+            }
+        }
+
         return false;
     }
 
@@ -115,9 +132,11 @@
         treeFilter: {
             markers: AD_ITEM_KEYS,
             eligible: function (response) {
-                return !!(response.contents || response.onResponseReceivedActions || response.onResponseReceivedEndpoints ||
+                return !!(
+                    response.contents || response.onResponseReceivedActions || response.onResponseReceivedEndpoints ||
                     response.continuationContents || response.entries || response.replacementEntries || response.sequenceEntries ||
-                    response.overlay || response.playerOverlays || response.engagementPanels);
+                    response.overlay || response.playerOverlays || response.engagementPanels
+                );
             },
             item: isAdItem,
             report: function (removed) { youtv.report("ads: removed " + removed + " sponsored item(s)"); }
@@ -125,9 +144,6 @@
     });
 
     // Fallback DOM skip for any Shorts ad that bypasses JSON filtering.
-    // The bundle can be injected twice into one page; only the first copy (the one that owns the
-    // "ads" feature) may run this block. A second copy has no feature object, so its poll would
-    // clear the QR-ad stylesheet that the first copy keeps in sync.
     if (typeof document !== "undefined" && typeof setInterval === "function" && !window.__birdyAdsFallback) {
         window.__birdyAdsFallback = true;
         var SPONSORED_RE = /^(Sponsored|Ad|Anuncio|Patrocinado|إعلان|ممول|مُموَّل)$/i;
@@ -165,7 +181,6 @@
 
         function hideShortsLeftQrCards() {
             try {
-                // Only called once the caller has established that a Short is playing.
                 var vw = window.innerWidth || 1920;
                 var vh = window.innerHeight || 1080;
                 var maxLeftRight = vw * 0.34;
@@ -181,7 +196,6 @@
                     var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
                     if (!r || r.width < 80 || r.height < 80 || r.right > maxLeftRight || r.left < -10) continue;
                     if (r.width > maxCardW || r.height > maxCardH) continue;
-                    // Walk up to the left-side QR card wrapper (includes the caption underneath)
                     var card = el;
                     var parent = el.parentElement;
                     var steps = 0;
@@ -234,7 +248,6 @@
                     var explicitQr = tag.indexOf("qr") !== -1 || QR_URL_RE.test(cls + " " + idom + " " + src);
 
                     if (!explicitQr) {
-                        // Match square white QR boxes or cards with a QR/Scan/↗ label
                         var isSquare = Math.abs(r.width - r.height) <= 28 && r.width >= 90 && r.width <= 380;
                         if (!isSquare) continue;
                         var cs = window.getComputedStyle ? window.getComputedStyle(el) : null;
@@ -264,12 +277,9 @@
             } catch (e) {}
         }
 
-        // The QR-card scans query every image/canvas and measure each one (forced layout), so they run
-        // at most about once per second; the cheap Shorts-ad check below still runs on every tick.
         var QR_SCAN_INTERVAL_MS = 900;
         var lastQrScanAt = 0;
 
-        // birdyIsShortsPlayerActive() already includes birdyIsCurrentShort().
         function isShortPlayingNow() {
             if (typeof window.birdyIsShortsPlayerActive === "function") return !!window.birdyIsShortsPlayerActive();
             return typeof window.birdyIsCurrentShort === "function" && !!window.birdyIsCurrentShort();

@@ -14,41 +14,69 @@
         return !!shelf && shelf.tvhtml5ShelfRendererType === "TVHTML5_SHELF_RENDERER_TYPE_SHORTS";
     }
 
-    function isShortItemAnywhere(item) {
-        if (!item || typeof item !== "object") return false;
-        if (isShorts(item)) return true;
-        if (item.reelShelfRenderer || item.reelItemRenderer || item.shortsLockupViewModel) return true;
-        var r = item.tileRenderer || item.gridVideoRenderer || item.videoRenderer ||
-            item.compactVideoRenderer || item.lockupViewModel;
-        if (!r || typeof r !== "object") return false;
-        if (r.style === "TILE_STYLE_YTLR_SHORTS" || r.contentType === "TILE_CONTENT_TYPE_SHORTS") return true;
-        var nav = r.navigationEndpoint || r.onSelectCommand;
-        if (nav && nav.reelWatchEndpoint) return true;
-        var cmd = r.rendererContext && r.rendererContext.commandContext &&
-            r.rendererContext.commandContext.onTap && r.rendererContext.commandContext.onTap.innertubeCommand;
-        if (cmd && cmd.reelWatchEndpoint) return true;
-        if (hasShortsTimeOverlay(r.thumbnailOverlays)) return true;
-        var th = r.header && r.header.tileHeaderRenderer;
-        return !!th && hasShortsTimeOverlay(th.thumbnailOverlays);
-    }
-
-    // No temporary arrays: this runs for every tile of every response.
     function hasShortsTimeOverlay(overlays) {
         if (!Array.isArray(overlays)) return false;
         for (var i = 0; i < overlays.length; i++) {
-            var ts = overlays[i] && overlays[i].thumbnailOverlayTimeStatusRenderer;
+            var ov = overlays[i];
+            var ts = ov && ov.thumbnailOverlayTimeStatusRenderer;
             if (ts && ts.style === "SHORTS") return true;
         }
         return false;
     }
 
+    function isShortItemAnywhere(item) {
+        if (!item || typeof item !== "object") return false;
+
+        var entry = item.guideEntryRenderer;
+        if (entry && entry.navigationEndpoint && entry.navigationEndpoint.reelWatchEndpoint) return true;
+        var shelf = item.shelfRenderer;
+        if (shelf && shelf.tvhtml5ShelfRendererType === "TVHTML5_SHELF_RENDERER_TYPE_SHORTS") return true;
+
+        if (item.reelShelfRenderer || item.reelItemRenderer || item.shortsLockupViewModel) return true;
+
+        var r = item.tileRenderer || item.gridVideoRenderer || item.videoRenderer ||
+            item.compactVideoRenderer || item.lockupViewModel;
+        if (!r || typeof r !== "object") return false;
+
+        if (r.style === "TILE_STYLE_YTLR_SHORTS" || r.contentType === "TILE_CONTENT_TYPE_SHORTS") return true;
+
+        var nav = r.navigationEndpoint || r.onSelectCommand;
+        if (nav && nav.reelWatchEndpoint) return true;
+
+        var rCtx = r.rendererContext;
+        if (rCtx) {
+            var cCtx = rCtx.commandContext;
+            var onTap = cCtx && cCtx.onTap;
+            var cmd = onTap && onTap.innertubeCommand;
+            if (cmd && cmd.reelWatchEndpoint) return true;
+        }
+
+        if (hasShortsTimeOverlay(r.thumbnailOverlays)) return true;
+
+        var hdr = r.header;
+        var th = hdr && hdr.tileHeaderRenderer;
+        return !!th && hasShortsTimeOverlay(th.thumbnailOverlays);
+    }
+
+    var cachedHideEverywhere = false;
+    var hideEverywhereCheckedAt = 0;
     function isHideEverywhereEnabled() {
+        var now = Date.now();
+        if (hideEverywhereCheckedAt && (now - hideEverywhereCheckedAt) < 1000) {
+            return cachedHideEverywhere;
+        }
+        hideEverywhereCheckedAt = now;
         try {
             var raw = localStorage.getItem("yt.leanback.default::YOUTV_SHORTS_EVERYWHERE");
-            if (!raw) return false;
+            if (!raw) {
+                cachedHideEverywhere = false;
+                return false;
+            }
             var p = youtv.rawParse ? youtv.rawParse(raw) : JSON.parse(raw);
-            return p === true || (p && p.data === true);
+            cachedHideEverywhere = p === true || (p && p.data === true);
+            return cachedHideEverywhere;
         } catch (e) {
+            cachedHideEverywhere = false;
             return false;
         }
     }
@@ -117,8 +145,13 @@
         var lastShortVid = "";
         var prevShortTime = 0;
         var boundShortVideo = null;
-
         var inSyntheticDown = false;
+
+        var OVERLAY_IDS = ["birdy-yt-settings-screen", "birdy-speed-drawer", "birdy-browse-overlay"];
+        var SHORTS_URL_RE = /\/shorts\b|reelWatchEndpoint|isShorts|\breel\b/i;
+        var SHORT_ID_RE = /(?:\/shorts\/|[?&#]v=)([A-Za-z0-9_-]{11})/;
+        var SHORTS_SELECTORS = "ytlr-shorts-page, ytlr-reel-player-overlay-renderer, ytlr-shorts-player-overlay-renderer, ytlr-reel-video-renderer, ytlr-shorts-player, [class*='reel-player-overlay'], [class*='shorts-player']";
+
         if (typeof window.addEventListener === "function") {
             window.addEventListener("keydown", function (e) {
                 if (inSyntheticDown || (e && e.isTrusted === false)) return;
@@ -129,9 +162,8 @@
         function isAnyBirdyOverlayOpen() {
             try {
                 if (typeof document.getElementById !== "function") return false;
-                var ids = ["birdy-yt-settings-screen", "birdy-speed-drawer", "birdy-browse-overlay"];
-                for (var i = 0; i < ids.length; i++) {
-                    var el = document.getElementById(ids[i]);
+                for (var i = 0; i < OVERLAY_IDS.length; i++) {
+                    var el = document.getElementById(OVERLAY_IDS[i]);
                     if (el && el.classList && el.classList.contains("show")) return true;
                 }
             } catch (e) {}
@@ -183,7 +215,7 @@
                     return true;
                 }
                 var href = (location.href || "") + " " + (location.hash || "");
-                if (/\/shorts\b|reelWatchEndpoint|isShorts|\breel\b/i.test(href)) return true;
+                if (SHORTS_URL_RE.test(href)) return true;
                 var player = findShortPlayer();
                 if (player && typeof player.getPlayerResponse === "function") {
                     var pr = player.getPlayerResponse();
@@ -191,9 +223,7 @@
                 }
                 if (video && hasShortsAncestor(video)) return true;
                 if (typeof document.querySelector === "function") {
-                    var shortsEl = document.querySelector(
-                        "ytlr-shorts-page, ytlr-reel-player-overlay-renderer, ytlr-shorts-player-overlay-renderer, ytlr-reel-video-renderer, ytlr-shorts-player, [class*='reel-player-overlay'], [class*='shorts-player']"
-                    );
+                    var shortsEl = document.querySelector(SHORTS_SELECTORS);
                     if (shortsEl && isElementVisible(shortsEl)) return true;
                 }
                 if (video && video.videoHeight > video.videoWidth && video.videoWidth > 0) {
@@ -217,7 +247,7 @@
                     if (d && d.video_id) return String(d.video_id);
                 }
             } catch (e) {}
-            var m = /(?:\/shorts\/|[?&#]v=)([A-Za-z0-9_-]{11})/.exec((location.hash || "") + " " + (location.href || ""));
+            var m = SHORT_ID_RE.exec((location.hash || "") + " " + (location.href || ""));
             return m ? m[1] : "";
         }
 
@@ -239,8 +269,6 @@
             }
             return { cur: cur, dur: dur };
         }
-
-        var lastLoggedVid = "";
 
         function findActiveVideo() {
             if (typeof document.querySelectorAll !== "function") {
