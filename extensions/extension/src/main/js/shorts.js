@@ -33,8 +33,13 @@
         var r = item.tileRenderer || item.gridVideoRenderer || item.videoRenderer ||
             item.compactVideoRenderer || item.lockupViewModel;
         if (!r || typeof r !== "object") return false;
-        if (r.style === "TILE_STYLE_YTLR_SHORTS" || r.contentType === "TILE_CONTENT_TYPE_SHORTS") return true;
+
         var nav = r.navigationEndpoint || r.onSelectCommand;
+        // Защита верхних карточек разделов в Библиотеке («Музыка», «Фильмы», «Понравившиеся» и т.д.):
+        // они ведут на browseEndpoint и не являются видеороликами
+        if (nav && nav.browseEndpoint) return false;
+
+        if (r.style === "TILE_STYLE_YTLR_SHORTS" || r.contentType === "TILE_CONTENT_TYPE_SHORTS") return true;
         if (nav && nav.reelWatchEndpoint) return true;
         var rc = r.rendererContext;
         var cmd = rc && rc.commandContext && rc.commandContext.onTap && rc.commandContext.onTap.innertubeCommand;
@@ -42,7 +47,7 @@
         if (hasShortsTimeOverlay(r.thumbnailOverlays)) return true;
         var th = r.header && r.header.tileHeaderRenderer;
         return !!th && hasShortsTimeOverlay(th.thumbnailOverlays);
-    }
+    }    
 
     youtv.feature({
         id: "shorts",
