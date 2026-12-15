@@ -142,7 +142,8 @@ public final class TvScripts {
             String prefix = "";
             if (diagnosticsEnabled()) prefix = "window.__farotvDiagnostics=true;\n";
             if (name != null && !name.isEmpty()) {
-                String escaped = name.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ");
+                String escaped = name.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ")
+                        .replace('\r', ' ').replace((char) 0x2028, ' ').replace((char) 0x2029, ' ');
                 prefix += "window.__youtvBranding=\"" + escaped + "\";\n";
             }
             String youtube = appVersion();

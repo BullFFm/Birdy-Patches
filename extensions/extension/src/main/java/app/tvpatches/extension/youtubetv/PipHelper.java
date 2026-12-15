@@ -103,10 +103,14 @@ public final class PipHelper {
                 try {
                     pm.getPackageInfo(targetPkg, 0);
                 } catch (Throwable notInstalled) {
-                    try {
-                        Toast.makeText(activity, "Stock YouTube TV is not installed", Toast.LENGTH_SHORT).show();
-                    } catch (Throwable ignored) {}
-                    return;
+                    // From Android 11 other apps are invisible unless listed in <queries>, so
+                    // "not found" is no proof that stock YouTube TV is missing: just try App Info.
+                    if (Build.VERSION.SDK_INT < 30) {
+                        try {
+                            Toast.makeText(activity, "Stock YouTube TV is not installed", Toast.LENGTH_SHORT).show();
+                        } catch (Throwable ignored) {}
+                        return;
+                    }
                 }
             }
             Uri pkgUri = Uri.parse("package:" + targetPkg);

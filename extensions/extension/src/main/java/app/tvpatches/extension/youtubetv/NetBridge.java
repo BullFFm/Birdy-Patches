@@ -80,7 +80,11 @@ final class NetBridge {
                         body = "";
                     } else {
                         byte[] raw = readBytes(in, c.getContentLength());
-                        if (status == 200 && contentType != null && contentType.toLowerCase(java.util.Locale.US).startsWith("image/")) {
+                        if (raw == null) {
+                            // Over MAX_BODY: a cut-off JSON text or image is worse than none.
+                            if (status < 400) status = 0;
+                            body = "";
+                        } else if (status == 200 && contentType != null && contentType.toLowerCase(java.util.Locale.US).startsWith("image/")) {
                             int semi = contentType.indexOf(';');
                             String mime = (semi > 0 ? contentType.substring(0, semi) : contentType).trim();
                             body = "data:" + mime + ";base64," + Base64.encodeToString(raw, Base64.NO_WRAP);
@@ -111,11 +115,16 @@ final class NetBridge {
         int s1 = rest.indexOf(' ');
         if (s1 <= 0) return;
         final String id = rest.substring(0, s1);
+        // The id is pasted into a script by deliver(): only digits may get that far.
+        if (!DIGITS.matcher(id).matches()) return;
         int s2 = rest.indexOf(' ', s1 + 1);
-        if (s2 <= s1 + 1) return;
+        if (s2 <= s1 + 1) {
+            deliver(id, 0, "");
+            return;
+        }
         final String lang = rest.substring(s1 + 1, s2);
         final String jsonText = rest.substring(s2 + 1);
-        if (!DIGITS.matcher(id).matches() || !LANGUAGE.matcher(lang).matches()) {
+        if (!LANGUAGE.matcher(lang).matches()) {
             deliver(id, 0, "");
             return;
         }
@@ -184,6 +193,10 @@ final class NetBridge {
             InputStream in = st >= 400 ? c.getErrorStream() : c.getInputStream();
             if (in == null) return "";
             byte[] raw = readBytes(in, c.getContentLength());
+            if (raw == null) {
+                outStatus[0] = 0;
+                return "";
+            }
             return new String(raw, "UTF-8");
         } catch (Throwable t) {
             outStatus[0] = 0;
@@ -205,6 +218,7 @@ final class NetBridge {
         return false;
     }
 
+    /** The body, or null when it is longer than MAX_BODY. */
     private static byte[] readBytes(InputStream in, int expectedLength) throws Exception {
         try (InputStream input = in) {
             // Sized from Content-Length when known: thumbnails run to hundreds of KB, and growing
@@ -213,16 +227,20 @@ final class NetBridge {
                     expectedLength > 0 ? Math.min(expectedLength, MAX_BODY + 8192) : 8192);
             byte[] buf = new byte[8192];
             int n;
-            while ((n = input.read(buf)) > 0) {
+            while ((n = input.read(buf)) != -1) {
                 out.write(buf, 0, n);
-                if (out.size() > MAX_BODY) break;
+                if (out.size() > MAX_BODY) return null;
             }
             return out.toByteArray();
         }
     }
 
     private static void deliver(String id, int status, String body) {
-        final String js = "window.youtv&&youtv.deliver(" + id + "," + status + "," + JSONObject.quote(body) + ");";
+        // JSONObject.quote leaves U+2028/U+2029 as they are; older script engines treat them as
+        // line ends inside a string literal.
+        final String js = "window.youtv&&youtv.deliver(" + id + "," + status + ","
+                + JSONObject.quote(body).replace(String.valueOf((char) 0x2028), "\\u2028")
+                        .replace(String.valueOf((char) 0x2029), "\\u2029") + ");";
         main.post(() -> TvScripts.evaluate(js));
     }
 }

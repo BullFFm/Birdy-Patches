@@ -231,7 +231,8 @@ public final class GmsCoreSupportPatch {
             try {
                 TvDialog.show(activity,
                         I18n.text("microg.error.title"),
-                        I18n.text("microg.error.message") + ex.getMessage(),
+                        I18n.text("microg.error.message")
+                                + (ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName()),
                         null,
                         new String[]{I18n.text("microg.retry"), I18n.text("common.close")},
                         true,
@@ -312,7 +313,10 @@ public final class GmsCoreSupportPatch {
         c.setInstanceFollowRedirects(true);
         c.setRequestProperty("User-Agent", "FaroTV");
         int code = c.getResponseCode();
-        if (code != 200) throw new IllegalStateException("HTTP " + code);
+        if (code != 200) {
+            c.disconnect();
+            throw new IllegalStateException("HTTP " + code);
+        }
         return c;
     }
 
@@ -322,7 +326,7 @@ public final class GmsCoreSupportPatch {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buf = new byte[8192];
             int n;
-            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
             return out.toString("UTF-8");
         } finally {
             c.disconnect();
@@ -344,7 +348,7 @@ public final class GmsCoreSupportPatch {
                 byte[] buf = new byte[64 * 1024];
                 long done = 0;
                 int last = -1, n;
-                while ((n = in.read(buf)) > 0) {
+                while ((n = in.read(buf)) != -1) {
                     out.write(buf, 0, n);
                     done += n;
                     int percent = total > 0 ? (int) (done * 100 / total) : -1;

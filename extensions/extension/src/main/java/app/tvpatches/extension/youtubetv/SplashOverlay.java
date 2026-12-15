@@ -33,6 +33,8 @@ import java.lang.ref.WeakReference;
 public final class SplashOverlay {
     private static final long MAX_SHOW_MS = 20000;
     private static WeakReference<Dialog> current = new WeakReference<>(null);
+    private static final Handler handler = new Handler(Looper.getMainLooper());
+    private static final Runnable TIME_LIMIT = SplashOverlay::hide;
 
     private SplashOverlay() {
     }
@@ -93,7 +95,9 @@ public final class SplashOverlay {
             current = new WeakReference<>(dialog);
             Log.i(TvScripts.TAG, "splash overlay shown");
 
-            new Handler(Looper.getMainLooper()).postDelayed(SplashOverlay::hide, MAX_SHOW_MS);
+            // The limit of an earlier splash must not cut this one short.
+            handler.removeCallbacks(TIME_LIMIT);
+            handler.postDelayed(TIME_LIMIT, MAX_SHOW_MS);
         } catch (Throwable t) {
             Log.w(TvScripts.TAG, "splash overlay failed", t);
         }
@@ -102,7 +106,8 @@ public final class SplashOverlay {
     /** Called from StarboardBridge.hideSplashScreen (any thread). */
     public static void hide() {
         // A short delay: the web app reports "ready" slightly before it has drawn.
-        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+        handler.postDelayed(() -> {
+            handler.removeCallbacks(TIME_LIMIT);
             Dialog dialog = current.get();
             Log.i(TvScripts.TAG, "splash hide requested (shown=" + (dialog != null) + ")");
             if (dialog == null) return;
@@ -110,7 +115,10 @@ public final class SplashOverlay {
             Window window = dialog.getWindow();
             View view = window != null ? window.getDecorView() : null;
             if (view == null) {
-                dialog.dismiss();
+                try {
+                    dialog.dismiss();
+                } catch (Exception ignored) {
+                }
                 return;
             }
             view.animate().alpha(0f).setDuration(300).withEndAction(() -> {

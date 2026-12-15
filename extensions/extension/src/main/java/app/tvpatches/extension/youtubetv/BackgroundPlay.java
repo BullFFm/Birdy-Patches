@@ -71,6 +71,8 @@ public final class BackgroundPlay {
     private static Surface offscreenSurface;
     private static SurfaceTexture offscreenTexture;
     private static ImageReader offscreenReader;
+    /** The EGL surface failed once: do not block the main thread and start a thread again. */
+    private static boolean eglFailed;
 
     private BackgroundPlay() {
     }
@@ -176,7 +178,7 @@ public final class BackgroundPlay {
      * can allocate HW_TEXTURE buffers without failing, and drops each frame via updateTexImage().
      */
     private static Surface createOffscreenSurface() {
-        try {
+        if (!eglFailed) try {
             HandlerThread thread = new HandlerThread("BirdyOffscreenVideo");
             thread.start();
             Handler glHandler = new Handler(thread.getLooper());
@@ -237,10 +239,13 @@ public final class BackgroundPlay {
                 Log.i(TvScripts.TAG, "bgplay: created EGL SurfaceTexture off-screen surface");
                 return result[0];
             }
+            eglFailed = true;
+            thread.quitSafely();
             if (error[0] != null) {
                 Log.w(TvScripts.TAG, "bgplay: EGL surface failed, falling back to ImageReader: " + error[0]);
             }
         } catch (Throwable t) {
+            eglFailed = true;
             Log.w(TvScripts.TAG, "bgplay: EGL surface setup failed, falling back to ImageReader: " + t);
         }
         if (offscreenReader == null) offscreenReader = createOffscreenReader();
