@@ -252,6 +252,7 @@
   "queue.toast.added": "Добавлено в очередь ({count})",
   "queue.toast.playing_next": "Далее: {title}",
   "queue.toast.cleared": "Очередь очищена",
+  "queue.toast.full": "Очередь заполнена ({count})",
   "player.show_top_nav.title": "Быстрые кнопки над «Другими видео»",
   "player.show_top_nav.summary": "Показывать кнопки «Поиск» и «Главная» над разделом «Другие видео», чтобы искать ролики и добавлять их в очередь, не прерывая просмотр.",
   "player.shop.title": "Скрыть кнопку «Магазин»",

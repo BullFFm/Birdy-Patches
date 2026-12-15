@@ -252,6 +252,7 @@
   "queue.toast.added": "Added to queue ({count})",
   "queue.toast.playing_next": "Playing next: {title}",
   "queue.toast.cleared": "Queue cleared",
+  "queue.toast.full": "Queue is full ({count})",
   "player.show_top_nav.title": "Quick actions above suggested",
   "player.show_top_nav.summary": "Show Search and Home buttons above suggested videos. Search opens on top of playback, and Home opens a translucent Home, Subscriptions & Library overlay to browse and queue without stopping the video.",
   "player.shop.title": "Hide Shop button",

@@ -252,6 +252,7 @@
   "queue.toast.added": "Ajouté à la file ({count})",
   "queue.toast.playing_next": "Lecture suivante : {title}",
   "queue.toast.cleared": "File vidée",
+  "queue.toast.full": "La file d'attente est pleine ({count})",
   "player.show_top_nav.title": "Accès rapides au-dessus des suggestions",
   "player.show_top_nav.summary": "Affiche les boutons Rechercher et Accueil au-dessus des suggestions. Rechercher s'ouvre par-dessus la lecture, et Accueil ouvre une vue translucide Accueil, Abonnements et Bibliothèque pour parcourir et mettre en file sans arrêter la vidéo.",
   "player.shop.title": "Masquer le bouton Boutique",

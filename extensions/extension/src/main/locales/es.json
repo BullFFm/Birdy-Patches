@@ -252,6 +252,7 @@
   "queue.toast.added": "Añadido a la cola ({count})",
   "queue.toast.playing_next": "Siguiente: {title}",
   "queue.toast.cleared": "Cola vaciada",
+  "queue.toast.full": "La cola está llena ({count})",
   "player.show_top_nav.title": "Accesos rápidos sobre sugeridos",
   "player.show_top_nav.summary": "Muestra botones de Buscar e Inicio sobre los vídeos sugeridos. Buscar se abre encima de la reproducción e Inicio abre una vista translúcida de Inicio, Suscripciones y Biblioteca para explorar y añadir a la cola sin detener el vídeo.",
   "player.shop.title": "Ocultar botón Tienda",
