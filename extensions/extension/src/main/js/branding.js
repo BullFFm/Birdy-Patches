@@ -75,12 +75,15 @@
     function now() {
         return window.performance && typeof performance.now === "function" ? performance.now() : Date.now();
     }
-    function collectRule(rule) {
+    // `wrap` lists the conditions of the enclosing @media/@supports/... rules (outermost first). A recoloured rule
+    // is emitted inside them again: flattened to top level it would apply in every situation.
+    function collectRule(rule, wrap) {
         if (!rule.style || !rule.selectorText) return;
         var css = rule.style.cssText;
         RED.lastIndex = 0;
-        if (!RED.test(css) || seenRules[rule.selectorText + css]) return;
-        seenRules[rule.selectorText + css] = true;
+        var seenKey = (wrap && wrap.length ? wrap.join("{") + "{" : "") + rule.selectorText + css;
+        if (!RED.test(css) || seenRules[seenKey]) return;
+        seenRules[seenKey] = true;
         var decls = [];
         for (var j = 0; j < rule.style.length; j++) {
             var prop = rule.style[j];
@@ -89,7 +92,11 @@
             if (!RED.test(value)) continue;
             decls.push(prop + ": " + redAccent(value) + " !important");
         }
-        if (decls.length) accentRules.push(rule.selectorText + " { " + decls.join("; ") + " }");
+        if (decls.length) {
+            var text = rule.selectorText + " { " + decls.join("; ") + " }";
+            for (var w = (wrap ? wrap.length : 0) - 1; w >= 0; w--) text = wrap[w] + " { " + text + " }";
+            accentRules.push(text);
+        }
     }
     function scanSlice() {
         var started = now();
@@ -101,8 +108,12 @@
                 var rule = frame.rules[frame.index++];
                 count++;
                 if (rule.cssRules && !rule.selectorText) {
-                    pendingRules.push({ rules: rule.cssRules, index: 0 });
-                } else collectRule(rule);
+                    var head = String(rule.cssText || "");
+                    head = head.slice(0, Math.max(0, head.indexOf("{"))).trim();
+                    // Keyframes hold no selectors worth recolouring; other groups keep their condition.
+                    if (/^@(-webkit-)?keyframes/i.test(head)) continue;
+                    pendingRules.push({ rules: rule.cssRules, index: 0, wrap: head ? frame.wrap.concat([head]) : frame.wrap });
+                } else collectRule(rule, frame.wrap);
             } catch (ignored) { pendingRules.pop(); }
         }
         function recordSlice() {
@@ -131,7 +142,7 @@
         rulesBeforeScan = accentRules.length;
         // Push backwards so rules retain their original cascade order.
         for (var i = sheets.length - 1; i >= 0; i--) {
-            try { pendingRules.push({ rules: sheets[i].cssRules, index: 0 }); } catch (ignored) {}
+            try { pendingRules.push({ rules: sheets[i].cssRules, index: 0, wrap: [] }); } catch (ignored) {}
         }
         scanning = true;
         if (metrics) metrics.passes++;

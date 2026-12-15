@@ -64,8 +64,6 @@
     });
 
     var videoId = null;
-    var loadedCategoriesKey = "";
-    var retryTimer = null;
     var segments = [];      // { start, end, category, label, actionKey, skipped, prompted }
 
     function currentVideoId() {
@@ -139,28 +137,32 @@
         });
     }
 
-            function load(id, isRetry) {
-        if (retryTimer) {
-            clearTimeout(retryTimer);
-            retryTimer = null;
-        }
+    // What the segments currently shown were requested for, so a change of the category settings (or a failed
+    // request) can be noticed: the categories used to be read once per video and a failure was never retried.
+    var loadedKey = "";
+    var loadFailedAt = 0;
+    var loadRetries = 0;
+    var lastKeyCheckAt = 0;
+    function categoriesKey() {
+        return enabledCategories().map(function (c) { return c.key; }).join(",");
+    }
+
+    var loadSeq = 0;
+    function load(id) {
+        var mySeq = ++loadSeq;
         segments = [];
         var categories = enabledCategories();
-        loadedCategoriesKey = categories.map(function (c) { return c.key; }).join(",");
+        loadedKey = categories.map(function (c) { return c.key; }).join(",");
+        loadFailedAt = 0;
         if (!categories.length) return;
         var url = "https://sponsor.ajay.app/api/skipSegments?videoID=" + id +
             "&categories=" + encodeURIComponent(JSON.stringify(categories.map(function (c) { return c.key; })));
         requestSegments(url, function (status, body) {
-            if (id !== videoId) return;
+            if (id !== videoId || mySeq !== loadSeq) return; // other video, or superseded by a newer load
             if (status !== 200) {
                 if (status !== 404) {
                     youtv.report("sponsorblock: HTTP " + status + " for " + id);
-                    if (!isRetry) {
-                        retryTimer = setTimeout(function () {
-                            retryTimer = null;
-                            if (videoId === id) load(id, true);
-                        }, 3000);
-                    }
+                    loadFailedAt = Date.now(); // timeout / 5xx / 429: asked again below, at most twice
                 }
                 return;
             }
@@ -179,7 +181,6 @@
                 return {
                     start: s.segment[0],
                     end: s.segment[1],
-                    videoDuration: typeof s.videoDuration === "number" ? s.videoDuration : 0,
                     category: s.category,
                     label: labels[s.category] || s.category,
                     actionKey: actions[s.category] || "sponsor.prompt.action",
@@ -879,43 +880,42 @@
         updateButtonCheckmarks(pane, activeCat.key);
     }
 
-    function isPlayerSyncedToVideo(video, expectedId) {
-        if (!video || video.readyState < 1 || !isFinite(video.duration) || video.duration <= 0) return false;
-        try {
-            var player = document.getElementById("movie_player") || document.querySelector(".html5-video-player");
-            if (player && typeof player.getVideoData === "function") {
-                var data = player.getVideoData();
-                if (data && data.video_id && data.video_id !== expectedId) return false;
-            }
-        } catch (e) {}
-        return true;
-    }
-
     // ---- main playback tick -------------------------------------------------------------------
     setInterval(function () {
         if (typeof document !== "undefined" && document.hidden) return;
         var id = (feature.enabled() || (seekbarFeature && seekbarFeature.enabled())) ? currentVideoId() : null;
-        var catKey = id ? enabledCategories().map(function (c) { return c.key; }).join(",") : "";
-        if (id !== videoId || (id && catKey !== loadedCategoriesKey)) {
+        if (id !== videoId) {
             videoId = id;
             segments = [];
+            loadRetries = 0;
             hidePrompt();
             clearSeekbarMarkers();
-            if (id) load(id, false);
+            if (id) load(id);
         }
 
         if (!videoId) return;
-        var video = document.querySelector("video");
-        if (!isPlayerSyncedToVideo(video, videoId)) return;
-
+        var tickNow = Date.now();
+        if (loadFailedAt && loadRetries < 2 && tickNow - loadFailedAt >= 5000) {
+            loadRetries++;
+            load(videoId);
+        } else if (tickNow - lastKeyCheckAt >= 4000) {
+            lastKeyCheckAt = tickNow;
+            if (categoriesKey() !== loadedKey) load(videoId);
+        }
         updateSeekbarMarkers();
         if (isPromptShowing()) syncPromptPosition();
 
         if (!segments.length || !feature.enabled()) return;
-        if (video.paused) {
+        var video = document.querySelector("video");
+        if (!video || video.paused || !isFinite(video.duration)) {
             if (isPromptShowing()) hidePrompt();
             return;
         }
+        // The id comes from the URL, which changes before the player switches videos: for a moment <video> still
+        // plays the previous one, and its time could fall inside a segment of the new one.
+        var tickPlayer = typeof document.getElementById === "function" ? document.getElementById("movie_player") : null;
+        var tickData = tickPlayer && typeof tickPlayer.getVideoData === "function" ? tickPlayer.getVideoData() : null;
+        if (tickData && tickData.video_id && tickData.video_id !== videoId) return;
         var t = video.currentTime;
 
         // Dismiss prompt if playback moves outside the active segment range
@@ -925,13 +925,16 @@
 
         for (var i = 0; i < segments.length; i++) {
             var s = segments[i];
-            if (s.videoDuration > 0 && Math.abs(video.duration - s.videoDuration) > 2.5) continue;
             var inRange = t >= s.start && t < s.end - 0.5;
             // The mode costs several storage reads; it only matters for a segment being played or
             // one that was skipped and may need re-arming.
             if (!inRange && !s.skipped) continue;
             var mode = getCategoryMode(s.category);
-            if (s.skipped && (t < s.start - 0.5 || (mode === "prompt" && t >= s.end))) {
+            if (mode === "prompt" && s.skipped && (t < s.start - 0.5 || t >= s.end)) {
+                s.skipped = false;
+            }
+            // Replay or rewind to before an already skipped segment: skip it again (prompt mode re-arms above).
+            if (mode === "skip" && s.skipped && t < s.start - 0.5) {
                 s.skipped = false;
             }
             if (inRange) {

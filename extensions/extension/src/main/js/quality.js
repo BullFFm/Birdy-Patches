@@ -115,6 +115,9 @@
         if (node.reelWatchEndpoint && typeof node.reelWatchEndpoint.videoId === "string") {
             rememberShortId(node.reelWatchEndpoint.videoId);
         }
+        if (node.videoDetails && node.videoDetails.isShortsEligible && typeof node.videoDetails.videoId === "string") {
+            rememberShortId(node.videoDetails.videoId);
+        }
         for (var k in node) {
             if (Object.prototype.hasOwnProperty.call(node, k)) {
                 var v = node[k];
@@ -338,6 +341,10 @@
     var oembedInFlight = new Map();
     var oembedQueue = [];
     var oembedActive = 0;
+    // Videos whose lookup failed (offline, 404, rate limit) are not asked again for 5 minutes: every response
+    // that lists them used to start the same failing requests anew.
+    var oembedFailedAt = new Map();
+    var OEMBED_RETRY_MS = 5 * 60 * 1000;
     var MAX_OEMBED_CACHE = 200;
     var MAX_OEMBED_CONCURRENT = 4;
 
@@ -359,24 +366,26 @@
         fetch(url, { credentials: "omit" })
             .then(function (res) { return res && res.ok ? res.json() : null; })
             .then(function (data) {
-                var title = data && typeof data.title === "string" ? data.title : "";
-                if (!oembedCache.has(vid) && oembedCache.size >= MAX_OEMBED_CACHE) {
-                    oembedCache.delete(oembedCache.keys().next().value);
+                var title = data && typeof data.title === "string" ? data.title : null;
+                if (title) {
+                    if (!oembedCache.has(vid) && oembedCache.size >= MAX_OEMBED_CACHE) {
+                        oembedCache.delete(oembedCache.keys().next().value);
+                    }
+                    oembedCache.set(vid, title);
                 }
-                oembedCache.set(vid, title);
-                finishOembed(vid, title || null);
+                finishOembed(vid, title);
             })
-            .catch(function () {
-                if (!oembedCache.has(vid) && oembedCache.size >= MAX_OEMBED_CACHE) {
-                    oembedCache.delete(oembedCache.keys().next().value);
-                }
-                oembedCache.set(vid, "");
-                finishOembed(vid, null);
-            });
+            .catch(function () { finishOembed(vid, null); });
     }
 
     function finishOembed(vid, title) {
         oembedActive = Math.max(0, oembedActive - 1);
+        if (!title) {
+            if (!oembedFailedAt.has(vid) && oembedFailedAt.size >= MAX_OEMBED_CACHE) {
+                oembedFailedAt.delete(oembedFailedAt.keys().next().value);
+            }
+            oembedFailedAt.set(vid, Date.now());
+        }
         var cbs = oembedInFlight.get(vid) || [];
         oembedInFlight.delete(vid);
         for (var i = 0; i < cbs.length; i++) {
@@ -387,11 +396,16 @@
 
     function fetchOriginalTitle(vid, cb) {
         if (oembedCache.has(vid)) {
-            cb(oembedCache.get(vid) || null);
+            cb(oembedCache.get(vid));
             return;
         }
         if (oembedInFlight.has(vid)) {
             oembedInFlight.get(vid).push(cb);
+            return;
+        }
+        var failedAt = oembedFailedAt.get(vid);
+        if (failedAt !== undefined && Date.now() - failedAt < OEMBED_RETRY_MS) {
+            cb(null);
             return;
         }
         oembedInFlight.set(vid, [cb]);
@@ -569,11 +583,12 @@
         if (inOnApiResponse) return;
         inOnApiResponse = true;
         try {
-            if (youtv.mentions(text, ["reelWatchEndpoint", "reelPlayerOverlayRenderer"])) {
+            if (youtv.mentions(text, ["reelWatchEndpoint", "isShortsEligible", "reelPlayerOverlayRenderer"])) {
                 collectShortsIds(response, 0);
             }
 
             var isShortResp = !!(
+                (response.videoDetails && response.videoDetails.isShortsEligible) ||
                 (response.videoDetails && shortsVideoIds.has(response.videoDetails.videoId)) ||
                 (response.microformat && response.microformat.playerMicroformatRenderer &&
                     typeof response.microformat.playerMicroformatRenderer.canonicalUrl === "string" &&
@@ -678,8 +693,7 @@
         try {
             if (player && typeof player.getPlayerResponse === "function") {
                 var pr = player.getPlayerResponse();
-                var canon = pr && pr.microformat && pr.microformat.playerMicroformatRenderer && pr.microformat.playerMicroformatRenderer.canonicalUrl;
-                if (typeof canon === "string" && canon.indexOf("/shorts/") !== -1) return true;
+                if (pr && pr.videoDetails && pr.videoDetails.isShortsEligible) return true;
             }
         } catch (e) {}
         var vid = getVideoId(player);
@@ -710,9 +724,9 @@
     var currentVideoOverrideQuality = null;
     var lastCaptionVid = null;
     var lastCaptionLang = null;
-    var manualCaptionVid = null;
-    var captionRetryVid = null;
-    var captionRetryCount = 0;
+    var manualCaptionVid = null; // video whose captions the user changed by hand
+    var captionAttemptVid = null;
+    var captionAttempts = 0;
     var lastAudioVid = null;
 
     function enforceQuality(player, isShort, vid, forceNow) {
@@ -727,6 +741,8 @@
             ? currentVideoOverrideQuality
             : getStringSetting(isShort ? SHORTS_QUALITY_KEY : VIDEO_QUALITY_KEY, "auto");
         if (!desired || desired === "auto") {
+            // applyManualQuality("auto") has already applied it once; re-arming on every 500 ms tick for
+            // the rest of the video only made the player re-evaluate its adaptive bitrate over and over.
             if (lastAppliedTarget !== null || forceNow) {
                 try {
                     if (typeof player.setPlaybackQualityRange === "function") {
@@ -743,20 +759,15 @@
             return;
         }
 
-        var avail = [];
-        var current = null;
-        try {
-            if (typeof player.getAvailableQualityLevels === "function") {
-                avail = player.getAvailableQualityLevels();
-            }
-            if (typeof player.getPlaybackQuality === "function") {
-                current = player.getPlaybackQuality();
-            }
-        } catch (e) {
-            return;
-        }
+        var avail = typeof player.getAvailableQualityLevels === "function"
+            ? player.getAvailableQualityLevels()
+            : [];
         var target = pickBestQuality(desired, avail);
         if (!target) return;
+
+        var current = typeof player.getPlaybackQuality === "function"
+            ? player.getPlaybackQuality()
+            : null;
 
         if (!forceNow && current === target && lastAppliedVid === vid && lastAppliedTarget === target) {
             return;
@@ -785,22 +796,13 @@
     }
 
     function enforceCaptions(player, isShort, vid, forceNow) {
-        if (forceNow) {
-            manualCaptionVid = null;
-            captionRetryCount = 0;
-        }
-        if (!forceNow && vid && manualCaptionVid === vid) return;
         var desiredLang = getStringSetting(isShort ? SHORTS_CAPTION_KEY : VIDEO_CAPTION_KEY, "auto");
         if (!desiredLang || desiredLang === "auto") {
             lastCaptionLang = "auto";
             return;
         }
         if (!forceNow && lastCaptionVid === vid && lastCaptionLang === desiredLang) return;
-        if (vid !== captionRetryVid) {
-            captionRetryVid = vid;
-            captionRetryCount = 0;
-        }
-        if (!forceNow && captionRetryCount >= 3) return;
+        if (!forceNow && vid && manualCaptionVid === vid) return;
 
         try {
             if (typeof player.loadModule === "function") player.loadModule("captions");
@@ -906,12 +908,20 @@
 
                 var activeTrack = (typeof player.getOption === "function") ? player.getOption("captions", "track") : null;
                 var activeLang = activeTrack && ((activeTrack.translationLanguage && activeTrack.translationLanguage.languageCode) || activeTrack.languageCode);
-                if (desiredLang === "video" || (activeLang && langMatches(activeLang, desiredLang))) {
+                // What the track should be now (for "video" it is the video's own language, not the setting).
+                var wantLang = (chosen.translationLanguage && chosen.translationLanguage.languageCode) || chosen.languageCode;
+                if (activeLang && langMatches(activeLang, wantLang)) {
                     lastCaptionVid = vid;
                     lastCaptionLang = desiredLang;
-                    captionRetryCount = 0;
                 } else {
-                    captionRetryCount++;
+                    // The player ignored or reverted the track: leave the video unmarked so the next tick or
+                    // event tries again, but give up after 3 attempts (e.g. a language it does not offer).
+                    if (captionAttemptVid !== vid) { captionAttemptVid = vid; captionAttempts = 0; }
+                    captionAttempts++;
+                    if (captionAttempts >= 3) {
+                        lastCaptionVid = vid;
+                        lastCaptionLang = desiredLang;
+                    }
                 }
                 youtv.report("captions: set " + (isShort ? "shorts" : "video") + " to " + desiredLang);
             }
@@ -952,10 +962,10 @@
     function unlockSpeedOnEnvironment(player) {
         if (!window._birdyYtcfgSpeedUnlocked) {
             try {
-                var patchedAny = false;
+                var flagsApplied = false;
                 var setFlags = function (flags) {
                     if (!flags || typeof flags !== "object") return;
-                    patchedAny = true;
+                    flagsApplied = true;
                     flags.html5_disable_playback_rate_on_tv = false;
                     flags.web_player_disable_playback_speed = false;
                     flags.tv_enable_playback_rate = true;
@@ -977,7 +987,9 @@
                 if (window.yt && window.yt.config_) {
                     setFlags(window.yt.config_.EXPERIMENT_FLAGS);
                 }
-                if (patchedAny) window._birdyYtcfgSpeedUnlocked = true;
+                // Only once a config object was really patched. unlockSpeedOnEnvironment(null) runs at load, maybe
+                // before ytcfg exists; marking it done then meant the flags were never set (it is retried every tick).
+                if (flagsApplied) window._birdyYtcfgSpeedUnlocked = true;
             } catch (e) {}
         }
         if (player && !player._birdySetOptHooked && typeof player.setOption === "function") {
@@ -1096,16 +1108,7 @@
             video.addEventListener("loadedmetadata", onEvt);
             video.addEventListener("playing", onEvt);
             video.addEventListener("durationchange", onEvt);
-            video.addEventListener("ratechange", function () {
-                var p = findPlayer();
-                var isSh = isCurrentShort(p);
-                var customOn = getBoolSetting(isSh ? SHORTS_CUSTOM_SPEED_KEY : VIDEO_CUSTOM_SPEED_KEY, true);
-                if (!customOn && isFinite(video.playbackRate) && video.playbackRate > 0) {
-                    currentVideoOverrideRate = video.playbackRate;
-                    lastSpeedRate = video.playbackRate;
-                }
-                onEvt();
-            });
+            video.addEventListener("ratechange", onEvt);
         }
         var player = sharedPlayer(shared);
         if (player && !player._birdyQualityBound && typeof player.addEventListener === "function") {
@@ -1251,16 +1254,20 @@
     var speedDrawerCloseTimer = null;
     var speedDrawerClosedAt = 0;
 
+    // Closing the drawer without choosing a rate (Back, Left, click on the backdrop) used to leave the native
+    // "Video speed" dialog behind: it is shown again by the close, still contains the heading, and
+    // checkSpeedMenuState reopened the drawer 750 ms later. Dismiss it the way a chosen rate does.
+    // Sent to <body>, not the focused drawer row, so the drawer's own key handler does not see it.
     function dismissNativeSpeedDialog() {
         [27, 4].forEach(function (code) {
             try {
                 var evt = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, keyCode: code, which: code });
-                (document.activeElement || document.body || window).dispatchEvent(evt);
+                (document.body || document.documentElement).dispatchEvent(evt);
             } catch (e) {}
         });
     }
 
-    function closeCustomSpeedDrawer(immediate, dismissNative) {
+    function closeCustomSpeedDrawer(immediate) {
         speedDrawerClosedAt = Date.now();
         if (speedDrawerCloseTimer) {
             clearTimeout(speedDrawerCloseTimer);
@@ -1295,7 +1302,6 @@
 
         var old = document.getElementById("birdy-speed-container");
         if (old && old.parentNode) old.parentNode.removeChild(old);
-        if (dismissNative) dismissNativeSpeedDialog();
     }
 
     function updateSettingsMenuSubtitle(rate) {
@@ -1380,7 +1386,8 @@
             "background: rgba(0, 0, 0, 0.45) !important; " +
             "z-index: 2147483640 !important;";
         backdrop.onclick = function () {
-            closeCustomSpeedDrawer(false, true);
+            closeCustomSpeedDrawer();
+            dismissNativeSpeedDialog();
         };
         (document.body || document.documentElement).appendChild(backdrop);
 
@@ -1451,16 +1458,24 @@
             updateSettingsMenuSubtitle(rate);
             youtv.report("speed: applied " + rate + "x for current video");
 
-            closeCustomSpeedDrawer(false, true);
+            closeCustomSpeedDrawer();
 
-            setTimeout(function () {
-                var p = findPlayer();
-                if (p) enforceSpeed(p, isCurrentShort(p), getVideoId(p), true);
-            }, 100);
-            setTimeout(function () {
-                var p = findPlayer();
-                if (p) enforceSpeed(p, isCurrentShort(p), getVideoId(p), true);
-            }, 300);
+            // Dismiss native settings menu as well
+            [27, 4].forEach(function (code) {
+                try {
+                    var evt = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, keyCode: code, which: code });
+                    (document.activeElement || document.body || window).dispatchEvent(evt);
+                } catch (e) {}
+            });
+
+            // Only the speed is re-asserted: applyAllTweaks(true) would also reset a quality picked by hand
+            // for this video and re-force the default caption and audio track.
+            var reassertSpeed = function () {
+                var sp = findPlayer();
+                if (sp) enforceSpeed(sp, isCurrentShort(sp), getVideoId(sp), true);
+            };
+            setTimeout(reassertSpeed, 100);
+            setTimeout(reassertSpeed, 300);
         }
 
         var itemsList = [];
@@ -1549,7 +1564,8 @@
                     } else if (code === 4 || code === 27 || code === 37) { // Back / Escape / Left
                         if (ev && ev.preventDefault) ev.preventDefault();
                         if (ev && ev.stopPropagation) ev.stopPropagation();
-                        closeCustomSpeedDrawer(false, true);
+                        closeCustomSpeedDrawer();
+                        dismissNativeSpeedDialog();
                     }
                 };
             })(k);
@@ -1685,9 +1701,9 @@
             // Mark current video as manually handled so enforceCaptions does not override it
             var vid = getVideoId(p);
             if (vid) {
-                manualCaptionVid = vid;
                 lastCaptionVid = vid;
                 lastCaptionLang = langObj.code;
+                manualCaptionVid = vid;
             }
             // Clear then set new translationLanguage so switching from one auto-translate to another reloads timedtext
             try { p.setOption("captions", "track", {}); } catch (e0) {}
@@ -1788,7 +1804,7 @@
                 lastAutoTranslateOpenAt = 0;
                 lastQualityMenuOpenAt = 0;
                 if (document.getElementById("birdy-custom-speed-drawer")) {
-                    closeCustomSpeedDrawer(false, true);
+                    closeCustomSpeedDrawer();
                 }
                 return;
             }
@@ -1900,6 +1916,8 @@
         setInterval(function () {
             if (typeof document !== "undefined" && document.hidden) return;
             var shared = {};
+            // Isolated: a throw from the player API (it is half-initialized while videos switch) in one
+            // step must not skip the others for that tick.
             try { bindVideoListeners(shared); } catch (e1) {}
             try { applyAllTweaks(false, shared); } catch (e2) {}
             try { checkSpeedMenuState(shared); } catch (e3) {}

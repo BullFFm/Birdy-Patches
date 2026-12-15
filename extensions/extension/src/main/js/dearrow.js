@@ -99,8 +99,10 @@
     var queue = [];
     var activeRequests = 0;
 
-    var appliedThumbs = new Map(); // videoId -> thumbUrl
-    var appliedTitles = new Map(); // videoId -> title
+    // videoId -> data URL of the replacement thumbnail (50-150 KB each). Bounded like thumbDataCache: it
+    // used to grow for as long as the app ran, which adds up on a TV with 1 GB of RAM.
+    var appliedThumbs = new Map();
+    var MAX_APPLIED_THUMBS = 120;
 
     function parseBranding(videoId, body) {
         var data;
@@ -111,11 +113,13 @@
         if (Array.isArray(data.titles) && data.titles.length > 0) {
             for (var i = 0; i < data.titles.length; i++) {
                 var t = data.titles[i];
-                if (t && !t.original && typeof t.title === "string" && t.title.trim()) {
-                    if (typeof t.votes !== "number" || t.votes >= 0) {
-                        title = t.title.trim();
-                        break;
-                    }
+                if (!t || (typeof t.votes === "number" && t.votes < 0 && !t.locked)) continue;
+                // The list is ordered best first. If the community's pick is the original title, keep the
+                // original; skipping it used to apply a lower-ranked replacement the community had passed over.
+                if (t.original) break;
+                if (typeof t.title === "string" && t.title.trim()) {
+                    title = t.title.trim();
+                    break;
                 }
             }
         }
@@ -124,12 +128,12 @@
         if (Array.isArray(data.thumbnails) && data.thumbnails.length > 0) {
             for (var j = 0; j < data.thumbnails.length; j++) {
                 var th = data.thumbnails[j];
-                if (th && !th.original && typeof th.timestamp === "number" && isFinite(th.timestamp)) {
-                    if (typeof th.votes !== "number" || th.votes >= 0) {
-                        thumbUrl = "https://dearrow-thumb.ajay.app/api/v1/getThumbnail?videoID=" +
-                            videoId + "&time=" + th.timestamp;
-                        break;
-                    }
+                if (!th || (typeof th.votes === "number" && th.votes < 0 && !th.locked)) continue;
+                if (th.original) break; // the community's pick is the original thumbnail
+                if (typeof th.timestamp === "number" && isFinite(th.timestamp)) {
+                    thumbUrl = "https://dearrow-thumb.ajay.app/api/v1/getThumbnail?videoID=" +
+                        videoId + "&time=" + th.timestamp;
+                    break;
                 }
             }
         }
@@ -227,7 +231,6 @@
             if (target.videoDetails && typeof target.videoDetails.title === "string") {
                 target.videoDetails.title = displayTitle;
             }
-            appliedTitles.set(target.videoId, displayTitle);
         } else if (doCleanup) {
             if (target.titleObj) {
                 var orig = getTitleText(target.titleObj);
@@ -247,7 +250,9 @@
                         { url: dataUrl, width: 1280, height: 720 }
                     ];
                 }
+                appliedThumbs.delete(target.videoId); // re-insert: Map order = recency
                 appliedThumbs.set(target.videoId, dataUrl);
+                if (appliedThumbs.size > MAX_APPLIED_THUMBS) appliedThumbs.delete(appliedThumbs.keys().next().value);
                 syncDomThumbnails();
             });
         }
@@ -394,13 +399,15 @@
         for (var i = 0; i < imgs.length; i++) {
             var img = imgs[i];
             var vid = img.getAttribute("data-birdy-da-vid");
-            if (!vid) {
-                var src = img.getAttribute("src") || "";
-                if (src.indexOf("/vi/") === -1) continue;
+            var src = img.getAttribute("src") || "";
+            // A src that still points at YouTube (not at our data URL) wins over the tag from an earlier
+            // pass: the app recycles <img> nodes, and trusting the old tag put video A's thumbnail on a
+            // tile that now shows video B. (Our own data URLs are long, so they are not scanned.)
+            if (src.lastIndexOf("data:", 0) !== 0 && src.indexOf("/vi/") !== -1) {
                 var m = /\/vi\/([A-Za-z0-9_-]{11})\//.exec(src);
-                if (!m) continue;
-                vid = m[1];
+                if (m) vid = m[1];
             }
+            if (!vid) continue;
             var dataUrl = appliedThumbs.get(vid);
             if (!dataUrl) continue;
 
@@ -416,17 +423,20 @@
             for (var j = 0; j < bgEls.length; j++) {
                 var el = bgEls[j];
                 var bgVid = el.getAttribute("data-birdy-da-bg-vid");
-                if (!bgVid) {
-                    var bg = (el.style && el.style.backgroundImage) || "";
-                    if (!bg || bg.indexOf("/vi/") === -1) continue;
+                var bg = (el.style && el.style.backgroundImage) || "";
+                // Same as for <img>: a background that points at YouTube again (the app re-rendered or
+                // recycled the node) is re-resolved instead of trusting the old tag.
+                var bgIsOurs = bg.indexOf("data:") !== -1 && bg.indexOf("data:") < 10;
+                var bgFromApp = false;
+                if (!bgIsOurs && bg.indexOf("/vi/") !== -1) {
                     var bm = /\/vi\/([A-Za-z0-9_-]{11})\//.exec(bg);
-                    if (!bm) continue;
-                    bgVid = bm[1];
+                    if (bm) { bgVid = bm[1]; bgFromApp = true; }
                 }
+                if (!bgVid) continue;
                 var bgDataUrl = appliedThumbs.get(bgVid);
                 if (!bgDataUrl) continue;
 
-                if (!el.getAttribute("data-birdy-da-bg-vid")) {
+                if (bgFromApp) {
                     el.style.backgroundImage = 'url("' + bgDataUrl + '")';
                     el.setAttribute("data-birdy-da-bg-vid", bgVid);
                 }

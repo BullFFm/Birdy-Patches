@@ -165,10 +165,11 @@
         var prevEntry = metaById[videoId];
         var entry = {
             videoId: videoId,
-            title: cleanTitle || (prevEntry && prevEntry.title) || videoId,
-            channel: cleanChan || (prevEntry && prevEntry.channel) || ""
+            title: cleanTitle || (metaById[videoId] && metaById[videoId].title) || videoId,
+            channel: cleanChan || (metaById[videoId] && metaById[videoId].channel) || ""
         };
-        if (prevEntry && prevEntry.title && prevEntry.title.toLowerCase() !== entry.title.toLowerCase() &&
+        // A changed title must not leave its old title pointing at this video.
+        if (prevEntry && prevEntry.title && prevEntry.title !== entry.title &&
             metaByTitle[prevEntry.title.toLowerCase()] === prevEntry) {
             delete metaByTitle[prevEntry.title.toLowerCase()];
         }
@@ -601,9 +602,8 @@
             if (!raw) return [];
             var arr = JSON.parse(raw);
             if (!Array.isArray(arr)) return [];
-            return arr.filter(function (q) {
-                return q && typeof q === "object" && typeof q.videoId === "string" && q.videoId.length > 0;
-            }).slice(0, MAX_QUEUE);
+            // Corrupt entries (null, no id) would throw in every later queue operation.
+            return arr.filter(function (q) { return !!q && typeof q === "object" && typeof q.videoId === "string" && q.videoId; });
         } catch (e) {
             return [];
         }
@@ -620,18 +620,11 @@
         } catch (e) {}
     }
 
-    var isRebuildingQueueDrawer = false;
-
     function saveQueue(arr) {
         try {
             sessionStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(arr.slice(0, MAX_QUEUE)));
         } catch (e) {}
         syncQueueVisibility();
-        if (queueBackdrop && !isRebuildingQueueDrawer) {
-            var prevFocus = queueFocusIdx;
-            openQueueDrawer();
-            if (queueRows.length) updateQueueDrawerFocus(Math.min(prevFocus, queueRows.length - 1));
-        }
     }
 
     var queue = loadQueue();
@@ -643,12 +636,13 @@
         }
     }
 
-    var playToken = 0;
-
+    // Each play request gets a number; the 750 ms fallback below only acts for the latest one. Without it,
+    // two quick requests made the first timer see the second video and hard-reload the page to the first.
+    var playRequestSeq = 0;
     function playVideoItem(item) {
         if (!item || !item.videoId) return;
         var targetId = item.videoId;
-        var myPlayToken = ++playToken;
+        var playRequest = ++playRequestSeq;
         youtv.report("queue: play " + targetId + " (dlListeners=" + nativeDeepLinkListeners.length + ")");
 
         // 1. Best path: invoke Cobalt's native H5vccRuntime.onDeepLink listener directly!
@@ -683,7 +677,7 @@
 
         // 3. Fast fallback (750ms): if SPA router didn't switch the video, navigate directly via ?v=
         setTimeout(function () {
-            if (myPlayToken !== playToken) return;
+            if (playRequest !== playRequestSeq) return;
             try {
                 var player = document.getElementById("movie_player") || document.querySelector(".html5-video-player");
                 var cur = (player && typeof player.getVideoData === "function" && player.getVideoData()) ? player.getVideoData().video_id : null;
@@ -706,13 +700,13 @@
 
     function addToEnd(item) {
         if (!item || !item.videoId) return;
-        var filtered = queue.filter(function (q) { return q.videoId !== item.videoId; });
-        if (filtered.length >= MAX_QUEUE) {
-            notifyToast((youtv.t("queue.toast.full") || "Queue is full ({max})").replace("{max}", String(MAX_QUEUE)));
-            youtv.report("queue: full, rejected " + item.videoId + " (size=" + filtered.length + ")");
+        queue = queue.filter(function (q) { return q.videoId !== item.videoId; });
+        // A full queue used to take the new item and then cut it off again, while the toast said "Added".
+        if (queue.length >= MAX_QUEUE) {
+            notifyToast((youtv.t("queue.toast.full")).replace("{count}", String(queue.length)));
+            youtv.report("queue: full, not added " + item.videoId);
             return;
         }
-        queue = filtered;
         queue.push({ videoId: item.videoId, title: item.title || item.videoId, channel: item.channel || "" });
         saveQueue(queue);
         notifyToast((youtv.t("queue.toast.added") || "Added to queue ({count})").replace("{count}", String(queue.length)));
@@ -749,8 +743,11 @@
             video.addEventListener("ended", onVideoEnded);
             video.addEventListener("timeupdate", function () {
                 if (!isQueueEnabled() || !queue.length) return;
-                var pl = document.getElementById("movie_player") || document.querySelector(".html5-video-player");
-                if (pl && pl.classList && (pl.classList.contains("ad-showing") || pl.classList.contains("ad-interrupting"))) return;
+                // Only a video that is really playing into its end: not a paused/seeking one (scrubbing to the
+                // last second) and not an ad that shares the element ("ended" itself still covers the rest).
+                if (video.paused || video.seeking) return;
+                var adPlayer = document.getElementById("movie_player");
+                if (adPlayer && adPlayer.classList && adPlayer.classList.contains("ad-showing")) return;
                 if (isFinite(video.duration) && video.duration > 5 && video.currentTime >= video.duration - 0.65) {
                     onVideoEnded();
                 }
@@ -947,8 +944,6 @@
 
     function openQueueDrawer() {
         if (typeof document === "undefined") return;
-        isRebuildingQueueDrawer = true;
-        try {
         closeActionMenu();
         closeBrowseOverlay();
         closeQueueDrawer();
@@ -1013,17 +1008,10 @@
                     }
                     row._kind = "video";
                     row._idx = idx;
-                    row._videoId = entry.videoId;
+                    row._vid = entry.videoId;
                     row.addEventListener("click", function () {
-                        var picked = null;
-                        for (var qi = 0; qi < queue.length; qi++) {
-                            if (queue[qi] && queue[qi].videoId === entry.videoId) {
-                                picked = queue.splice(qi, 1)[0];
-                                break;
-                            }
-                        }
+                        var picked = takeFromQueueById(entry.videoId);
                         closeQueueDrawer();
-                        saveQueue(queue);
                         if (picked) playVideoItem(picked);
                     });
                     list.appendChild(row);
@@ -1052,9 +1040,6 @@
         root.appendChild(backdrop);
         queueBackdrop = backdrop;
         if (queueRows.length) updateQueueDrawerFocus(0);
-        } finally {
-            isRebuildingQueueDrawer = false;
-        }
     }
 
     // ---- In-Player Full-Screen Translucent Home / Subscriptions / Library Overlay ------------
@@ -1166,6 +1151,20 @@
         return false;
     }
 
+    // Removes and returns the first queue entry with this id (null if it is gone). The drawer works with ids,
+    // not row numbers: its rows are built once, while the queue shifts under it (a video ends, a second
+    // removal is pending), so an index captured at build time can point at a different item by then.
+    function takeFromQueueById(videoId) {
+        for (var i = 0; i < queue.length; i++) {
+            if (queue[i] && queue[i].videoId === videoId) {
+                var taken = queue.splice(i, 1)[0];
+                saveQueue(queue);
+                return taken;
+            }
+        }
+        return null;
+    }
+
     function removeFromQueueById(videoId) {
         var changed = false;
         for (var i = queue.length - 1; i >= 0; i--) {
@@ -1271,7 +1270,9 @@
         return svg;
     }
 
-    function removeVideoFromActiveFeed(videoId, matchChannel) {
+    // onlyShelfTitle (Library): remove from that shelf only. Taking a video out of Watch later must not also
+    // make it vanish from the History and Playlists rows on screen.
+    function removeVideoFromActiveFeed(videoId, matchChannel, onlyShelfTitle) {
         function filterArr(arr) {
             return arr.filter(function (v) {
                 if (!v) return false;
@@ -1285,14 +1286,10 @@
         else if (browseTab === "library" && browsePlaylistStack) {
             browsePlaylistStack.items = filterArr(browsePlaylistStack.items);
         } else if (browseTab === "library") {
-            var activeShelfObj = browseShelfRows[browseRowIdx] && browseShelfRows[browseRowIdx]._shelf;
-            for (var i = libraryShelves.length - 1; i >= 0; i--) {
-                if (!libraryShelves[i] || !libraryShelves[i].items) continue;
-                if (!activeShelfObj || libraryShelves[i] === activeShelfObj) {
+            for (var i = 0; i < libraryShelves.length; i++) {
+                if (onlyShelfTitle && (!libraryShelves[i] || libraryShelves[i].title !== onlyShelfTitle)) continue;
+                if (libraryShelves[i] && libraryShelves[i].items) {
                     libraryShelves[i].items = filterArr(libraryShelves[i].items);
-                }
-                if (!libraryShelves[i].items.length) {
-                    libraryShelves.splice(i, 1);
                 }
             }
         }
@@ -1388,7 +1385,7 @@
         // Reuse cached playlists if already fetched, otherwise fetch FEplaylist_aggregation live
         var cachedPl = null;
         for (var s = 0; s < libraryShelves.length; s++) {
-            if (libraryShelves[s] && (libraryShelves[s].shelfId === "playlists" || libraryShelves[s].title === "Playlists") && libraryShelves[s].items.length) {
+            if (libraryShelves[s] && libraryShelves[s].title === "Playlists" && libraryShelves[s].items.length) {
                 cachedPl = libraryShelves[s].items;
                 break;
             }
@@ -1402,9 +1399,10 @@
             label: "Loading playlists...",
             run: function () {}
         }]);
-        var loadingOverlay = browsePopupEl;
+        var loadingPopup = browsePopupEl;
         fetchInnerTubeBrowse("FEplaylist_aggregation", function (err, data) {
-            if (!browseBackdrop || browsePopupEl !== loadingOverlay) return;
+            // The user may have closed this panel or opened another one while the list was loading.
+            if (!browseBackdrop || browsePopupEl !== loadingPopup) return;
             var arr = [];
             if (!err && data) indexResponseVideos(data, arr, true);
             renderPicker(arr);
@@ -1531,10 +1529,11 @@
     function openBrowseItemPopup(item) {
         if (!browseBackdrop || !item) return;
         var lpMeta = extractLongPressMeta(item.longPressCommand);
-        var activeRowObj = browseShelfRows[browseRowIdx];
-        var activeShelf = activeRowObj && activeRowObj._shelf;
+        // browseRowIdx counts the shelves that are drawn (empty ones are skipped), not libraryShelves, so
+        // the title is read from the drawn row.
+        var focusedShelfRow = browseShelfRows[browseRowIdx];
         var inWatchLaterRow = browseTab === "library" && browseZone === "rows" &&
-            activeShelf && (activeShelf.shelfId === "wl" || activeShelf.title === "Watch later");
+            !!focusedShelfRow && focusedShelfRow.title === "Watch later";
 
         var actions = [
             {
@@ -1587,7 +1586,7 @@
                             notifyToast(err ? "Failed to remove from Watch later" : "Removed from Watch later");
                         });
                         closeBrowsePopup();
-                        removeVideoFromActiveFeed(item.videoId, null);
+                        removeVideoFromActiveFeed(item.videoId, null, "Watch later");
                     }
                 }
                 : {
@@ -1718,15 +1717,17 @@
                     var parsedData = null;
                     try {
                         parsedData = JSON.parse(xhr.responseText);
+                        if (isLongPressMenuEnabled()) {
+                            try { injectMenuInPanelResponse(parsedData); } catch (eInj) {}
+                        }
                     } catch (e2) {
                         youtv.report("browse-overlay: parse err " + e2);
-                        cb("Parse error", null);
-                        return;
+                        parsedData = null;
                     }
-                    if (isLongPressMenuEnabled()) {
-                        try { injectMenuInPanelResponse(parsedData); } catch (eInj) {}
-                    }
-                    cb(null, parsedData);
+                    // Called outside the try: a throwing callback used to land in the catch above and
+                    // get the callback invoked a second time with "Parse error".
+                    if (parsedData) cb(null, parsedData);
+                    else cb("Parse error", null);
                 } else {
                     youtv.report("browse-overlay: HTTP " + xhr.status + " for " + browseId);
                     cb("HTTP " + xhr.status, null);
@@ -1747,36 +1748,32 @@
         }
     }
 
-    var libraryFetchToken = 0;
-
+    var libraryFetchSeq = 0;
     function fetchLibraryShelves(cb) {
-        var myLibToken = ++libraryFetchToken;
         browseLoadingTab = "library";
-        var prevById = Object.create(null);
-        for (var p = 0; p < libraryShelves.length; p++) {
-            var ps = libraryShelves[p];
-            if (ps && ps.shelfId) prevById[ps.shelfId] = ps.items;
-            else if (ps && ps.title === "History") prevById.history = ps.items;
-            else if (ps && ps.title === "Watch later") prevById.wl = ps.items;
-            else if (ps && ps.title === "Playlists") prevById.playlists = ps.items;
+        var mySeq = ++libraryFetchSeq;
+        // Start from what is already shown: a request that fails now (timeout, 5xx) keeps its previous shelf
+        // instead of making it vanish until the next refresh.
+        var slots = { history: null, wl: null, playlists: null };
+        for (var ps = 0; ps < libraryShelves.length; ps++) {
+            var prevShelf = libraryShelves[ps];
+            if (!prevShelf) continue;
+            if (prevShelf.title === "History") slots.history = prevShelf.items;
+            else if (prevShelf.title === "Watch later") slots.wl = prevShelf.items;
+            else if (prevShelf.title === "Playlists") slots.playlists = prevShelf.items;
         }
-        var slots = { history: undefined, wl: undefined, playlists: undefined };
         var doneCount = 0;
 
-        function resolveSlot(key) {
-            if (slots[key] !== undefined) return slots[key];
-            return prevById[key] || null;
-        }
-
         function rebuildAndNotify() {
-            if (myLibToken !== libraryFetchToken) return;
+            // An older refresh finishing after a newer one started must not overwrite the newer result.
+            if (mySeq !== libraryFetchSeq) {
+                if (doneCount >= 3 && typeof cb === "function") cb(null, libraryShelves);
+                return;
+            }
             var built = [];
-            var hItems = resolveSlot("history");
-            var wItems = resolveSlot("wl");
-            var pItems = resolveSlot("playlists");
-            if (hItems && hItems.length) built.push({ shelfId: "history", title: "History", items: hItems });
-            if (wItems && wItems.length) built.push({ shelfId: "wl", title: "Watch later", items: wItems });
-            if (pItems && pItems.length) built.push({ shelfId: "playlists", title: "Playlists", items: pItems });
+            if (slots.history && slots.history.length) built.push({ title: "History", items: slots.history });
+            if (slots.wl && slots.wl.length) built.push({ title: "Watch later", items: slots.wl });
+            if (slots.playlists && slots.playlists.length) built.push({ title: "Playlists", items: slots.playlists });
             libraryShelves = built;
             if (doneCount >= 3 && browseLoadingTab === "library") browseLoadingTab = null;
             if (browseBackdrop && browseTab === "library" && !browsePlaylistStack) {
@@ -1786,43 +1783,34 @@
         }
 
         fetchInnerTubeBrowse("FEhistory", function (err, data) {
-            if (myLibToken !== libraryFetchToken) return;
             doneCount++;
             if (!err && data) {
                 var arr = [];
                 indexResponseVideos(data, arr, false);
                 slots.history = arr;
                 youtv.report("browse-overlay: History (" + arr.length + ")");
-            } else {
-                slots.history = prevById.history || null;
             }
             rebuildAndNotify();
         });
 
         fetchInnerTubeBrowse("VLWL", function (err, data) {
-            if (myLibToken !== libraryFetchToken) return;
             doneCount++;
             if (!err && data) {
                 var arr = [];
                 indexResponseVideos(data, arr, false);
                 slots.wl = arr;
                 youtv.report("browse-overlay: Watch later (" + arr.length + ")");
-            } else {
-                slots.wl = prevById.wl || null;
             }
             rebuildAndNotify();
         });
 
         fetchInnerTubeBrowse("FEplaylist_aggregation", function (err, data) {
-            if (myLibToken !== libraryFetchToken) return;
             doneCount++;
             if (!err && data) {
                 var arr = [];
                 indexResponseVideos(data, arr, true);
                 slots.playlists = arr;
                 youtv.report("browse-overlay: Playlists (" + arr.length + ")");
-            } else {
-                slots.playlists = prevById.playlists || null;
             }
             rebuildAndNotify();
         });
@@ -1855,9 +1843,11 @@
         browsePlaylistStack = myStack;
         browseZone = "list";
         browseListIdx = 0;
-        renderBrowseList("Loading " + myStack.title + "...");
+        renderBrowseList("Loading " + browsePlaylistStack.title + "...");
         var targetId = item.browseId;
         fetchInnerTubeBrowse(targetId, function (err, data) {
+            // Only the playlist this request was made for: after Back and opening another one, an older
+            // response used to be written into the newer playlist's stack.
             if (!browseBackdrop || browsePlaylistStack !== myStack) return;
             var vids = [];
             if (!err && data) indexResponseVideos(data, vids, false);
@@ -2075,7 +2065,11 @@
         if (browseTab === "library" && !browsePlaylistStack) {
             browseTrackEl.style.flexDirection = "column";
             browseTrackEl.style.flexWrap = "nowrap";
-            if (!libraryShelves || !libraryShelves.length) {
+            var anyShelfDrawn = false;
+            for (var sd = 0; libraryShelves && sd < libraryShelves.length; sd++) {
+                if (libraryShelves[sd] && libraryShelves[sd].items && libraryShelves[sd].items.length) { anyShelfDrawn = true; break; }
+            }
+            if (!anyShelfDrawn) {
                 var emptyLib = document.createElement("div");
                 emptyLib.textContent = "No " + getBrowseTabLabel("library") + " sections loaded yet. Press OK on " + getBrowseTabLabel("library") + " to retry.";
                 emptyLib.style.cssText = "width:100%;font-size:22px;color:rgba(255,255,255,0.75);padding:32px 12px;line-height:1.5;";
@@ -2115,7 +2109,7 @@
                 hRow.appendChild(hTrack);
                 secWrap.appendChild(hRow);
                 browseTrackEl.appendChild(secWrap);
-                browseShelfRows.push({ secEl: secWrap, rowEl: hRow, trackEl: hTrack, scrollX: 0, cards: rowCards, _shelf: shelf, title: shelf.title || "Library" });
+                browseShelfRows.push({ title: shelf.title, secEl: secWrap, rowEl: hRow, trackEl: hTrack, scrollX: 0, cards: rowCards });
             }
             if (browseZone === "list") browseZone = "rows";
             updateBrowseFocusVisuals();
@@ -2454,7 +2448,9 @@
                     clearBrowseOkTimer();
                     if (browsePlaylistStack) {
                         browsePlaylistStack = null;
-                        browseZone = (browseTab === "library") ? "rows" : "list";
+                        // Only the Library tab renders shelf rows. A playlist/channel opened from Home or
+                        // Subscriptions returns to a plain list; "rows" there left nothing focused.
+                        browseZone = browseTab === "library" ? "rows" : (getBrowseFeedForTab(browseTab).length > 0 ? "list" : "tabs");
                         renderBrowseList(null);
                     } else {
                         closeBrowseOverlay();
@@ -2583,19 +2579,15 @@
                     var rmRow = queueRows[queueFocusIdx];
                     if (rmRow._removing) return;
                     rmRow._removing = true;
-                    var rIdx = queueFocusIdx;
-                    var rmVid = rmRow._videoId;
+                    var rIdx = rmRow._idx;
+                    var rVid = rmRow._vid;
                     rmRow.style.transition = "transform 180ms cubic-bezier(0.4, 0, 1, 1), opacity 160ms ease-in";
                     rmRow.style.transform = "translate3d(140px, 0, 0)";
                     rmRow.style.opacity = "0";
                     setTimeout(function () {
-                        if (rmVid) {
-                            removeFromQueueById(rmVid);
-                        } else {
-                            queue.splice(rIdx, 1);
-                            saveQueue(queue);
-                        }
+                        takeFromQueueById(rVid);
                         if (!queueBackdrop) return;
+                        openQueueDrawer();
                         if (queueRows.length) updateQueueDrawerFocus(Math.min(rIdx, queueRows.length - 1));
                     }, 185);
                 } else if (code === 13 || code === 23 || code === 66) {
@@ -2603,23 +2595,12 @@
                     if (row) {
                         if (row._kind === "clear") {
                             queue = [];
-                            closeQueueDrawer();
                             saveQueue(queue);
                             notifyToast(youtv.t("queue.toast.cleared") || "Queue cleared");
-                        } else if (row._kind === "video") {
-                            var picked = null;
-                            if (row._videoId) {
-                                for (var qi = 0; qi < queue.length; qi++) {
-                                    if (queue[qi] && queue[qi].videoId === row._videoId) {
-                                        picked = queue.splice(qi, 1)[0];
-                                        break;
-                                    }
-                                }
-                            } else {
-                                picked = queue.splice(row._idx, 1)[0];
-                            }
                             closeQueueDrawer();
-                            saveQueue(queue);
+                        } else if (row._kind === "video") {
+                            var picked = takeFromQueueById(row._vid);
+                            closeQueueDrawer();
                             if (picked) playVideoItem(picked);
                         }
                     }
@@ -2703,42 +2684,20 @@
                 text.indexOf("gridVideoRenderer") !== -1 || text.indexOf("compactVideoRenderer") !== -1 ||
                 text.indexOf("lockupViewModel") !== -1) {
                 var feedOut = null;
-                if (navEnabled && response.contents && !response.transportControls && text.indexOf("watchNextResults") === -1) {
-                    var respBrowseId = "";
-                    try {
-                        var rc = response.responseContext;
-                        var stp = rc && rc.serviceTrackingParams;
-                        if (Array.isArray(stp)) {
-                            for (var si = 0; si < stp.length && !respBrowseId; si++) {
-                                var params = stp[si] && stp[si].params;
-                                if (!Array.isArray(params)) continue;
-                                for (var pi = 0; pi < params.length; pi++) {
-                                    if (params[pi] && params[pi].key === "browse_id" && params[pi].value) {
-                                        respBrowseId = String(params[pi].value);
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-                        if (!respBrowseId && response.onResponseReceivedActions && Array.isArray(response.onResponseReceivedActions)) {
-                            for (var ai = 0; ai < response.onResponseReceivedActions.length && !respBrowseId; ai++) {
-                                var act = response.onResponseReceivedActions[ai];
-                                var ep = act && (act.navigateAction && act.navigateAction.endpoint || act.browseEndpoint);
-                                if (ep && ep.browseEndpoint && ep.browseEndpoint.browseId) respBrowseId = String(ep.browseEndpoint.browseId);
-                                else if (ep && ep.browseId) respBrowseId = String(ep.browseId);
-                            }
-                        }
-                    } catch (e) {}
-                    if (respBrowseId === "FEsubscriptions") {
-                        subsFeed = [];
+                if (navEnabled && !response.transportControls && text.indexOf("watchNextResults") === -1) {
+                    var h = "";
+                    try { h = String(location.hash || "").toLowerCase(); } catch (e) {}
+                    if (text.indexOf("FEsubscriptions") !== -1 || h.indexOf("subscriptions") !== -1) {
+                        if (response.contents) subsFeed = [];
                         feedOut = subsFeed;
-                    } else if (respBrowseId === "FElibrary") {
-                        libraryFeed = [];
-                        var extractedShelves = extractBrowseShelves(response);
-                        if (extractedShelves.length) libraryShelves = extractedShelves;
+                    } else if (text.indexOf("FElibrary") !== -1 || h.indexOf("library") !== -1) {
+                        if (response.contents) {
+                            libraryFeed = [];
+                            libraryShelves = extractBrowseShelves(response);
+                        }
                         feedOut = libraryFeed;
-                    } else if (respBrowseId === "FEwhat_to_watch") {
-                        homeFeed = [];
+                    } else if (text.indexOf("FEwhat_to_watch") !== -1 || h === "" || h === "#/" || h.indexOf("home") !== -1 || h.indexOf("browse") !== -1) {
+                        if (response.contents) homeFeed = [];
                         feedOut = homeFeed;
                     }
                 }

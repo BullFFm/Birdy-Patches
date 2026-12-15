@@ -7,78 +7,50 @@
 (function () {
     if (!window.youtv) return;
 
-    var hasOwn = Object.prototype.hasOwnProperty;
-    var PREFIXES = [
-        "mealbarPromo", "bannerPromo", "statementBanner", "backgroundPromo", "primetimePromo",
-        "premiumUpsell", "upsellDialog", "tvUpsellDialog", "upsellPromo", "ypcPromo", "promoHeader"
-    ];
-    var MARKERS = PREFIXES.concat(["Upsell"]);
+    // "backgroundPromo" is not here: YouTube also uses backgroundPromoRenderer for EMPTY-STATE messages ("No
+    // results", "This playlist is empty"), which must stay. It is removed only when it is a Premium offer
+    // (isPremiumBackgroundPromo below).
+    var PREFIXES = ["mealbarPromo", "bannerPromo", "statementBanner", "primetimePromo",
+        "premiumUpsell", "upsellDialog", "tvUpsellDialog", "upsellPromo", "ypcPromo", "promoHeader"];
+    var PROMO = new RegExp("^(" + PREFIXES.join("|") + ")\\w*Renderer$|Upsell\\w*Renderer$");
+    // Every name PROMO matches contains one of these (checked on the raw text first: cheap).
+    var MARKERS = PREFIXES.concat(["Upsell", "backgroundPromo"]);
+    var PREMIUM_HINT = /premium|upsell|ypc|primetime/i;
+    function isPremiumBackgroundPromo(object) {
+        var renderer = object && object.backgroundPromoRenderer;
+        if (!renderer || typeof renderer !== "object") return false;
+        try { return PREMIUM_HINT.test(JSON.stringify(renderer)); } catch (e) { return false; }
+    }
 
+    // Most response fields cannot be renderers. Cache repeated renderer names only,
+    // bounded so server-provided field names cannot accumulate indefinitely.
     var rendererMatches = Object.create(null);
     var rendererMatchCount = 0;
-
-    function isWordChars(str, start, end) {
-        for (var i = start; i < end; i++) {
-            var c = str.charCodeAt(i);
-            if (!((c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c === 95)) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    function matchPromoRule(key) {
-        var len = key.length;
-        if (len < 14 || !key.endsWith("Renderer")) return false;
-        var suffixStart = len - 8;
-
-        for (var i = 0; i < PREFIXES.length; i++) {
-            var p = PREFIXES[i];
-            if (key.startsWith(p)) {
-                return isWordChars(key, p.length, suffixStart);
-            }
-        }
-
-        var upsellIdx = key.indexOf("Upsell");
-        if (upsellIdx !== -1 && upsellIdx <= suffixStart) {
-            return isWordChars(key, upsellIdx + 6, suffixStart);
-        }
-
-        return false;
-    }
-
     function isPromoKey(key) {
-        if (key.length < 14 || key.charCodeAt(key.length - 8) !== 82) return false;
-
+        if (key.indexOf("Renderer") === -1) return false;
         var cached = rendererMatches[key];
         if (cached !== undefined) return cached;
-
         if (rendererMatchCount >= 256) {
             rendererMatches = Object.create(null);
             rendererMatchCount = 0;
         }
         rendererMatchCount++;
-        return rendererMatches[key] = matchPromoRule(key);
+        return rendererMatches[key] = PROMO.test(key);
     }
 
-    function hasPromoKey(object) {
+    function promoKey(object) {
+        if (!object || typeof object !== "object" || Array.isArray(object)) return null;
         for (var key in object) {
-            if (hasOwn.call(object, key) && isPromoKey(key)) return true;
+            if (Object.prototype.hasOwnProperty.call(object, key) && isPromoKey(key)) return key;
         }
-        return false;
+        return null;
     }
 
     function isPromo(item) {
         if (!item || typeof item !== "object" || Array.isArray(item)) return false;
-        if (hasPromoKey(item)) return true;
-        var action = item.openPopupAction;
-        if (action && typeof action === "object") {
-            var popup = action.popup;
-            if (popup && typeof popup === "object" && !Array.isArray(popup)) {
-                return hasPromoKey(popup);
-            }
-        }
-        return false;
+        if (promoKey(item) || isPremiumBackgroundPromo(item)) return true;
+        var popup = item.openPopupAction && item.openPopupAction.popup;
+        return !!promoKey(popup) || isPremiumBackgroundPromo(popup);
     }
 
     youtv.feature({

@@ -35,20 +35,9 @@
         var type = item.type || "";
         if (spec.types && spec.types.some(function (t) { return type === P + t; })) return true;
         var button = item.button || {};
-        var rendererKeys = Object.keys(button);
         if (spec.key === "subscribe" && button.subscribeButtonRenderer) return true;
-        if (spec.key === "join") {
-            if (button.sponsorshipsOfferButtonRenderer) return true;
-            for (var jk = 0; jk < rendererKeys.length; jk++) {
-                if (/sponsorship/i.test(rendererKeys[jk])) return true;
-            }
-        }
-        if (spec.key === "shop") {
-            if (/shopping|product|merch|storefront|local_mall/i.test(type)) return true;
-            for (var sk = 0; sk < rendererKeys.length; sk++) {
-                if (/shopping|product|merch|storefront|local_mall/i.test(rendererKeys[sk])) return true;
-            }
-        }
+        if (spec.key === "join" && (button.sponsorshipsOfferButtonRenderer || /sponsorship/i.test(JSON.stringify(button)))) return true;
+        if (spec.key === "shop" && /shopping|product|merch|storefront|local_mall/i.test(JSON.stringify(button))) return true;
         var icon = iconOf(item);
         return !!icon && !!spec.icons && spec.icons.indexOf(icon) !== -1;
     }
@@ -208,20 +197,12 @@
         });
     }
 
-    function isInsideTransportControls(el) {
-        return !!(el && el.closest && el.closest("ytlr-transport-controls, ytlr-transport-controls-renderer"));
-    }
-
     function isBoostElement(el) {
         var cur = el;
-        var inControls = isInsideTransportControls(el);
         while (cur && cur !== document.documentElement) {
             if (cur.getAttribute && cur.getAttribute("aria-label") === "Volume Boost") return true;
-            if (inControls) {
-                var t = cur.textContent ? cur.textContent.trim() : "";
-                if (t && t.length < 40 && (t === "Boost" || t === "Boost ON" || t === "Boost +100%")) return true;
-            }
-            if (cur.tagName && /^(YTLR-TRANSPORT-CONTROLS|YTLR-TRANSPORT-CONTROLS-RENDERER)$/i.test(cur.tagName)) break;
+            var t = cur.textContent ? cur.textContent.trim() : "";
+            if (t === "Boost" || t === "Boost ON" || t === "Boost +100%") return true;
             cur = cur.parentElement;
         }
         return false;
@@ -300,16 +281,16 @@
         });
     }
 
+    var SLEEP_LABEL_RE = /^Sleep(\s+\d+(m|:\d\d))?$/;
     function isSleepElement(el) {
         var cur = el;
-        var inControls = isInsideTransportControls(el);
         while (cur && cur !== document.documentElement) {
             if (cur.getAttribute && cur.getAttribute("aria-label") === "Sleep Timer") return true;
-            if (inControls) {
-                var t = cur.textContent ? cur.textContent.trim() : "";
-                if (t && t.length < 40 && (t === "Sleep" || /^Sleep\s/.test(t))) return true;
-            }
-            if (cur.tagName && /^(YTLR-TRANSPORT-CONTROLS|YTLR-TRANSPORT-CONTROLS-RENDERER)$/i.test(cur.tagName)) break;
+            var t = cur.textContent ? cur.textContent.trim() : "";
+            // Only the button's own labels ("Sleep", "Sleep 30m", "Sleep 12:30"): a bare /^Sleep\s/ also
+            // matched any tile or shelf whose text starts with "Sleep " ("Sleep Music 8 hours"), so OK on it
+            // started the sleep timer instead of opening the video.
+            if (SLEEP_LABEL_RE.test(t)) return true;
             cur = cur.parentElement;
         }
         return false;
@@ -375,15 +356,12 @@
                 root.appendChild(dimOverlayEl);
             }
         }
-        var featureOn = !playerFeature || playerFeature.enabled();
-        if (featureOn && dimActive && sessionDimLevel > 0) {
+        // A dim level restored from sessionStorage must not stay on screen once the Player feature is off
+        // (its buttons, the only way to undo it, are gone then).
+        if (dimActive && sessionDimLevel > 0 && (!playerFeature || playerFeature.enabled())) {
             dimOverlayEl.style.display = "block";
             dimOverlayEl.style.opacity = String(Math.max(0, Math.min(1, sessionDimLevel / 100)));
         } else {
-            if (!featureOn && dimActive) {
-                dimActive = false;
-                saveDimSession();
-            }
             dimOverlayEl.style.opacity = "0";
             dimOverlayEl.style.display = "none";
         }
@@ -1515,10 +1493,12 @@
         });
     }
 
+    // OK on the PiP button produces a keydown AND a click, and the app handles the key too: ask the native
+    // side once per press instead of up to three times (it could toggle PiP in and straight out again).
     var lastEnterPipAt = 0;
     function requestEnterPip() {
         var now = Date.now();
-        if (now - lastEnterPipAt < 500) return;
+        if (now - lastEnterPipAt < 600 && now >= lastEnterPipAt) return;
         lastEnterPipAt = now;
         youtv.report("@enterpip");
     }
@@ -1973,6 +1953,34 @@
     if (typeof setInterval === "function" && typeof document !== "undefined") {
         setInterval(function () {
             if (!playerFeature) return;
+            if (!document.hidden) {
+                // The UI syncs are isolated: if one throws on an odd DOM state, the "Continue watching?" handling
+                // and above all the sleep-timer deadline below must still run on every tick.
+                try {
+                    var enabled = playerFeature.enabled();
+                    applyPlayerCss(
+                        enabled && !!playerFeature.settings.get("related"),
+                        enabled && !!playerFeature.settings.get("hide_endscreen"),
+                        enabled && !!playerFeature.settings.get("hide_watermark")
+                    );
+                    applyDimOverlay();
+                    syncQuickNavBar();
+                    // Also runs syncDimInsideSettingsMenu(), so it is not called separately here.
+                    syncPlayerButtonStates();
+                } catch (eUi) {}
+                // Keep YouTube's Last Active Client Time fresh so "Continue watching?" never pauses playback
+                var playingVid = document.querySelector ? document.querySelector("video") : null;
+                if (playingVid && !playingVid.paused) {
+                    try { window._lact = Date.now(); } catch (eLact) {}
+                }
+                var youThere = document.querySelector ? document.querySelector("ytlr-you-there-renderer") : null;
+                if (youThere) {
+                    var yesBtn = youThere.querySelector("ytlr-button, [role='button'], button");
+                    if (yesBtn && typeof yesBtn.click === "function") {
+                        try { yesBtn.click(); } catch (eYt) {}
+                    }
+                }
+            }
             if (sleepDeadline > 0 && Date.now() >= sleepDeadline) {
                 sleepDeadline = 0;
                 sleepPresetMins = 0;
@@ -1981,37 +1989,9 @@
                 if (video && !video.paused) {
                     try { video.pause(); } catch (e) {}
                 }
-                try { showPlayerToast(youtv.t("player.sleep_timer.paused") || "Sleep Timer: Playback paused"); } catch (eToast) {}
-                try { youtv.report("player: sleep timer paused playback"); } catch (eRep) {}
-                try { syncPlayerButtonStates(); } catch (eSync) {}
-            }
-            if (!document.hidden) {
-                var enabled = playerFeature.enabled();
-                try {
-                    applyPlayerCss(
-                        enabled && !!playerFeature.settings.get("related"),
-                        enabled && !!playerFeature.settings.get("hide_endscreen"),
-                        enabled && !!playerFeature.settings.get("hide_watermark")
-                    );
-                } catch (eCss) {}
-                try { applyDimOverlay(); } catch (eDim) {}
-                try { syncQuickNavBar(); } catch (eNav) {}
-                // Also runs syncDimInsideSettingsMenu(), so it is not called separately here.
-                try { syncPlayerButtonStates(); } catch (eBtn) {}
-                // Keep YouTube's Last Active Client Time fresh so "Continue watching?" never pauses playback
-                try {
-                    var playingVid = document.querySelector ? document.querySelector("video") : null;
-                    if (playingVid && !playingVid.paused) {
-                        window._lact = Date.now();
-                    }
-                    var youThere = document.querySelector ? document.querySelector("ytlr-you-there-renderer") : null;
-                    if (youThere) {
-                        var yesBtn = youThere.querySelector("ytlr-button, [role='button'], button");
-                        if (yesBtn && typeof yesBtn.click === "function") {
-                            yesBtn.click();
-                        }
-                    }
-                } catch (eYt) {}
+                showPlayerToast(youtv.t("player.sleep_timer.paused") || "Sleep Timer: Playback paused");
+                youtv.report("player: sleep timer paused playback");
+                syncPlayerButtonStates();
             }
         }, 1000);
     }
@@ -2059,10 +2039,10 @@
             } catch (e) {}
         });
         ["visibilitychange", "webkitvisibilitychange", "blur", "pagehide", "freeze"].forEach(function (type) {
+            // Only the page-level events: a capture listener on window/document also sees the blur of every
+            // element, and swallowing those broke the app's own focus handling while background play was on.
             var block = function (e) {
-                if (!window.__birdyBackgroundActive) return;
-                if (type === "blur" && e && e.target !== window && e.target !== document) return;
-                e.stopImmediatePropagation();
+                if (window.__birdyBackgroundActive && (e.target === window || e.target === document)) e.stopImmediatePropagation();
             };
             try {
                 document.addEventListener(type, block, true);
@@ -2131,6 +2111,7 @@
         var lastSeekCode = 0;
         var lastSeekAt = 0;
         var seekKeyReleased = true;
+        var seekKeyDownAt = 0;
         var seekBurstTotal = 0;
         var seekBurstResetTimer = null;
         var suppressNextSeekKeyupCode = 0;
@@ -2148,6 +2129,12 @@
             if (!shouldInterceptSeek()) return;
             var video = document.querySelector("video");
             if (!video || !isFinite(video.duration) || video.duration <= 0) return;
+
+            // A keyup that never arrives (focus moved, a dialog opened mid-press) must not turn the feature
+            // off until the next keyup: a real hold keeps sending keydowns, so a long silence means "released".
+            var keyDownNow = Date.now();
+            if (!seekKeyReleased && keyDownNow - seekKeyDownAt > 1200) seekKeyReleased = true;
+            seekKeyDownAt = keyDownNow;
 
             // Long-press (holding Left/Right) must scrub the seekbar natively, never count as a double-tap.
             if (e.repeat || !seekKeyReleased) {
@@ -2522,19 +2509,9 @@
         return r <= 42 && g <= 42 && b <= 42;
     }
 
-    function pruneDetachedThemeSurfaces() {
-        for (var p = clearedThemeSurfaces.length - 1; p >= 0; p--) {
-            var node = clearedThemeSurfaces[p];
-            if (!node || node.isConnected === false) {
-                clearedThemeSurfaces.splice(p, 1);
-            }
-        }
-    }
-
     function clearYtOpaqueSurfaces() {
         if (typeof document === "undefined" || typeof window.getComputedStyle !== "function") return;
         if (isVideoPlaybackRoute()) return;
-        pruneDetachedThemeSurfaces();
         var vw = window.innerWidth || 1920;
         var vh = window.innerHeight || 1080;
 
@@ -2582,7 +2559,13 @@
             if (hasDarkBg || hasGradBg) {
                 el.style.setProperty("background-color", "transparent", "important");
                 el.style.setProperty("background-image", "none", "important");
-                if (clearedThemeSurfaces.indexOf(el) === -1) clearedThemeSurfaces.push(el);
+                if (clearedThemeSurfaces.indexOf(el) === -1) {
+                    // Nodes the app has since discarded would otherwise stay referenced for a whole session.
+                    if (clearedThemeSurfaces.length >= 40) {
+                        clearedThemeSurfaces = clearedThemeSurfaces.filter(function (n) { return n && n.isConnected !== false; });
+                    }
+                    clearedThemeSurfaces.push(el);
+                }
             }
         }
     }
@@ -2706,6 +2689,9 @@
             "ytlr-search-page, ytlr-search-container, ytlr-page-manager {" +
             "  background-color: transparent !important;" +
             "  background-image: none !important;" +
+            "}" +
+            "html body .birdy-yt-screen .birdy-yt-sidebar {" +
+            "  background: rgba(0,0,0,0.28) !important;" +
             "}";
 
         styleEl.textContent = css;

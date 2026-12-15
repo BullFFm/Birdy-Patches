@@ -33,6 +33,12 @@
         map[key] = val;
     }
 
+    // Cache key of one caption track: the video alone is not enough. The same video has several tracks (languages,
+    // manual vs auto-generated) and formats, and a translation made from one used to be served for another.
+    function trackKey(url) {
+        return getParam(url, "v") + "|" + getParam(url, "lang") + "|" + getParam(url, "kind") + "|" + (getParam(url, "fmt") || "json3");
+    }
+
     function getParam(url, name) {
         if (!url) return "";
         var re = new RegExp("[?&]" + name + "=([^&#]*)");
@@ -412,7 +418,7 @@
         var srcLang = getParam(url, "lang") || "auto";
         var tlang = getParam(url, "tlang");
         var fmt = getParam(url, "fmt") || "json3";
-        var cacheKey = vid + ":" + tlang + ":" + fmt;
+        var cacheKey = trackKey(url) + "|" + tlang;
 
         if (vid && tlang && Object.prototype.hasOwnProperty.call(transCache, cacheKey)) {
             var cachedBody = transCache[cacheKey];
@@ -444,14 +450,14 @@
                 });
             }
 
-            var cachedBase = vid && baseCache[vid];
+            var cachedBase = vid && baseCache[trackKey(url)];
             if (cachedBase && cachedBase.raw) {
                 runTranslate(cachedBase.raw);
             } else {
                 var baseUrl = stripParam(url, "tlang");
                 fetchRawInternal(baseUrl, function (bStatus, bBody) {
                     if (bStatus === 200 && isValidTimedtext(bBody)) {
-                        if (vid) putBounded(baseCache, baseOrder, MAX_BASE_CACHE, vid, { raw: bBody, fmt: fmt });
+                        if (vid) putBounded(baseCache, baseOrder, MAX_BASE_CACHE, trackKey(url), { raw: bBody, fmt: fmt });
                         youtv.report("captions-tx: fetched base on-demand vid=" + vid + " len=" + bBody.length);
                         runTranslate(bBody);
                     } else {
@@ -566,7 +572,7 @@
                                 var vid = getParam(url, "v");
                                 var fmt = getParam(url, "fmt") || "json3";
                                 if (vid) {
-                                    putBounded(baseCache, baseOrder, MAX_BASE_CACHE, vid, { raw: self.responseText, fmt: fmt });
+                                    putBounded(baseCache, baseOrder, MAX_BASE_CACHE, trackKey(url), { raw: self.responseText, fmt: fmt });
                                     youtv.report("captions-tx: cached base vid=" + vid + " fmt=" + fmt + " len=" + self.responseText.length);
                                 }
                             }
@@ -603,7 +609,7 @@
                                         var vid = getParam(url, "v");
                                         var fmt = getParam(url, "fmt") || "json3";
                                         if (vid) {
-                                            putBounded(baseCache, baseOrder, MAX_BASE_CACHE, vid, { raw: txt, fmt: fmt });
+                                            putBounded(baseCache, baseOrder, MAX_BASE_CACHE, trackKey(url), { raw: txt, fmt: fmt });
                                             youtv.report("captions-tx: cached base (fetch) vid=" + vid + " fmt=" + fmt + " len=" + txt.length);
                                         }
                                     }

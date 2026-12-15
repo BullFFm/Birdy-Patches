@@ -4,6 +4,9 @@
 // TrustedHTML-safe DOM, direct scrollTop tracking, and low-CPU optimizations.
 (function () {
     if (!window.youtv) return;
+    // The bundle can be injected twice into one page. A second hub would add a second stylesheet and
+    // replace window.birdyTvSettingsHub, so the menu entry opened a different hub than F2 did.
+    if (window.birdyTvSettingsHub) return;
 
     var t = window.youtv.t;
     var STORAGE_PREFIX = "yt.leanback.default::";
@@ -530,6 +533,8 @@
 
     // ---- Modal DOM & Focus Controller ---------------------------------------------------------
     var screenEl = null;
+    var pageTitleEl = null;
+    var hintEl = null;
     var sidebarEl = null;
     var sidebarInnerEl = null;
     var contentEl = null;
@@ -570,10 +575,12 @@
         var pageTitle = document.createElement("h1");
         pageTitle.className = "birdy-yt-page-title";
         pageTitle.textContent = t("hub.title");
+        pageTitleEl = pageTitle;
 
         var hint = document.createElement("span");
         hint.className = "birdy-yt-hint";
         hint.textContent = t("hub.nav.hint");
+        hintEl = hint;
 
         topbar.appendChild(pageTitle);
         topbar.appendChild(hint);
@@ -635,6 +642,14 @@
                 sidebarTabs.push(el);
             })(TABS[i], i);
         }
+    }
+
+    // After a language change everything built once (title, hint, sidebar) is rebuilt too; only the content
+    // pane used to be, which left a mixed-language screen until the next restart.
+    function refreshHubLanguage() {
+        if (pageTitleEl) pageTitleEl.textContent = t("hub.title");
+        if (hintEl) hintEl.textContent = t("hub.nav.hint");
+        if (sidebarInnerEl) buildSidebarOnce();
     }
 
     function updateSidebarActive() {
@@ -1048,7 +1063,10 @@
                         ],
                         current,
                         function (id) {
+                            var wasRemove = getBool(key, true);
                             setBool(key, id === "remove");
+                            // OK on the already selected pill changes nothing, so no "restart needed" either.
+                            if (wasRemove === (id === "remove")) return;
                             pendingRestart = true;
                             addRestartBannerIfNeeded();
                         }
@@ -1070,12 +1088,15 @@
                 themePresetOptionsList(),
                 getString("YOUTV_APPEARANCE_THEME", "default"),
                 function (nextTheme) {
-                    if (nextTheme === "custom") {
-                        openColorPickerModal();
-                        return;
-                    }
+                    var previousTheme = getString("YOUTV_APPEARANCE_THEME", "default");
                     setString("YOUTV_APPEARANCE_THEME", nextTheme);
                     if (typeof window.birdySyncTheme === "function") window.birdySyncTheme();
+                    if (nextTheme === "custom") {
+                        // Back in the picker without applying must give the previous theme back instead of
+                        // leaving "custom" with a colour nobody chose.
+                        themeBeforeCustomPick = previousTheme !== "custom" ? previousTheme : null;
+                        openColorPickerModal();
+                    }
                 }
             ));
 
@@ -1183,6 +1204,7 @@
                     }
                     pendingRestart = true;
                     addRestartBannerIfNeeded();
+                    refreshHubLanguage();
                     renderContent();
                     updateFocusUI();
                 }
@@ -1294,11 +1316,9 @@
                 pill.className = "birdy-yt-pill" + (currentId === opt.id ? " selected" : "");
                 pill.textContent = opt.text;
                 pill.onclick = function () {
-                    if (!pill.classList.contains("selected")) {
-                        onSelect(opt.id);
-                        for (var p = 0; p < pills.length; p++) {
-                            pills[p].classList.toggle("selected", p === idx);
-                        }
+                    onSelect(opt.id);
+                    for (var p = 0; p < pills.length; p++) {
+                        pills[p].classList.toggle("selected", p === idx);
                     }
                     focusPillIndex = idx;
                     updateFocusUI();
@@ -1415,16 +1435,28 @@
     var activeDropdown = null;
     var activeColorPicker = null;
 
+    var themeBeforeCustomPick = null;
+
     function closeColorPicker(applied) {
         if (!activeColorPicker) return;
+        if (!applied && themeBeforeCustomPick !== null) {
+            setString("YOUTV_APPEARANCE_THEME", themeBeforeCustomPick);
+            themeBeforeCustomPick = null;
+            applied = true; // re-render the content so the theme pills show the restored theme (sync below)
+            if (typeof window.birdySyncTheme === "function") window.birdySyncTheme();
+        } else {
+            themeBeforeCustomPick = null;
+        }
         if (activeColorPicker.backdrop && activeColorPicker.backdrop.parentNode) {
             activeColorPicker.backdrop.parentNode.removeChild(activeColorPicker.backdrop);
         }
         activeColorPicker = null;
-        if (typeof window.birdySyncTheme === "function") {
+        if (!applied && typeof window.birdySyncTheme === "function") {
             window.birdySyncTheme();
         }
-        renderContent();
+        if (applied) {
+            renderContent();
+        }
         updateFocusUI();
     }
 
@@ -1856,11 +1888,9 @@
     function onKeyDown(e) {
         if (!isHubOpen()) return;
         var code = e.keyCode || e.which;
-        if (code === 37 || code === 38 || code === 39 || code === 40 ||
-            code === 13 || code === 23 || code === 66 ||
-            code === 27 || code === 4 || code === 8 || code === 10009) {
-            stopEvent(e);
-        }
+        // The hub is modal: arrow keys the branches below do not use (LEFT in the sidebar, RIGHT in a
+        // dropdown...) must not reach YouTube's own handlers underneath, which would move its focus.
+        if (code >= 37 && code <= 40) stopEvent(e);
 
         if (activeColorPicker) {
             var st = activeColorPicker.state;

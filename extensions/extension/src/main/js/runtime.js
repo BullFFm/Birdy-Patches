@@ -31,9 +31,9 @@
     function flushReports() {
         if (savedTitle === null) savedTitle = document.title;
         if (reportQueue.length === 0) {
-            if (String(document.title || "").indexOf("tvp:") === 0) {
-                document.title = savedTitle;
-            }
+            // Only put the title back if it is still ours: when the app set a new one meanwhile (navigation),
+            // restoring the old value would overwrite it.
+            if (String(document.title).indexOf("tvp:") === 0) document.title = savedTitle;
             savedTitle = null;
             return;
         }
@@ -253,15 +253,7 @@
         }
     }
 
-    function isFeatureEnabled(id, fallback) {
-        for (var i = 0; i < features.length; i++) {
-            if (features[i].id === id) return features[i].enabled();
-        }
-        return fallback;
-    }
-
     function adjustYouTubeCategories(items) {
-        var hidePremiumCard = isFeatureEnabled("premium-promos", true);
         for (var i = 0; i < items.length; i++) {
             var category = items[i] && items[i].settingCategoryCollectionRenderer;
             if (!category || !Array.isArray(category.items)) continue;
@@ -281,7 +273,7 @@
                     report("settings: purchases and memberships hidden");
                     continue;
                 }
-                if (hidePremiumCard && /^PREMIUM_LANDING_PAGE/.test(itemId)) {
+                if (/^PREMIUM_/.test(itemId)) {
                     category.items.splice(j, 1);
                     report("settings: premium card hidden");
                 }
