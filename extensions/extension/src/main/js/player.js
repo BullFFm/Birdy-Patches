@@ -2451,16 +2451,8 @@
     function isVideoPlaybackRoute() {
         try {
             var h = String(location.hash || "").toLowerCase();
-            if (h.indexOf("watch") !== -1) return true;
-            var guideOpen = false;
-            if (typeof document !== "undefined" && typeof document.querySelector === "function") {
-                var guide = document.querySelector("ytlr-guide, ytlr-guide-renderer");
-                if (guide && isElementTreeVisible(guide)) guideOpen = true;
-            }
-            if (!guideOpen) {
-                if (h.indexOf("shorts") !== -1 || h.indexOf("reel") !== -1) return true;
-                if (typeof window.birdyIsShortsPlayerActive === "function" && window.birdyIsShortsPlayerActive()) return true;
-            }
+            if (h.indexOf("watch") !== -1 || h.indexOf("shorts") !== -1 || h.indexOf("reel") !== -1) return true;
+            if (typeof window.birdyIsShortsPlayerActive === "function" && window.birdyIsShortsPlayerActive()) return true;
             // Only treat <video> as fullscreen playback if it covers the viewport (ignore small Home/Subs preview tiles)
             if (typeof document !== "undefined" && typeof document.querySelector === "function") {
                 var vw = window.innerWidth || 1920;

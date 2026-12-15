@@ -65,7 +65,8 @@
         summaryKey: "shorts.everywhere.summary",
         defaultEnabled: false,
         treeFilter: {
-            markers: ["reelWatchEndpoint", "SHORTS", "reelItemRenderer", "reelShelfRenderer", "shortsLockupViewModel"],
+            markers: ["reelWatchEndpoint"
+"reelItemRenderer", "reelShelfRenderer", "shortsLockupViewModel"],
             eligible: function (response) {
                 return !!response && typeof response === "object" &&
                     !!(shortsEverywhereFeature && shortsEverywhereFeature.enabled());
@@ -136,16 +137,8 @@
         function isElementVisible(el) {
             if (!el || typeof el.getBoundingClientRect !== "function") return false;
             try {
-                var vw = window.innerWidth || 1920;
-                var vh = window.innerHeight || 1080;
                 var r = el.getBoundingClientRect();
-                if (r.width <= 10 || r.height <= 10) return false;
-                if (r.right <= 10 || r.left >= vw - 10 || r.bottom <= 10 || r.top >= vh - 10) return false;
-                if (window.getComputedStyle) {
-                    var cs = window.getComputedStyle(el);
-                    if (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity) < 0.05) return false;
-                }
-                return true;
+                return r.width > 10 && r.height > 10;
             } catch (e) {
                 return false;
             }
