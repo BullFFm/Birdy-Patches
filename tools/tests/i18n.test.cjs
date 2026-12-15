@@ -130,6 +130,7 @@ test('diagnostics tolerate browsers without PerformanceObserver', () => {
     const p = page('en');
     p.PerformanceObserver = undefined;
     p.__farotvDiagnostics = true;
+    p.__farotvBrandingPerformance = { passes: 0, slices: 0, rules: 0, ms: 0, maxSliceMs: 0 };
     assert.doesNotThrow(() => vm.runInContext(fs.readFileSync(path.join(main, 'js/diagnostics.js'), 'utf8'), p));
     assert.ok(p.intervals.some(t => t.ms === 15000));
 });
@@ -196,7 +197,7 @@ test('RYD cache expires, evicts old videos and reuses number formatters by langu
     }
     video('dQw4w9WgXcQ'); video('dQw4w9WgXcQ');
     assert.equal(requests, 1); assert.equal(formatters, 1);
-    p.document.documentElement.lang = 'es';
+    p.farotvI18n.setLanguage('es');
     const translated = video('dQw4w9WgXcQ').transportControls.transportControlsRenderer.promotedActions[0].button.likeButtonRenderer;
     assert.equal(translated.dislikeCountText.simpleText.replace(/\s/g, ' '), '521,9 mil');
     assert.equal(formatters, 2); assert.equal(requests, 1);
@@ -291,7 +292,7 @@ test('Arabic regional settings, restart and direction preserve saved settings', 
     assert.equal(arabic.items.length, 1);
     assert.equal(arabic.items[0].settingActionRenderer.itemId, 'BIRDY_SETTINGS_HUB');
     assert.equal(arabic.items[0].settingActionRenderer.title.runs[0].text, catalogs.ar['hub.open']);
-    p.document.documentElement.lang = 'en';
+    p.farotvI18n.setLanguage('en');
     assert.equal(p.farotvI18n.direction(), 'ltr');
     const english = settings(p).items[1].settingCategoryCollectionRenderer;
     assert.equal(english.items[0].settingActionRenderer.itemId, 'BIRDY_SETTINGS_HUB');
@@ -307,11 +308,11 @@ test('app language wins over browser; regional locales and English fallback work
     assert.equal(page('ru-BY', 'es-ES').youtv.locale(), 'ru');
     assert.equal(page('de-DE', 'es-ES').youtv.t('restart.confirm'), 'Restart');
     assert.equal(page('', 'es-MX').youtv.locale(), 'es');
-    const p = page('es');
+    const p = page('');
     p.ytcfg = { get: key => key === 'INNERTUBE_CONTEXT' ? { client: { hl: 'en-US' } } : null };
     assert.equal(p.youtv.locale(), 'en');
     p.ytcfg = { get: () => { throw new Error('Not ready'); } };
-    assert.equal(p.youtv.locale(), 'es');
+    assert.equal(p.youtv.locale(), 'en');
 });
 
 test('missing keys fall back per string; substitution does not interpret dollar signs', () => {
@@ -330,7 +331,7 @@ test('BirdyTV settings hub entry, About and stored IDs switch language cleanly',
     assert.equal(a.items[0].settingActionRenderer.itemId, 'BIRDY_SETTINGS_HUB');
     assert.equal(a.items[0].settingActionRenderer.title.runs[0].text, catalogs.es['hub.open']);
     vm.runInContext(`localStorage.setItem('yt.leanback.default::YOUTV_PLAYER_LIKE', '{"data":true}');`, p);
-    p.document.documentElement.lang = 'en-US';
+    p.farotvI18n.setLanguage('en-US');
     const english = settings(p);
     const b = english.items[1].settingCategoryCollectionRenderer;
     assert.ok(b.title.runs[0].text === 'BirdyTV Patches' || b.title.runs[0].text === 'FaroTV Patches');
@@ -414,7 +415,7 @@ test('branding yields between CSS scan slices and preserves rule order and later
     assert.ok(css.indexOf('.rule0 ') < css.indexOf('.rule199 '));
     assert.ok(css.indexOf('.rule199 ') < css.indexOf('.rule200 '));
     const passes=p.__farotvBrandingPerformance.passes;
-    const poll=p.intervals.find(t=>t.ms===2000).fn;
+    const poll=p.intervals.find(t=>t.ms===5000).fn;
     poll(); flush(); assert.equal(p.__farotvBrandingPerformance.passes,passes);
     p.document.styleSheets.push({cssRules:[rule(201)]});
     poll(); flush();
