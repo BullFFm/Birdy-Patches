@@ -110,9 +110,7 @@
             };
         }
         resources = Object.create(null);
-        longTasks.count = 0;
-        longTasks.ms = 0;
-        longTasks.maxMs = 0;
+        longTasks = { count: 0, ms: 0, maxMs: 0 };
         youtv.report("perf " + JSON.stringify(snapshot, roundReplacer));
     }, 15000);
 })();
