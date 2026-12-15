@@ -2585,7 +2585,7 @@
         if (!previewOverride && stateKey === lastThemeStateKey) {
             if (theme !== "default" && !inVideo) {
                 var nowTs = Date.now();
-                if (nowTs - lastSurfaceClearAt >= 3000) {
+                if (nowTs - lastSurfaceClearAt >= 350) {
                     lastSurfaceClearAt = nowTs;
                     try { clearYtOpaqueSurfaces(); } catch (e) {}
                 }
@@ -2689,7 +2689,16 @@
             window.addEventListener("hashchange", function () {
                 if (readThemeString(THEME_KEY, "default") !== "default") {
                     syncBirdyTheme();
-                    setTimeout(function () { syncBirdyTheme(); }, 250);
+                    setTimeout(function () {
+                        syncBirdyTheme();
+                        try { clearYtOpaqueSurfaces(); } catch (e) {}
+                    }, 250);
+                    setTimeout(function () {
+                        try { clearYtOpaqueSurfaces(); } catch (e) {}
+                    }, 550);
+                    setTimeout(function () {
+                        try { clearYtOpaqueSurfaces(); } catch (e) {}
+                    }, 950);
                 }
             });
         }

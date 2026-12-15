@@ -33,12 +33,8 @@
         var r = item.tileRenderer || item.gridVideoRenderer || item.videoRenderer ||
             item.compactVideoRenderer || item.lockupViewModel;
         if (!r || typeof r !== "object") return false;
-
         var nav = r.navigationEndpoint || r.onSelectCommand;
-        // Защита верхних карточек разделов в Библиотеке («Музыка», «Фильмы», «Понравившиеся» и т.д.):
-        // они ведут на browseEndpoint и не являются видеороликами
         if (nav && nav.browseEndpoint) return false;
-
         if (r.style === "TILE_STYLE_YTLR_SHORTS" || r.contentType === "TILE_CONTENT_TYPE_SHORTS") return true;
         if (nav && nav.reelWatchEndpoint) return true;
         var rc = r.rendererContext;
@@ -47,7 +43,7 @@
         if (hasShortsTimeOverlay(r.thumbnailOverlays)) return true;
         var th = r.header && r.header.tileHeaderRenderer;
         return !!th && hasShortsTimeOverlay(th.thumbnailOverlays);
-    }    
+    }
 
     youtv.feature({
         id: "shorts",
@@ -70,8 +66,7 @@
         summaryKey: "shorts.everywhere.summary",
         defaultEnabled: false,
         treeFilter: {
-            markers: ["reelWatchEndpoint",
-"reelItemRenderer", "reelShelfRenderer", "shortsLockupViewModel"],
+            markers: ["reelWatchEndpoint", "reelItemRenderer", "reelShelfRenderer", "shortsLockupViewModel"],
             eligible: function (response) {
                 return !!response && typeof response === "object" &&
                     !!(shortsEverywhereFeature && shortsEverywhereFeature.enabled());
@@ -184,7 +179,7 @@
             if (typeof window.birdyIsCurrentShort === "function" && window.birdyIsCurrentShort()) {
                 return true;
             }
-            var href = (location.hash || "") + " " + (location.href || "");
+            var href = location.hash || "";
             if (URL_SHORTS_RE.test(href)) return true;
             if (typeof document.querySelector === "function") {
                 var shortsEl = document.querySelector(SHORTS_OVERLAY_SELECTOR);
@@ -198,7 +193,7 @@
                 if (typeof window.birdyIsCurrentShort === "function" && window.birdyIsCurrentShort()) {
                     return true;
                 }
-                var href = (location.hash || "") + " " + (location.href || "");
+                var href = location.hash || "";
                 if (URL_SHORTS_RE.test(href)) return true;
 
                 var player = findShortPlayer();

@@ -152,7 +152,7 @@
         var SHORTS_QR_SELECTOR = "ytlr-qr-code-renderer, yt-img-shadow, [style*='background-image'], [class*='qr'], [idomkey*='qr'], canvas, img, svg";
         var WATCH_QR_SELECTOR = "ytlr-qr-code-renderer, [class*='qr'], [idomkey*='qr'], [class*='shopping'], [class*='timely-shelf'], [class*='pause-ad'], [class*='companion-ad'], yt-img-shadow, [style*='background-image'], img, canvas";
         var WATCH_IGNORE_ANCESTORS = "#birdy-yt-settings-screen, #birdy-browse-overlay, #birdy-speed-drawer, #birdy-clock-overlay, #birdy-quick-nav-bar, ytlr-pivot, ytlr-tile-renderer, ytlr-grid-renderer, ytlr-shelf-renderer, ytlr-video-owner-renderer, ytlr-transport-controls, ytlr-progress-bar, ytlr-storyboard-frame, ytlr-endscreen-renderer, ytlr-autonav-renderer, ytlr-search-page, ytlr-guide-renderer";
-        var SHORTS_IGNORE_ANCESTORS = "#birdy-yt-settings-screen, #birdy-browse-overlay, #birdy-speed-drawer, #birdy-clock-overlay";
+        var SHORTS_IGNORE_ANCESTORS = "#birdy-yt-settings-screen, #birdy-browse-overlay, #birdy-speed-drawer, #birdy-clock-overlay, ytlr-browse-page, ytlr-tile-renderer, ytlr-shelf-renderer, ytlr-grid-renderer, ytlr-guide-renderer";
         var QR_URL_RE = /qr[_-]?code|qrcode|chart\.googleapis|shopping|pause[_-]?ad|companion[_-]?ad/i;
         var QR_TEXT_RE = /\u2197|\bscan\b|\bqr\b/i;
 
@@ -186,6 +186,8 @@
 
         function hideShortsLeftQrCards() {
             try {
+                var h = String(location.hash || "").toLowerCase();
+                if (h && h.indexOf("browse") !== -1) return;
                 var vw = window.innerWidth || 1920;
                 var vh = window.innerHeight || 1080;
                 var maxLeftRight = vw * 0.34;
