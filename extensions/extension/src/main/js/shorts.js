@@ -1,10 +1,18 @@
 // Hide Shorts: the Shorts entry in the main menu and the Shorts shelves in feeds.
 // Based on utv-runtime's "shorts" patch (MIT License, Copyright (c) 2026 Dylan Duff).
-// Markers (language independent):
-// - menu entry: guideEntryRenderer whose navigationEndpoint is a reelWatchEndpoint (after restart)
-// - shelf: shelfRenderer.tvhtml5ShelfRendererType "TVHTML5_SHELF_RENDERER_TYPE_SHORTS"
 (function () {
     if (!window.youtv) return;
+
+    var isArray = Array.isArray;
+
+    function hasShortsTimeOverlay(overlays) {
+        if (!isArray(overlays)) return false;
+        for (var i = 0; i < overlays.length; i++) {
+            var ts = overlays[i] && overlays[i].thumbnailOverlayTimeStatusRenderer;
+            if (ts && ts.style === "SHORTS") return true;
+        }
+        return false;
+    }
 
     function isShorts(item) {
         if (!item || typeof item !== "object") return false;
@@ -16,41 +24,24 @@
 
     function isShortItemAnywhere(item) {
         if (!item || typeof item !== "object") return false;
-        if (isShorts(item)) return true;
         if (item.reelShelfRenderer || item.reelItemRenderer || item.shortsLockupViewModel) return true;
+        var entry = item.guideEntryRenderer;
+        if (entry) return !!(entry.navigationEndpoint && entry.navigationEndpoint.reelWatchEndpoint);
+        var shelf = item.shelfRenderer;
+        if (shelf && shelf.tvhtml5ShelfRendererType === "TVHTML5_SHELF_RENDERER_TYPE_SHORTS") return true;
+
         var r = item.tileRenderer || item.gridVideoRenderer || item.videoRenderer ||
             item.compactVideoRenderer || item.lockupViewModel;
         if (!r || typeof r !== "object") return false;
         if (r.style === "TILE_STYLE_YTLR_SHORTS" || r.contentType === "TILE_CONTENT_TYPE_SHORTS") return true;
         var nav = r.navigationEndpoint || r.onSelectCommand;
         if (nav && nav.reelWatchEndpoint) return true;
-        var cmd = r.rendererContext && r.rendererContext.commandContext &&
-            r.rendererContext.commandContext.onTap && r.rendererContext.commandContext.onTap.innertubeCommand;
+        var rc = r.rendererContext;
+        var cmd = rc && rc.commandContext && rc.commandContext.onTap && rc.commandContext.onTap.innertubeCommand;
         if (cmd && cmd.reelWatchEndpoint) return true;
         if (hasShortsTimeOverlay(r.thumbnailOverlays)) return true;
         var th = r.header && r.header.tileHeaderRenderer;
         return !!th && hasShortsTimeOverlay(th.thumbnailOverlays);
-    }
-
-    // No temporary arrays: this runs for every tile of every response.
-    function hasShortsTimeOverlay(overlays) {
-        if (!Array.isArray(overlays)) return false;
-        for (var i = 0; i < overlays.length; i++) {
-            var ts = overlays[i] && overlays[i].thumbnailOverlayTimeStatusRenderer;
-            if (ts && ts.style === "SHORTS") return true;
-        }
-        return false;
-    }
-
-    function isHideEverywhereEnabled() {
-        try {
-            var raw = localStorage.getItem("yt.leanback.default::YOUTV_SHORTS_EVERYWHERE");
-            if (!raw) return false;
-            var p = youtv.rawParse ? youtv.rawParse(raw) : JSON.parse(raw);
-            return p === true || (p && p.data === true);
-        } catch (e) {
-            return false;
-        }
     }
 
     youtv.feature({
@@ -68,17 +59,16 @@
 
     // Shorts anywhere in a response (tiles, shelves, overlays). Joins the shared tree pass
     // (response-tree.js) instead of walking the response a second time.
-    youtv.feature({
+    var shortsEverywhereFeature = youtv.feature({
         id: "shorts-everywhere",
         nameKey: "shorts.everywhere.title",
         summaryKey: "shorts.everywhere.summary",
-        // Off until switched on: eligible() below (and the settings hub) already treat a missing value as off,
-        // so "true" here only made YouTube's own settings list show ON for a filter that did nothing.
         defaultEnabled: false,
         treeFilter: {
             markers: ["reelWatchEndpoint", "SHORTS", "reelItemRenderer", "reelShelfRenderer", "shortsLockupViewModel"],
             eligible: function (response) {
-                return !!response && typeof response === "object" && isHideEverywhereEnabled();
+                return !!response && typeof response === "object" &&
+                    !!(shortsEverywhereFeature && shortsEverywhereFeature.enabled());
             },
             item: isShortItemAnywhere,
             report: function (removed) { youtv.report("shorts-everywhere: removed " + removed + " item(s)"); }
@@ -90,7 +80,7 @@
     var autoScrollCheckedAt = 0;
     function isAutoScrollEnabled(forceRefresh) {
         var now = Date.now();
-        if (!forceRefresh && autoScrollCheckedAt && (now - autoScrollCheckedAt) < 2000) {
+        if (!forceRefresh && autoScrollCheckedAt && (now - autoScrollCheckedAt) < 2500) {
             return cachedAutoScroll;
         }
         autoScrollCheckedAt = now;
@@ -109,18 +99,23 @@
         }
     }
 
-    // Only the first copy of this script may run the auto-scroll block: when the bundle is injected
-    // twice into one page, a second copy would poll again and bind its own listeners to the same
-    // video, so a Short could be advanced twice.
     if (typeof document !== "undefined" && typeof window !== "undefined" && !window.__birdyShortsAutoScroll) {
         window.__birdyShortsAutoScroll = true;
+
+        var SHORTS_OVERLAY_SELECTOR =
+            "ytlr-shorts-page, ytlr-reel-player-overlay-renderer, ytlr-shorts-player-overlay-renderer, " +
+            "ytlr-reel-video-renderer, ytlr-shorts-player, [class*='reel-player-overlay'], [class*='shorts-player']";
+        var URL_SHORTS_RE = /\/shorts\b|reelWatchEndpoint|isShorts|\breel\b/i;
+        var VID_RE = /(?:\/shorts\/|[?&#]v=)([A-Za-z0-9_-]{11})/;
+
         var lastUserKeyAt = 0;
         var lastAdvanceAt = 0;
+        var lastProgressCheckAt = 0;
         var lastShortVid = "";
         var prevShortTime = 0;
         var boundShortVideo = null;
-
         var inSyntheticDown = false;
+
         if (typeof window.addEventListener === "function") {
             window.addEventListener("keydown", function (e) {
                 if (inSyntheticDown || (e && e.isTrusted === false)) return;
@@ -129,52 +124,73 @@
         }
 
         function isAnyBirdyOverlayOpen() {
-            try {
-                if (typeof document.getElementById !== "function") return false;
-                var ids = ["birdy-yt-settings-screen", "birdy-speed-drawer", "birdy-browse-overlay"];
-                for (var i = 0; i < ids.length; i++) {
-                    var el = document.getElementById(ids[i]);
-                    if (el && el.classList && el.classList.contains("show")) return true;
-                }
-            } catch (e) {}
-            return false;
+            if (typeof document.getElementById !== "function") return false;
+            var s1 = document.getElementById("birdy-yt-settings-screen");
+            if (s1 && s1.classList && s1.classList.contains("show")) return true;
+            var s2 = document.getElementById("birdy-speed-drawer");
+            if (s2 && s2.classList && s2.classList.contains("show")) return true;
+            var s3 = document.getElementById("birdy-browse-overlay");
+            return !!(s3 && s3.classList && s3.classList.contains("show"));
         }
 
         function isElementVisible(el) {
             if (!el || typeof el.getBoundingClientRect !== "function") return false;
             try {
+                var vw = window.innerWidth || 1920;
+                var vh = window.innerHeight || 1080;
                 var r = el.getBoundingClientRect();
-                return r.width > 10 && r.height > 10;
+                if (r.width <= 10 || r.height <= 10) return false;
+                if (r.right <= 10 || r.left >= vw - 10 || r.bottom <= 10 || r.top >= vh - 10) return false;
+                if (window.getComputedStyle) {
+                    var cs = window.getComputedStyle(el);
+                    if (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity) < 0.05) return false;
+                }
+                return true;
             } catch (e) {
                 return false;
             }
         }
 
         function findShortPlayer() {
-            try {
-                if (typeof document.getElementById === "function") {
-                    var p = document.getElementById("movie_player");
-                    if (p) return p;
-                }
-                if (typeof document.querySelector === "function") {
-                    return document.querySelector(".html5-video-player");
-                }
-            } catch (e) {}
-            return null;
+            if (typeof document.getElementById === "function") {
+                var p = document.getElementById("movie_player");
+                if (p) return p;
+            }
+            return typeof document.querySelector === "function" ? document.querySelector(".html5-video-player") : null;
         }
 
         function hasShortsAncestor(el) {
+            if (!el) return false;
+            if (typeof el._birdyHasShortsAncestor === "boolean") {
+                return el._birdyHasShortsAncestor;
+            }
             var node = el;
             var depth = 0;
-            while (node && node !== document.documentElement && depth < 20) {
+            var found = false;
+            while (node && node !== document.documentElement && depth < 16) {
                 var tag = node.tagName ? String(node.tagName).toLowerCase() : "";
                 var cls = typeof node.className === "string" ? node.className.toLowerCase() : "";
                 if (tag.indexOf("short") !== -1 || tag.indexOf("reel") !== -1 ||
                     cls.indexOf("short") !== -1 || cls.indexOf("reel") !== -1) {
-                    return true;
+                    found = true;
+                    break;
                 }
                 node = node.parentElement;
                 depth++;
+            }
+            if (el.parentElement) el._birdyHasShortsAncestor = found;
+            return found;
+        }
+
+        function isShortsContextLikely() {
+            if (typeof window.birdyIsCurrentShort === "function" && window.birdyIsCurrentShort()) {
+                return true;
+            }
+            var href = (location.hash || "") + " " + (location.href || "");
+            if (URL_SHORTS_RE.test(href)) return true;
+            if (typeof document.querySelector === "function") {
+                var shortsEl = document.querySelector(SHORTS_OVERLAY_SELECTOR);
+                if (shortsEl && isElementVisible(shortsEl)) return true;
             }
             return false;
         }
@@ -184,18 +200,19 @@
                 if (typeof window.birdyIsCurrentShort === "function" && window.birdyIsCurrentShort()) {
                     return true;
                 }
-                var href = (location.href || "") + " " + (location.hash || "");
-                if (/\/shorts\b|reelWatchEndpoint|isShorts|\breel\b/i.test(href)) return true;
+                var href = (location.hash || "") + " " + (location.href || "");
+                if (URL_SHORTS_RE.test(href)) return true;
+
                 var player = findShortPlayer();
                 if (player && typeof player.getPlayerResponse === "function") {
                     var pr = player.getPlayerResponse();
-                    if (pr && pr.videoDetails && pr.videoDetails.isShortsEligible) return true;
+                    var canon = pr && pr.microformat && pr.microformat.playerMicroformatRenderer &&
+                        pr.microformat.playerMicroformatRenderer.canonicalUrl;
+                    if (typeof canon === "string" && canon.indexOf("/shorts/") !== -1) return true;
                 }
                 if (video && hasShortsAncestor(video)) return true;
                 if (typeof document.querySelector === "function") {
-                    var shortsEl = document.querySelector(
-                        "ytlr-shorts-page, ytlr-reel-player-overlay-renderer, ytlr-shorts-player-overlay-renderer, ytlr-reel-video-renderer, ytlr-shorts-player, [class*='reel-player-overlay'], [class*='shorts-player']"
-                    );
+                    var shortsEl = document.querySelector(SHORTS_OVERLAY_SELECTOR);
                     if (shortsEl && isElementVisible(shortsEl)) return true;
                 }
                 if (video && video.videoHeight > video.videoWidth && video.videoWidth > 0) {
@@ -219,7 +236,7 @@
                     if (d && d.video_id) return String(d.video_id);
                 }
             } catch (e) {}
-            var m = /(?:\/shorts\/|[?&#]v=)([A-Za-z0-9_-]{11})/.exec((location.hash || "") + " " + (location.href || ""));
+            var m = VID_RE.exec((location.hash || "") + " " + (location.href || ""));
             return m ? m[1] : "";
         }
 
@@ -241,8 +258,6 @@
             }
             return { cur: cur, dur: dur };
         }
-
-        var lastLoggedVid = "";
 
         function findActiveVideo() {
             if (typeof document.querySelectorAll !== "function") {
@@ -268,14 +283,9 @@
             inSyntheticDown = true;
             try {
                 var target = document.activeElement || document.body || window;
-                var ev = new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", bubbles: true, cancelable: true });
-                try { Object.defineProperty(ev, "keyCode", { get: function () { return 40; } }); } catch (e) {}
-                try { Object.defineProperty(ev, "which", { get: function () { return 40; } }); } catch (e) {}
-                target.dispatchEvent(ev);
-                var evUp = new KeyboardEvent("keyup", { key: "ArrowDown", code: "ArrowDown", bubbles: true, cancelable: true });
-                try { Object.defineProperty(evUp, "keyCode", { get: function () { return 40; } }); } catch (e) {}
-                try { Object.defineProperty(evUp, "which", { get: function () { return 40; } }); } catch (e) {}
-                target.dispatchEvent(evUp);
+                var opts = { key: "ArrowDown", code: "ArrowDown", keyCode: 40, which: 40, bubbles: true, cancelable: true };
+                target.dispatchEvent(new KeyboardEvent("keydown", opts));
+                target.dispatchEvent(new KeyboardEvent("keyup", opts));
             } catch (e) {
             } finally {
                 inSyntheticDown = false;
@@ -286,7 +296,7 @@
             var now = Date.now();
             if (now - lastAdvanceAt < 2000) return;
             if (isAnyBirdyOverlayOpen()) return;
-            if (!isAutoScrollEnabled() || !isShortsPlayerActive(video)) return;
+            if (!isAutoScrollEnabled(false) || !isShortsPlayerActive(video)) return;
             lastAdvanceAt = now;
             prevShortTime = 0;
             youtv.report("shorts-autoscroll: advancing (" + reason + ")");
@@ -294,38 +304,35 @@
         }
 
         function checkShortProgress(video) {
-            if (!video || !isAutoScrollEnabled()) return;
+            if (!video || !isAutoScrollEnabled(false)) return;
+            lastProgressCheckAt = Date.now();
             if (isAnyBirdyOverlayOpen() || video.paused || video.seeking) return;
 
             var times = getPlaybackTimes(video);
             var dur = times.dur;
             var cur = times.cur;
-            var vid = getCurrentShortId();
-            var isShort = isShortsPlayerActive(video);
-            var now = Date.now();
-
-            if (!isShort) {
-                prevShortTime = 0;
-                return;
-            }
-
             if (!isFinite(cur)) return;
 
+            var vid = getCurrentShortId();
             if (vid && vid !== lastShortVid) {
                 lastShortVid = vid;
                 prevShortTime = cur;
                 return;
             }
 
+            if (!isShortsPlayerActive(video)) {
+                prevShortTime = 0;
+                return;
+            }
+
+            var now = lastProgressCheckAt;
             var userRecentlyPressed = (now - lastUserKeyAt) < 1200;
 
-            // Detect loop-back (works even if video.duration is NaN/Infinity or slightly off)
             if (!userRecentlyPressed && prevShortTime > 2.5 && cur < 1.5 && (prevShortTime - cur) > 2.0) {
                 triggerNextShort("loop", video);
                 return;
             }
 
-            // Detect reaching the very end of the Short when duration is valid
             if (isFinite(dur) && dur >= 1.2 && dur <= 190) {
                 if (!userRecentlyPressed && prevShortTime > 0.5 && cur >= dur - 0.35) {
                     triggerNextShort("end", video);
@@ -338,13 +345,16 @@
 
         function bindShortVideo() {
             if (document.hidden || !isAutoScrollEnabled(false)) return;
+            if (!isShortsContextLikely()) {
+                boundShortVideo = null;
+                prevShortTime = 0;
+                return;
+            }
             var video = findActiveVideo();
             if (!video) return;
             if (video !== boundShortVideo) {
                 boundShortVideo = video;
                 prevShortTime = 0;
-                // Tagged once: the active video can alternate between two elements, and every switch back used
-                // to add another pair of listeners to an element that already had them.
                 if (typeof video.addEventListener === "function" && !video._birdyShortsBound) {
                     video._birdyShortsBound = true;
                     video.addEventListener("ended", function () {
@@ -357,7 +367,9 @@
                     });
                 }
             }
-            checkShortProgress(video);
+            if (Date.now() - lastProgressCheckAt >= 500) {
+                checkShortProgress(video);
+            }
         }
 
         window.birdyIsShortsPlayerActive = function () {
@@ -367,6 +379,6 @@
             isAutoScrollEnabled(true);
         };
 
-        setInterval(bindShortVideo, 250);
+        setInterval(bindShortVideo, 300);
     }
 })();
