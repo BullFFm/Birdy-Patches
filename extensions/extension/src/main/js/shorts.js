@@ -65,7 +65,7 @@
         summaryKey: "shorts.everywhere.summary",
         defaultEnabled: false,
         treeFilter: {
-            markers: ["reelWatchEndpoint"
+            markers: ["reelWatchEndpoint",
 "reelItemRenderer", "reelShelfRenderer", "shortsLockupViewModel"],
             eligible: function (response) {
                 return !!response && typeof response === "object" &&
