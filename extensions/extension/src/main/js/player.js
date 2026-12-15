@@ -2666,8 +2666,9 @@
             "ytlr-tv-surface-content-renderer, ytlr-section-list-renderer, ytlr-shelf-renderer, " +
             "ytlr-grid-renderer, ytlr-browse-response-renderer, ytlr-two-column-browse-results-renderer, " +
             "ytlr-feed-nudge-renderer, ytlr-guide-renderer, ytlr-guide-section-renderer, " +
-            "ytlr-channel-list-sub-menu-renderer, ytlr-sub-menu-renderer, " +
-            "[class*='channel-list'], [class*='sub-menu'], " +
+            "ytlr-channel-list-sub-menu-renderer, ytlr-channel-list-sub-menu-renderer > div, ytlr-channel-list-sub-menu-renderer::before, " +
+            "ytlr-sub-menu-renderer, ytlr-sub-menu-renderer > div, " +
+            "[class*='channel-list'], [class*='channel-list'] > div, [class*='sub-menu'], " +
             "ytlr-search-page, ytlr-search-container, ytlr-page-manager {" +
             "  background-color: transparent !important;" +
             "  background-image: none !important;" +
