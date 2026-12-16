@@ -291,5 +291,7 @@
   "appearance.color_picker.hue": "Tono",
   "appearance.color_picker.sat": "Saturación",
   "appearance.color_picker.light": "Intensidad",
-  "appearance.color_picker.apply": "Aplicar color"
+  "appearance.color_picker.apply": "Aplicar color",
+  "feature.members-only.name": "Ocultar contenido solo para miembros",
+  "feature.members-only.summary": "Oculta videos solo para miembros, estantes, botones Unirse y pestañas de membresía"
 }

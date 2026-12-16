@@ -291,5 +291,7 @@
   "appearance.color_picker.hue": "Teinte",
   "appearance.color_picker.sat": "Saturation",
   "appearance.color_picker.light": "Intensité",
-  "appearance.color_picker.apply": "Appliquer la couleur"
+  "appearance.color_picker.apply": "Appliquer la couleur",
+  "feature.members-only.name": "Masquer le contenu réservé aux membres",
+  "feature.members-only.summary": "Masque les vidéos réservées aux membres, les rayons, les boutons Rejoindre et les onglets Souscription"
 }

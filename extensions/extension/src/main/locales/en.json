@@ -291,5 +291,7 @@
   "appearance.color_picker.hue": "Hue",
   "appearance.color_picker.sat": "Saturation",
   "appearance.color_picker.light": "Intensity",
-  "appearance.color_picker.apply": "Apply color"
+  "appearance.color_picker.apply": "Apply color",
+  "feature.members-only.name": "Hide Members-only content",
+  "feature.members-only.summary": "Hides Members-only videos, shelves, Join buttons, and Membership tabs across YouTube"
 }

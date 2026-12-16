@@ -291,5 +291,7 @@
   "appearance.color_picker.hue": "Оттенок",
   "appearance.color_picker.sat": "Насыщенность",
   "appearance.color_picker.light": "Яркость",
-  "appearance.color_picker.apply": "Применить цвет"
+  "appearance.color_picker.apply": "Применить цвет",
+  "feature.members-only.name": "Скрывать контент для спонсоров",
+  "feature.members-only.summary": "Убирает видео «Только для спонсоров», полки, кнопки «Спонсировать» и вкладки спонсорства"
 }
