@@ -42,7 +42,7 @@ jobs:
         run: npm install
 
       - name: Проверка переводов и тестов
-        run: node --test tools/tests/i18n.test.cjs tools/tests/site-locales.test.cjs tools/tests/premium.test.cjs tools/tests/tree-filters.test.cjs
+        run: node --test tools/tests/i18n.test.cjs tools/tests/site-locales.test.cjs tools/tests/premium.test.cjs tools/tests/tree-filters.test.cjs tools/tests/perf-equivalence.test.cjs tools/tests/members-skip.test.cjs
 
       - name: Выдача прав на выполнение gradlew
         run: chmod +x gradlew
@@ -130,7 +130,7 @@ jobs:
       - name: Настройка Java
         uses: actions/setup-java@v6
         with:
-          distribution: temurin
+          distribution: 'temurin'
           java-version: '21'
       - name: Настройка Node.js
         uses: actions/setup-node@v7
@@ -141,7 +141,7 @@ jobs:
         run: |
           test "$(node -p "require('./patches-bundle.json').version")" = "${RECOVERY_TAG#v}"
           test "$(git rev-parse HEAD)" = "$(git rev-parse "$RECOVERY_TAG^{commit}")"
-          node --test tools/tests/i18n.test.cjs tools/tests/site-locales.test.cjs tools/tests/premium.test.cjs tools/tests/tree-filters.test.cjs
+          node --test tools/tests/i18n.test.cjs tools/tests/site-locales.test.cjs tools/tests/premium.test.cjs tools/tests/tree-filters.test.cjs tools/tests/perf-equivalence.test.cjs tools/tests/members-skip.test.cjs
       - name: Сборка с основным ключом подписи проекта
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
