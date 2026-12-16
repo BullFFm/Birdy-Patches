@@ -2546,7 +2546,10 @@
             }
             if (el.id && el.id.indexOf("birdy") === 0) continue;
             if (el.classList && el.classList.contains("birdy-yt-screen")) continue;
-            if (el.closest && el.closest(".birdy-yt-screen, ytlr-watch-default, ytlr-shorts-page")) continue;
+            if (el.closest && el.closest(
+                ".birdy-yt-screen, ytlr-watch-default, ytlr-shorts-page, " +
+                "ytlr-sub-menu-renderer, ytlr-overlay-panel, ytlr-multi-page-menu-renderer, ytlr-dialog, ytlr-dialog-renderer"
+            )) continue;
 
             if (!el.getBoundingClientRect) continue;
             var rect = el.getBoundingClientRect();
@@ -2691,8 +2694,7 @@
             "ytlr-grid-renderer, ytlr-browse-response-renderer, ytlr-two-column-browse-results-renderer, " +
             "ytlr-feed-nudge-renderer, ytlr-guide-renderer, ytlr-guide-section-renderer, " +
             "ytlr-channel-list-sub-menu-renderer, ytlr-channel-list-sub-menu-renderer > div, ytlr-channel-list-sub-menu-renderer::before, " +
-            "ytlr-sub-menu-renderer, ytlr-sub-menu-renderer > div, " +
-            "[class*='channel-list'], [class*='channel-list'] > div, [class*='sub-menu'], " +
+            "[class*='channel-list'], [class*='channel-list'] > div, " +
             "ytlr-search-page, ytlr-search-container, ytlr-page-manager {" +
             "  background-color: transparent !important;" +
             "  background-image: none !important;" +
@@ -2700,8 +2702,11 @@
             "html body .birdy-yt-screen .birdy-yt-sidebar {" +
             "  background: transparent !important;" +
             "}" +
-            "ytlr-overlay-panel, ytlr-multi-page-menu-renderer, ytlr-dialog, ytlr-dialog-renderer {" +
-            "  background-color: rgba(12, 14, 22, 0.94) !important;" +
+            "ytlr-sub-menu-renderer, ytlr-sub-menu-renderer [class*='background'], " +
+            "ytlr-overlay-panel, ytlr-overlay-panel [class*='background'], " +
+            "ytlr-multi-page-menu-renderer, ytlr-multi-page-menu-renderer [class*='background'], " +
+            "ytlr-dialog, ytlr-dialog-renderer {" +
+            "  background-color: rgba(12, 14, 22, 0.95) !important;" +
             "  background-image: none !important;" +
             "}";
 
