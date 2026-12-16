@@ -2698,7 +2698,11 @@
             "  background-image: none !important;" +
             "}" +
             "html body .birdy-yt-screen .birdy-yt-sidebar {" +
-            "  background: rgba(0,0,0,0.28) !important;" +
+            "  background: transparent !important;" +
+            "}" +
+            "ytlr-overlay-panel, ytlr-multi-page-menu-renderer, ytlr-dialog, ytlr-dialog-renderer {" +
+            "  background-color: rgba(12, 14, 22, 0.94) !important;" +
+            "  background-image: none !important;" +
             "}";
 
         styleEl.textContent = css;

@@ -392,7 +392,7 @@
             ".birdy-yt-screen.show { display: flex; }" +
             ".birdy-yt-topbar {" +
             " display: flex; align-items: center; justify-content: space-between; height: 96px; box-sizing: border-box;" +
-            " padding: 2rem 3.5rem 1rem; background: transparent !important; border-bottom: none !important; flex-shrink: 0; }" +
+            " padding: 2rem 3.5rem 1rem; border-bottom: 1px solid rgba(255, 255, 255, 0.08); flex-shrink: 0; }" +
             ".birdy-yt-page-title { font-size: 2.2rem; font-weight: 700; margin: 0; color: #ffffff; letter-spacing: -0.01em; }" +
             ".birdy-yt-hint { font-size: 0.96rem; color: rgba(255, 255, 255, 0.5); font-weight: 500; }" +
             ".birdy-yt-main {" +
@@ -400,7 +400,7 @@
             " padding: 1.25rem 3.5rem 2rem; gap: 2.5rem; overflow: hidden; }" +
             ".birdy-yt-sidebar {" +
             " position: relative; width: 20rem; min-width: 20rem; flex: 0 0 20rem; height: 100%; box-sizing: border-box; flex-shrink: 0;" +
-            " overflow: hidden; background: transparent !important; border-right: none !important;" +
+            " overflow: hidden; border-right: 1px solid rgba(255, 255, 255, 0.08);" +
             " padding: 0.25rem 1.5rem 2rem 0; }" +
             ".birdy-yt-sec {" +
             " font-size: 0.78rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase;" +
@@ -482,11 +482,11 @@
             ".birdy-yt-row.birdy-focus .birdy-yt-select {" +
             " background: #0f0f0f !important; color: #ffffff !important; border: none !important; }" +
             ".birdy-yt-dropdown-backdrop {" +
-            " position: fixed; inset: 0; z-index: 2147483647; background: rgba(10, 12, 18, 0.85) !important;" +
+            " position: fixed; inset: 0; z-index: 2147483647; background: rgba(0, 0, 0, 0.55);" +
             " display: flex; align-items: center; justify-content: center; }" +
             ".birdy-yt-dropdown-menu {" +
-            " width: 580px; max-width: 90vw; max-height: 80vh; background: #14161e !important;" +
-            " border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 24px;" +
+            " width: 580px; max-width: 90vw; max-height: 80vh; background: #0f0f0f;" +
+            " border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 24px;" +
             " box-shadow: 0 24px 70px rgba(0, 0, 0, 0.98); padding: 32px;" +
             " display: flex; flex-direction: column; gap: 1rem; box-sizing: border-box; }" +
             ".birdy-yt-dropdown-title {" +
