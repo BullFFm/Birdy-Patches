@@ -799,6 +799,12 @@
                 "YOUTV_PREMIUM_PROMOS",
                 true
             ));
+            appendRow(frag, createToggleRow(
+                t("feature.members-only.name"),
+                t("feature.members-only.summary"),
+                "YOUTV_MEMBERS_ONLY",
+                false
+            ));
         } else if (activeTabKey === "player") {
             var playerEnabled = getBool("YOUTV_PLAYER", true);
             var playerChildRows = [];

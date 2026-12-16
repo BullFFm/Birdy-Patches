@@ -2,51 +2,28 @@
 (function () {
     if (!window.__farotvDiagnostics || !window.youtv || window.__farotvDiagnosticsStarted) return;
     window.__farotvDiagnosticsStarted = true;
-
-    var API_HOST_PATH = "www.youtube.com/youtubei/";
-    var API_METHOD_RE = /^(player|browse|next|get_watch|search)$/;
-    var INITIATOR_RE = /^(img|script|css|video|audio)$/;
-
-    var resources = Object.create(null);
+    var resources = {};
     var longTasks = { count: 0, ms: 0, maxMs: 0 };
     var supported = { resource: false, longtask: false };
     var observers = [];
 
     function resource(entry) {
         var group = "other";
-        var name = entry.name || "";
-        var apiPos = name.indexOf(API_HOST_PATH);
-        if (apiPos !== -1) {
-            var qPos = name.indexOf("?", apiPos);
-            var end = qPos === -1 ? name.length : qPos;
-            var slash = name.lastIndexOf("/", end - 1);
-            var method = slash !== -1 ? name.slice(slash + 1, end) : "";
-            group = API_METHOD_RE.test(method) ? method : "other_api";
-        } else if (INITIATOR_RE.test(entry.initiatorType)) {
-            group = entry.initiatorType;
-        }
-
-        var item = resources[group];
-        if (!item) {
-            item = { count: 0, ms: 0, maxMs: 0, slow: 0, ttfbCount: 0, ttfbMs: 0 };
-            resources[group] = item;
-        }
+        try {
+            var url = new URL(entry.name, location.href);
+            if (url.hostname === "www.youtube.com" && url.pathname.indexOf("/youtubei/") === 0) {
+                var method = url.pathname.split("/").pop();
+                group = /^(player|browse|next|get_watch|search)$/.test(method) ? method : "other_api";
+            } else if (/^(img|script|css|video|audio)$/.test(entry.initiatorType)) group = entry.initiatorType;
+        } catch (ignored) {}
+        var item = resources[group] || { count: 0, ms: 0, maxMs: 0, slow: 0, ttfbCount: 0, ttfbMs: 0 };
         var duration = Number(entry.duration) || 0;
-        item.count++;
-        item.ms += duration;
-        if (duration > item.maxMs) item.maxMs = duration;
+        item.count++; item.ms += duration; item.maxMs = Math.max(item.maxMs, duration);
         if (duration >= 1000) item.slow++;
         if (entry.responseStart > entry.startTime) {
-            item.ttfbCount++;
-            item.ttfbMs += entry.responseStart - entry.startTime;
+            item.ttfbCount++; item.ttfbMs += entry.responseStart - entry.startTime;
         }
-    }
-
-    function onLongTask(entry) {
-        var d = Number(entry.duration) || 0;
-        longTasks.count++;
-        longTasks.ms += d;
-        if (d > longTasks.maxMs) longTasks.maxMs = d;
+        resources[group] = item;
     }
 
     function observe(type, consume) {
@@ -54,63 +31,40 @@
         var types = window.PerformanceObserver.supportedEntryTypes;
         if (types && types.indexOf(type) === -1) return;
         try {
-            var observer = new PerformanceObserver(function (list) {
-                var entries = list.getEntries();
-                for (var i = 0; i < entries.length; i++) consume(entries[i]);
-            });
+            var observer = new PerformanceObserver(function (list) { list.getEntries().forEach(consume); });
             observer.observe({ entryTypes: [type] });
             observers.push(observer);
             supported[type] = true;
         } catch (ignored) {}
     }
-
     observe("resource", resource);
-    observe("longtask", onLongTask);
-
+    observe("longtask", function (entry) {
+        longTasks.count++; longTasks.ms += entry.duration;
+        longTasks.maxMs = Math.max(longTasks.maxMs, entry.duration);
+    });
     try {
-        if (typeof performance !== "undefined" && performance.getEntriesByType) {
-            var initial = performance.getEntriesByType("resource");
-            for (var j = 0; j < initial.length; j++) resource(initial[j]);
-        }
+        if (performance.getEntriesByType) performance.getEntriesByType("resource").forEach(resource);
     } catch (ignored) {}
 
-    if (!supported.resource && !supported.longtask && !window.__farotvBrandingPerformance) return;
-
-    function roundReplacer(key, value) {
-        return typeof value === "number" ? Math.round(value * 100) / 100 : value;
-    }
-
     setInterval(function () {
-        if (typeof document !== "undefined" && document.hidden) return;
-        var snapshot = {
-            supported: supported,
-            runtime: youtv.performanceSnapshot(),
-            resources: resources,
-            longTasks: longTasks
-        };
+        var snapshot = { supported: supported, runtime: youtv.performanceSnapshot(), resources: resources, longTasks: longTasks };
         try {
             var sheets = document.adoptedStyleSheets;
-            if (sheets) {
-                var icons = 0;
-                for (var i = 0; i < sheets.length; i++) {
-                    var rule = sheets[i].cssRules && sheets[i].cssRules[0];
-                    if (rule && rule.selectorText && rule.selectorText.indexOf("farotv=ads") !== -1) icons++;
-                }
-                snapshot.styles = { adopted: sheets.length, icons: icons };
+            var icons = 0;
+            for (var i = 0; i < sheets.length; i++) {
+                var rule = sheets[i].cssRules && sheets[i].cssRules[0];
+                if (rule && rule.selectorText && rule.selectorText.indexOf("farotv=ads") !== -1) icons++;
             }
+            snapshot.styles = { adopted: sheets.length, icons: icons };
         } catch (ignored) {}
         if (window.__farotvBrandingPerformance) {
             var branding = window.__farotvBrandingPerformance;
-            snapshot.branding = {
-                passes: branding.passes,
-                slices: branding.slices,
-                rules: branding.rules,
-                ms: branding.ms,
-                maxSliceMs: branding.maxSliceMs
-            };
+            snapshot.branding = { passes: branding.passes, slices: branding.slices,
+                rules: branding.rules, ms: branding.ms, maxSliceMs: branding.maxSliceMs };
         }
-        resources = Object.create(null);
-        longTasks = { count: 0, ms: 0, maxMs: 0 };
-        youtv.report("perf " + JSON.stringify(snapshot, roundReplacer));
+        resources = {}; longTasks = { count: 0, ms: 0, maxMs: 0 };
+        youtv.report("perf " + JSON.stringify(snapshot, function (key, value) {
+            return typeof value === "number" ? Math.round(value * 100) / 100 : value;
+        }));
     }, 15000);
 })();

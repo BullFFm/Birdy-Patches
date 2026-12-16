@@ -6,61 +6,30 @@
 (function () {
     if (!window.youtv) return;
 
-    var hasOwn = Object.prototype.hasOwnProperty;
-    var isArray = Array.isArray;
-
     var AD_KEYS = ["adPlacements", "adSlots", "playerAds", "adBreakHeartbeatParams", "adSafetyReason"];
 
     // Feed & overlay items that are ads (including TV QR code / companion / pause ads).
-    // Note: tracking fields like adParams / adClientParams are intentionally excluded from top-level
-    // item keys so regular Library navigation tiles ("History", "Watch later", etc.) are preserved.
-    var AD_ITEM_KEYS = [
-        "adSlotRenderer", "inFeedAdLayoutRenderer", "promotedVideoRenderer",
+    var AD_ITEM_KEYS = ["adSlotRenderer", "inFeedAdLayoutRenderer", "promotedVideoRenderer",
         "compactPromotedVideoRenderer", "promotedSparklesWebRenderer", "promotedSparklesTextSearchRenderer",
-        "reelAdRenderer", "shortsAdRenderer", "shortsAdsRenderer",
-        "adBreakServiceRenderer", "adRenderer",
+        "reelAdRenderer", "shortsAdRenderer", "shortsAdsRenderer", "adParams", "adBreakParams",
+        "adClientParams", "adPlaybackContext", "adBreakServiceRenderer", "adRenderer",
         "adPlacementRenderer", "reelPlayerAdOverlayRenderer", "adInfoRenderer", "adBadgeRenderer",
         "REEL_PLAYER_OVERLAY_STYLE_AD", "actionCompanionAdRenderer", "companionAdRenderer",
         "displayAdRenderer", "adPlayerOverlayRenderer", "invideoOverlayAdRenderer",
-        "adActionInterstitialRenderer", "brandInteractionRenderer",
-        "qrCodeAdRenderer", "qrCodeBannerRenderer", "qrCodeRenderer",
+        "adActionInterstitialRenderer", "brandInteractionRenderer", "bannerPromoRenderer",
+        "statementBannerRenderer", "qrCodeAdRenderer", "qrCodeBannerRenderer", "qrCodeRenderer",
         "shortsQrCodeRenderer", "reelQrCodeRenderer", "shortsAdOverlayRenderer",
         "reelAdOverlayRenderer", "pauseAdRenderer", "shoppingOverlayRenderer",
         "shoppingTimelyShelfRenderer", "productOverlayRenderer", "productListRenderer",
-        "productCarouselRenderer", "merchandiseShelfRenderer", "sponsoredProductRenderer"
-    ];
-
-    var QR_AD_CSS =
-        "ytlr-ad-overlay-renderer, ytlr-ad-player-overlay-renderer, ytlr-companion-ad-renderer, " +
-        "ytlr-action-companion-ad-renderer, ytlr-pause-ad-renderer, ytlr-qr-code-ad-renderer, " +
-        "ytlr-qr-code-banner-renderer, ytlr-shorts-qr-code-renderer, ytlr-reel-qr-code-renderer, " +
-        "ytlr-shorts-ad-overlay-renderer, ytlr-reel-ad-overlay-renderer, " +
-        "ytlr-invideo-overlay-ad-renderer, ytlr-shopping-overlay-renderer, ytlr-product-overlay-renderer, " +
-        "ytlr-shopping-timely-shelf-renderer, ytlr-product-list-renderer, ytlr-merchandise-shelf-renderer, " +
-        "[class*='qr-code-ad'], [class*='ad-qr'], [class*='pause-ad'], [class*='shopping-qr'], [class*='product-qr'], " +
-        "[class*='timely-shelf'], [idomkey*='qr-ad'], [idomkey*='ad-qr'], [idomkey*='pause-ad'], " +
-        "ytlr-watch-default [class*='qr-code'], ytlr-watch-default [class*='qrcode'], " +
-        "ytlr-player-overlay [class*='qr-code'], ytlr-player-overlay [class*='qrcode'], " +
-        "ytlr-watch-default ytlr-qr-code-renderer, ytlr-player-overlay ytlr-qr-code-renderer, " +
-        "ytlr-shorts-page [class*='qr-code'], ytlr-shorts-page [class*='qrcode'], ytlr-shorts-page [idomkey*='qr'], " +
-        "ytlr-shorts-page ytlr-qr-code-renderer, " +
-        "ytlr-reel-player-overlay-renderer [class*='qr-code'], ytlr-reel-player-overlay-renderer [class*='qrcode'], " +
-        "ytlr-reel-player-overlay-renderer [idomkey*='qr'], ytlr-reel-player-overlay-renderer ytlr-qr-code-renderer, " +
-        "ytlr-shorts-player-overlay-renderer [class*='qr-code'], ytlr-shorts-player-overlay-renderer [class*='qrcode'], " +
-        "ytlr-shorts-player-overlay-renderer [idomkey*='qr'], ytlr-shorts-player-overlay-renderer ytlr-qr-code-renderer, " +
-        "ytlr-reel-video-renderer [class*='qr-code'], ytlr-reel-video-renderer [class*='qrcode'], " +
-        "ytlr-reel-video-renderer ytlr-qr-code-renderer, " +
-        "ytlr-shorts-player [class*='qr-code'], ytlr-shorts-player [class*='qrcode'], " +
-        "ytlr-shorts-player ytlr-qr-code-renderer, " +
-        "[class*='reel-player'] [class*='qr-code'], [class*='reel-player'] [class*='qrcode'], " +
-        "[class*='reel-player'] ytlr-qr-code-renderer, " +
-        "[class*='shorts-player'] [class*='qr-code'], [class*='shorts-player'] [class*='qrcode'], " +
-        "[class*='shorts-player'] ytlr-qr-code-renderer { display: none !important; }";
+        "productCarouselRenderer", "merchandiseShelfRenderer", "sponsoredProductRenderer",
+        "adLayoutLoggingData", "adSlotLoggingData"];
 
     var qrAdStyleEl = null;
     var lastQrAdCssState = null;
+    // The page's CSP blocks <style> elements (branding.js, player.js and the other features use a
+    // constructed stylesheet for that reason), so the rules also go into one. Where <style> works the
+    // two are identical; where it does not, this is the one that hides the QR/companion ads.
     var qrAdSheet = null;
-
     function syncQrAdSheet(cssText) {
         try {
             if (!qrAdSheet) {
@@ -71,7 +40,6 @@
             qrAdSheet.replaceSync(cssText);
         } catch (e) {}
     }
-
     function syncQrAdCss(enabled) {
         if (enabled === lastQrAdCssState) return;
         if (typeof document === "undefined" || typeof document.createElement !== "function") return;
@@ -86,9 +54,35 @@
                     root.appendChild(qrAdStyleEl);
                 }
             }
-            var cssText = enabled ? QR_AD_CSS : "";
-            qrAdStyleEl.textContent = cssText;
-            syncQrAdSheet(cssText);
+            var qrAdCssText = enabled ? (
+                "ytlr-ad-overlay-renderer, ytlr-ad-player-overlay-renderer, ytlr-companion-ad-renderer, " +
+                "ytlr-action-companion-ad-renderer, ytlr-pause-ad-renderer, ytlr-qr-code-ad-renderer, " +
+                "ytlr-qr-code-banner-renderer, ytlr-shorts-qr-code-renderer, ytlr-reel-qr-code-renderer, " +
+                "ytlr-shorts-ad-overlay-renderer, ytlr-reel-ad-overlay-renderer, " +
+                "ytlr-invideo-overlay-ad-renderer, ytlr-shopping-overlay-renderer, ytlr-product-overlay-renderer, " +
+                "ytlr-shopping-timely-shelf-renderer, ytlr-product-list-renderer, ytlr-merchandise-shelf-renderer, " +
+                "[class*='qr-code-ad'], [class*='ad-qr'], [class*='pause-ad'], [class*='shopping-qr'], [class*='product-qr'], " +
+                "[class*='timely-shelf'], [idomkey*='qr-ad'], [idomkey*='ad-qr'], [idomkey*='pause-ad'], " +
+                "ytlr-watch-default [class*='qr-code'], ytlr-watch-default [class*='qrcode'], " +
+                "ytlr-player-overlay [class*='qr-code'], ytlr-player-overlay [class*='qrcode'], " +
+                "ytlr-watch-default ytlr-qr-code-renderer, ytlr-player-overlay ytlr-qr-code-renderer, " +
+                "ytlr-shorts-page [class*='qr-code'], ytlr-shorts-page [class*='qrcode'], ytlr-shorts-page [idomkey*='qr'], " +
+                "ytlr-shorts-page ytlr-qr-code-renderer, " +
+                "ytlr-reel-player-overlay-renderer [class*='qr-code'], ytlr-reel-player-overlay-renderer [class*='qrcode'], " +
+                "ytlr-reel-player-overlay-renderer [idomkey*='qr'], ytlr-reel-player-overlay-renderer ytlr-qr-code-renderer, " +
+                "ytlr-shorts-player-overlay-renderer [class*='qr-code'], ytlr-shorts-player-overlay-renderer [class*='qrcode'], " +
+                "ytlr-shorts-player-overlay-renderer [idomkey*='qr'], ytlr-shorts-player-overlay-renderer ytlr-qr-code-renderer, " +
+                "ytlr-reel-video-renderer [class*='qr-code'], ytlr-reel-video-renderer [class*='qrcode'], " +
+                "ytlr-reel-video-renderer ytlr-qr-code-renderer, " +
+                "ytlr-shorts-player [class*='qr-code'], ytlr-shorts-player [class*='qrcode'], " +
+                "ytlr-shorts-player ytlr-qr-code-renderer, " +
+                "[class*='reel-player'] [class*='qr-code'], [class*='reel-player'] [class*='qrcode'], " +
+                "[class*='reel-player'] ytlr-qr-code-renderer, " +
+                "[class*='shorts-player'] [class*='qr-code'], [class*='shorts-player'] [class*='qrcode'], " +
+                "[class*='shorts-player'] ytlr-qr-code-renderer { display: none !important; }"
+            ) : "";
+            qrAdStyleEl.textContent = qrAdCssText;
+            syncQrAdSheet(qrAdCssText);
             lastQrAdCssState = enabled;
         } catch (e) {}
     }
@@ -96,7 +90,7 @@
     function stripAds(value) {
         var hit = false;
         for (var i = 0; i < AD_KEYS.length; i++) {
-            if (hasOwn.call(value, AD_KEYS[i])) {
+            if (Object.prototype.hasOwnProperty.call(value, AD_KEYS[i])) {
                 delete value[AD_KEYS[i]];
                 hit = true;
             }
@@ -106,11 +100,14 @@
         return hit;
     }
 
+    // Looked up by the item's own keys (usually 1-3) instead of testing all ~48 ad keys on every
+    // list item of every response.
+    var hasOwn = Object.prototype.hasOwnProperty;
     var AD_ITEM_KEY_SET = Object.create(null);
     for (var k = 0; k < AD_ITEM_KEYS.length; k++) AD_ITEM_KEY_SET[AD_ITEM_KEYS[k]] = true;
 
     function isAdItem(item) {
-        if (!item || typeof item !== "object" || isArray(item)) return false;
+        if (!item || typeof item !== "object" || Array.isArray(item)) return false;
         if (item.isAd === true) return true;
         for (var key in item) {
             if (AD_ITEM_KEY_SET[key] === true && hasOwn.call(item, key)) return true;
@@ -128,10 +125,12 @@
         summaryKey: "feature.ads.summary",
         defaultEnabled: true,
         beforeTree: function (response) {
-            if (lastQrAdCssState !== true) syncQrAdCss(true);
+            syncQrAdCss(true);
             if (stripAds(response)) youtv.report("ads: removed ad schedule");
         },
         treeFilter: {
+            // "isAd" and "adInfo" are checked by isAdItem too, but are not item keys, so without them a response
+            // that mentions only these was skipped by the text pre-check.
             markers: AD_ITEM_KEYS.concat(["isAd", "adInfo"]),
             eligible: function (response) {
                 return !!(response.contents || response.onResponseReceivedActions || response.onResponseReceivedEndpoints ||
@@ -144,23 +143,17 @@
     });
 
     // Fallback DOM skip for any Shorts ad that bypasses JSON filtering.
+    // The bundle can be injected twice into one page; only the first copy (the one that owns the
+    // "ads" feature) may run this block. A second copy has no feature object, so its poll would
+    // clear the QR-ad stylesheet that the first copy keeps in sync.
     if (typeof document !== "undefined" && typeof setInterval === "function" && !window.__birdyAdsFallback) {
         window.__birdyAdsFallback = true;
-        var SPONSORED_RE = /^(Sponsored|Ad|Anuncio|Patrocinado|Реклама|إعلان|ممول|مُموَّل)$/i;
-        var SHORTS_OVERLAY_SELECTOR = "ytlr-reel-player-overlay-renderer, ytlr-shorts-player-overlay-renderer, ytlr-reel-video-renderer, ytlr-shorts-page, [class*='reel-player-overlay']";
-        var SHORTS_BADGE_SELECTOR = "ytlr-ad-badge-renderer, ytlr-ad-info-renderer, ytlr-ad-button-renderer, [idomkey*='ad-badge'], [idomkey*='ad_badge'], [class*='ad-badge'], [aria-label*='Sponsored']";
-        var SHORTS_QR_SELECTOR = "ytlr-qr-code-renderer, yt-img-shadow, [style*='background-image'], [class*='qr'], [idomkey*='qr'], canvas, img, svg";
-        var WATCH_QR_SELECTOR = "ytlr-qr-code-renderer, [class*='qr'], [idomkey*='qr'], [class*='shopping'], [class*='timely-shelf'], [class*='pause-ad'], [class*='companion-ad'], yt-img-shadow, [style*='background-image'], img, canvas";
-        var WATCH_IGNORE_ANCESTORS = "#birdy-yt-settings-screen, #birdy-browse-overlay, #birdy-speed-drawer, #birdy-clock-overlay, #birdy-quick-nav-bar, ytlr-pivot, ytlr-tile-renderer, ytlr-grid-renderer, ytlr-shelf-renderer, ytlr-video-owner-renderer, ytlr-transport-controls, ytlr-progress-bar, ytlr-storyboard-frame, ytlr-endscreen-renderer, ytlr-autonav-renderer, ytlr-search-page, ytlr-guide-renderer";
-        var SHORTS_IGNORE_ANCESTORS = "#birdy-yt-settings-screen, #birdy-browse-overlay, #birdy-speed-drawer, #birdy-clock-overlay, ytlr-browse-page, ytlr-tile-renderer, ytlr-shelf-renderer, ytlr-grid-renderer, ytlr-guide-renderer";
-        var QR_URL_RE = /qr[_-]?code|qrcode|chart\.googleapis|shopping|pause[_-]?ad|companion[_-]?ad/i;
-        var QR_TEXT_RE = /\u2197|\bscan\b|\bqr\b/i;
-
+        var SPONSORED_RE = /^(Sponsored|Ad|Anuncio|Patrocinado|إعلان|ممول|مُموَّل)$/i;
         var lastSkipAt = 0;
 
         function hasShortsAdBadge(root) {
             if (!root) return false;
-            if (root.querySelector(SHORTS_BADGE_SELECTOR)) {
+            if (root.querySelector("ytlr-ad-badge-renderer, ytlr-ad-info-renderer, ytlr-ad-button-renderer, [idomkey*='ad-badge'], [idomkey*='ad_badge'], [class*='ad-badge'], [aria-label*='Sponsored']")) {
                 return true;
             }
             var nodes = root.querySelectorAll("yt-formatted-string, span, div");
@@ -177,30 +170,46 @@
         function fireDownKey() {
             try {
                 var target = document.activeElement || document.body || window;
-                var ev = new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", keyCode: 40, which: 40, bubbles: true, cancelable: true });
+                var ev = new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", bubbles: true, cancelable: true });
+                try { Object.defineProperty(ev, "keyCode", { get: function () { return 40; } }); } catch (e) {}
+                try { Object.defineProperty(ev, "which", { get: function () { return 40; } }); } catch (e) {}
                 target.dispatchEvent(ev);
-                var evUp = new KeyboardEvent("keyup", { key: "ArrowDown", code: "ArrowDown", keyCode: 40, which: 40, bubbles: true, cancelable: true });
+                var evUp = new KeyboardEvent("keyup", { key: "ArrowDown", code: "ArrowDown", bubbles: true, cancelable: true });
+                try { Object.defineProperty(evUp, "keyCode", { get: function () { return 40; } }); } catch (e) {}
+                try { Object.defineProperty(evUp, "which", { get: function () { return 40; } }); } catch (e) {}
                 target.dispatchEvent(evUp);
             } catch (e) {}
         }
 
         function hideShortsLeftQrCards() {
             try {
-                var h = String(location.hash || "").toLowerCase();
-                if (h && h.indexOf("browse") !== -1) return;
+                // Only called once the caller has established that a Short is playing.
                 var vw = window.innerWidth || 1920;
                 var vh = window.innerHeight || 1080;
                 var maxLeftRight = vw * 0.34;
                 var maxCardW = vw * 0.36;
                 var maxCardH = vh * 0.65;
-                var candidates = document.querySelectorAll(SHORTS_QR_SELECTOR);
+                // Only explicit QR elements and images inside the Shorts player overlay: the wide
+                // list (any img, svg, background-image) also matched the cover of a Library or
+                // shelf card in the left third of the screen and hid it for good.
+                var candidates = document.querySelectorAll(
+                    "ytlr-qr-code-renderer, [class*='qr'], [idomkey*='qr'], " +
+                    "ytlr-reel-player-overlay-renderer yt-img-shadow, ytlr-shorts-player-overlay-renderer yt-img-shadow, " +
+                    "ytlr-reel-player-overlay-renderer img, ytlr-shorts-player-overlay-renderer img"
+                );
                 for (var i = 0; i < candidates.length; i++) {
                     var el = candidates[i];
-                    if (!el || el._birdyQrHidden || el.offsetParent === null) continue;
-                    if (el.closest && el.closest(SHORTS_IGNORE_ANCESTORS)) continue;
+                    if (!el || el._birdyQrHidden) continue;
+                    // The size test comes before closest(): it drops nearly every candidate (icons,
+                    // thumbnails), and closest() with a long selector list is the costlier test.
                     var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
                     if (!r || r.width < 80 || r.height < 80 || r.right > maxLeftRight || r.left < -10) continue;
                     if (r.width > maxCardW || r.height > maxCardH) continue;
+                    if (el.closest && el.closest(
+                        "#birdy-yt-settings-screen, #birdy-browse-overlay, #birdy-speed-drawer, #birdy-clock-overlay, #birdy-quick-nav-bar, " +
+                        "ytlr-pivot, ytlr-tile-renderer, ytlr-grid-renderer, ytlr-shelf-renderer, ytlr-guide-renderer, ytlr-browse-page, ytlr-library-page"
+                    )) continue;
+                    // Walk up to the left-side QR card wrapper (includes the caption underneath)
                     var card = el;
                     var parent = el.parentElement;
                     var steps = 0;
@@ -217,19 +226,33 @@
             } catch (e) {}
         }
 
+        var QR_URL_RE = /qr[_-]?code|qrcode|chart\.googleapis|shopping|pause[_-]?ad|companion[_-]?ad/i;
+        var QR_TEXT_RE = /\u2197|\bscan\b|\bqr\b/i;
+
         function hideWatchQrCards() {
             try {
+                var isWatch = /watch/i.test(String(location.hash || "") + " " + String(location.pathname || "")) ||
+                    !!document.querySelector("ytlr-watch-default");
+                if (!isWatch) return;
                 var vw = window.innerWidth || 1920;
                 var vh = window.innerHeight || 1080;
                 var maxCardW = vw * 0.42;
                 var maxCardH = vh * 0.65;
-                var candidates = document.querySelectorAll(WATCH_QR_SELECTOR);
+                var candidates = document.querySelectorAll(
+                    "ytlr-qr-code-renderer, [class*='qr'], [idomkey*='qr'], [class*='shopping'], [class*='timely-shelf'], " +
+                    "[class*='pause-ad'], [class*='companion-ad'], yt-img-shadow, [style*='background-image'], img, canvas"
+                );
                 for (var i = 0; i < candidates.length; i++) {
                     var el = candidates[i];
-                    if (!el || el._birdyQrHidden || el.offsetParent === null) continue;
-                    if (el.closest && el.closest(WATCH_IGNORE_ANCESTORS)) continue;
+                    if (!el || el._birdyQrHidden) continue;
                     var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
                     if (!r || r.width < 80 || r.height < 80 || r.width > maxCardW || r.height > maxCardH) continue;
+                    if (el.closest && el.closest(
+                        "#birdy-yt-settings-screen, #birdy-browse-overlay, #birdy-speed-drawer, #birdy-clock-overlay, #birdy-quick-nav-bar, " +
+                        "ytlr-pivot, ytlr-tile-renderer, ytlr-grid-renderer, ytlr-shelf-renderer, ytlr-video-owner-renderer, " +
+                        "ytlr-transport-controls, ytlr-progress-bar, ytlr-storyboard-frame, ytlr-endscreen-renderer, ytlr-autonav-renderer, " +
+                        "ytlr-search-page, ytlr-guide-renderer"
+                    )) continue;
 
                     var tag = el.tagName ? String(el.tagName).toLowerCase() : "";
                     var cls = typeof el.className === "string" ? el.className : "";
@@ -239,6 +262,7 @@
                     var explicitQr = tag.indexOf("qr") !== -1 || QR_URL_RE.test(cls + " " + idom + " " + src);
 
                     if (!explicitQr) {
+                        // Match square white QR boxes or cards with a QR/Scan/↗ label
                         var isSquare = Math.abs(r.width - r.height) <= 28 && r.width >= 90 && r.width <= 380;
                         if (!isSquare) continue;
                         var cs = window.getComputedStyle ? window.getComputedStyle(el) : null;
@@ -268,54 +292,54 @@
             } catch (e) {}
         }
 
+        // The QR-card scans query every image/canvas and measure each one (forced layout), so they run
+        // at most about once per second; the cheap Shorts-ad check below still runs on every tick.
         var QR_SCAN_INTERVAL_MS = 900;
-        var IDLE_POLL_INTERVAL_MS = 1200;
         var lastQrScanAt = 0;
-        var lastIdlePollAt = 0;
+        // Off Shorts (catalog screens, regular videos) the Shorts-ad overlay is looked up this often only.
+        var IDLE_OVERLAY_POLL_MS = 1200;
+        var lastIdleOverlayAt = 0;
 
+        // The current video first: birdyIsShortsPlayerActive() also goes by a portrait <video> left
+        // in the DOM, which stayed true after leaving Shorts and kept the QR scan running on
+        // the Library page.
         function isShortPlayingNow() {
-            if (typeof window.birdyIsShortsPlayerActive === "function") return !!window.birdyIsShortsPlayerActive();
-            return typeof window.birdyIsCurrentShort === "function" && !!window.birdyIsCurrentShort();
+            if (typeof window.birdyIsCurrentShort === "function") return !!window.birdyIsCurrentShort();
+            return typeof window.birdyIsShortsPlayerActive === "function" && !!window.birdyIsShortsPlayerActive();
         }
 
         setInterval(function () {
             if (document.hidden) return;
             var adsOn = !!(adsFeature && adsFeature.enabled());
-            if (adsOn !== lastQrAdCssState) syncQrAdCss(adsOn);
+            syncQrAdCss(adsOn);
             if (!adsOn) return;
-
-            var tickAt = Date.now();
             var isShortNow = isShortPlayingNow();
-            if (isShortNow) {
-                if (tickAt - lastQrScanAt >= QR_SCAN_INTERVAL_MS) {
+            var tickAt = Date.now();
+            if (tickAt - lastQrScanAt >= QR_SCAN_INTERVAL_MS) {
+                if (isShortNow) {
                     lastQrScanAt = tickAt;
                     hideShortsLeftQrCards();
-                }
-                if (tickAt - lastSkipAt >= 1200) {
-                    var overlay = document.querySelector ? document.querySelector(SHORTS_OVERLAY_SELECTOR) : null;
-                    if (overlay && hasShortsAdBadge(overlay)) {
-                        lastSkipAt = tickAt;
-                        youtv.report("ads: skipping active Shorts ad");
-                        fireDownKey();
-                        var video = document.querySelector("video");
-                        if (video && isFinite(video.duration) && video.duration > 0) {
-                            try { video.currentTime = video.duration; } catch (e2) {}
-                        }
-                    }
-                }
-                return;
-            }
-
-            // Throttle DOM checks when browsing regular catalog screens (Home, Library, Subscriptions)
-            if (tickAt - lastIdlePollAt < IDLE_POLL_INTERVAL_MS) return;
-            lastIdlePollAt = tickAt;
-
-            if (tickAt - lastQrScanAt >= QR_SCAN_INTERVAL_MS) {
-                var hashStr = String(location.hash || "");
-                if (hashStr.indexOf("watch") !== -1 || (document.querySelector && document.querySelector("ytlr-watch-default"))) {
+                } else if (/watch/i.test(String(location.hash || ""))) {
                     lastQrScanAt = tickAt;
                     hideWatchQrCards();
                 }
+            }
+            if (Date.now() - lastSkipAt < 1200) return;
+            if (!isShortNow) {
+                if (tickAt - lastIdleOverlayAt < IDLE_OVERLAY_POLL_MS) return;
+                lastIdleOverlayAt = tickAt;
+            }
+            var overlay = document.querySelector
+                ? document.querySelector("ytlr-reel-player-overlay-renderer, ytlr-shorts-player-overlay-renderer, ytlr-reel-video-renderer, ytlr-shorts-page, [class*='reel-player-overlay']")
+                : null;
+            if (!overlay) return;
+            if (!hasShortsAdBadge(overlay)) return;
+            lastSkipAt = Date.now();
+            youtv.report("ads: skipping active Shorts ad");
+            fireDownKey();
+            var video = document.querySelector("video");
+            if (video && isFinite(video.duration) && video.duration > 0) {
+                try { video.currentTime = video.duration; } catch (e2) {}
             }
         }, 450);
     }

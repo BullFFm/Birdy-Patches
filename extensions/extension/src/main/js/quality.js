@@ -684,10 +684,21 @@
         return match ? match[1] : null;
     }
 
+    // Live collections (getElementsByTagName/ClassName) are cached by the browser, so asking whether an
+    // element of one of these names exists costs next to nothing, while querySelector walks the whole
+    // document every time it finds nothing, and these checks run on every key press and timer tick.
+    function anyByTag(tags) {
+        for (var i = 0; i < tags.length; i++) {
+            if (document.getElementsByTagName(tags[i]).length > 0) return true;
+        }
+        return false;
+    }
+    var SHORTS_TAGS = ["ytlr-shorts-page", "ytlr-reel-player-overlay-renderer", "ytlr-reel-video-renderer", "ytlr-shorts-player"];
+
     function isCurrentShort(player) {
         var href = (location.href || "") + " " + (location.hash || "");
         if (/\/shorts\/|reelWatchEndpoint|isShorts/i.test(href)) return true;
-        if (document.querySelector("ytlr-shorts-page, ytlr-reel-player-overlay-renderer, ytlr-reel-video-renderer, ytlr-shorts-player")) {
+        if (anyByTag(SHORTS_TAGS)) {
             return true;
         }
         try {
@@ -1201,7 +1212,14 @@
                 return true;
             }
         } catch (e) {}
-        return !!document.querySelector(".birdy-yt-screen.show, #birdytv-settings-hub, .farotv-hub-screen");
+        // Same elements as ".birdy-yt-screen.show, #birdytv-settings-hub, .farotv-hub-screen".
+        if (document.getElementById("birdytv-settings-hub")) return true;
+        if (document.getElementsByClassName("farotv-hub-screen").length > 0) return true;
+        var screens = document.getElementsByClassName("birdy-yt-screen");
+        for (var i = 0; i < screens.length; i++) {
+            if (screens[i].classList.contains("show")) return true;
+        }
+        return false;
     }
 
     function isSpeedMenuItem(el) {
@@ -1796,6 +1814,7 @@
     }
 
     // Intercept clicks and Enter keys on the "Speed", "Quality", and Auto-translate language items
+    var lastKeydownSpeedCheckAt = 0;
     if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
         window.addEventListener("keydown", function (e) {
             if (isSettingsHubActive()) return;
@@ -1866,6 +1885,11 @@
                     }
                 }
             }
+            // Holding a D-pad key repeats keydown every 30-100 ms. The DOM observer and the 500 ms tick
+            // watch for the speed dialog as well, so the check here runs at most about ten times a second.
+            var keyCheckAt = Date.now();
+            if (keyCheckAt - lastKeydownSpeedCheckAt < 100) return;
+            lastKeydownSpeedCheckAt = keyCheckAt;
             checkSpeedMenuState();
         }, true);
 

@@ -1493,6 +1493,16 @@
         });
     }
 
+    // OK on the PiP button produces a keydown AND a click, and the app handles the key too: ask the native
+    // side once per press instead of up to three times (it could toggle PiP in and straight out again).
+    var lastEnterPipAt = 0;
+    function requestEnterPip() {
+        var now = Date.now();
+        if (now - lastEnterPipAt < 600 && now >= lastEnterPipAt) return;
+        lastEnterPipAt = now;
+        youtv.report("@enterpip");
+    }
+
     function isPipElement(el) {
         var cur = el;
         while (cur && cur !== document.documentElement) {
@@ -1505,7 +1515,7 @@
     if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
         document.addEventListener("click", function (e) {
             if (isPipElement(e.target)) {
-                youtv.report("@enterpip");
+                requestEnterPip();
             } else if (isBoostElement(e.target)) {
                 if (e.preventDefault) e.preventDefault();
                 if (e.stopPropagation) e.stopPropagation();
@@ -1813,7 +1823,7 @@
                 var focEl = allFoc && allFoc.length ? allFoc[allFoc.length - 1] : null;
                 var focusedPip = document.querySelector("[aria-label='Picture-in-Picture'].focused, .focused [aria-label='Picture-in-Picture']");
                 if (isPipElement(document.activeElement) || focusedPip) {
-                    youtv.report("@enterpip");
+                    requestEnterPip();
                     return;
                 }
                 var focusedBoost = document.querySelector("[aria-label='Volume Boost'].focused, .focused [aria-label='Volume Boost']");
@@ -2101,6 +2111,7 @@
         var lastSeekCode = 0;
         var lastSeekAt = 0;
         var seekKeyReleased = true;
+        var seekKeyDownAt = 0;
         var seekBurstTotal = 0;
         var seekBurstResetTimer = null;
         var suppressNextSeekKeyupCode = 0;
@@ -2118,6 +2129,12 @@
             if (!shouldInterceptSeek()) return;
             var video = document.querySelector("video");
             if (!video || !isFinite(video.duration) || video.duration <= 0) return;
+
+            // A keyup that never arrives (focus moved, a dialog opened mid-press) must not turn the feature
+            // off until the next keyup: a real hold keeps sending keydowns, so a long silence means "released".
+            var keyDownNow = Date.now();
+            if (!seekKeyReleased && keyDownNow - seekKeyDownAt > 1200) seekKeyReleased = true;
+            seekKeyDownAt = keyDownNow;
 
             // Long-press (holding Left/Right) must scrub the seekbar natively, never count as a double-tap.
             if (e.repeat || !seekKeyReleased) {
@@ -2501,8 +2518,8 @@
         var seen = [];
         var samplePts = [
             [Math.round(vw * 0.08), Math.round(vh * 0.88)],
-            [Math.round(vw * 0.24), Math.round(vh * 0.50)],
             [Math.round(vw * 0.92), Math.round(vh * 0.88)],
+            [Math.round(vw * 0.24), Math.round(vh * 0.50)],
             [Math.round(vw * 0.50), Math.round(vh * 0.12)],
             [Math.round(vw * 0.50), Math.round(vh * 0.50)]
         ];
@@ -2533,6 +2550,7 @@
 
             if (!el.getBoundingClientRect) continue;
             var rect = el.getBoundingClientRect();
+            // Full-screen surfaces, and tall side columns (channel list / sub-menu panels).
             var isFullArea = rect.width >= vw * 0.55 && rect.height >= vh * 0.55;
             var isSideColumn = rect.width >= vw * 0.12 && rect.height >= vh * 0.65;
             if (!isFullArea && !isSideColumn) continue;
@@ -2545,7 +2563,13 @@
             if (hasDarkBg || hasGradBg) {
                 el.style.setProperty("background-color", "transparent", "important");
                 el.style.setProperty("background-image", "none", "important");
-                if (clearedThemeSurfaces.indexOf(el) === -1) clearedThemeSurfaces.push(el);
+                if (clearedThemeSurfaces.indexOf(el) === -1) {
+                    // Nodes the app has since discarded would otherwise stay referenced for a whole session.
+                    if (clearedThemeSurfaces.length >= 40) {
+                        clearedThemeSurfaces = clearedThemeSurfaces.filter(function (n) { return n && n.isConnected !== false; });
+                    }
+                    clearedThemeSurfaces.push(el);
+                }
             }
         }
     }
@@ -2585,7 +2609,7 @@
         if (!previewOverride && stateKey === lastThemeStateKey) {
             if (theme !== "default" && !inVideo) {
                 var nowTs = Date.now();
-                if (nowTs - lastSurfaceClearAt >= 350) {
+                if (nowTs - lastSurfaceClearAt >= 3000) {
                     lastSurfaceClearAt = nowTs;
                     try { clearYtOpaqueSurfaces(); } catch (e) {}
                 }
@@ -2672,6 +2696,9 @@
             "ytlr-search-page, ytlr-search-container, ytlr-page-manager {" +
             "  background-color: transparent !important;" +
             "  background-image: none !important;" +
+            "}" +
+            "html body .birdy-yt-screen .birdy-yt-sidebar {" +
+            "  background: rgba(0,0,0,0.28) !important;" +
             "}";
 
         styleEl.textContent = css;
@@ -2689,6 +2716,7 @@
             window.addEventListener("hashchange", function () {
                 if (readThemeString(THEME_KEY, "default") !== "default") {
                     syncBirdyTheme();
+                    // The page draws its panels a little after the route changes; clear them again.
                     setTimeout(function () {
                         syncBirdyTheme();
                         try { clearYtOpaqueSurfaces(); } catch (e) {}

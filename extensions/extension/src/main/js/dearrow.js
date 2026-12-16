@@ -4,13 +4,6 @@
 (function () {
     if (!window.youtv || !youtv.request) return;
 
-    var hasOwn = Object.prototype.hasOwnProperty;
-    var isArray = Array.isArray;
-    var VID_RE = /^[A-Za-z0-9_-]{11}$/;
-    var VI_PATH_RE = /\/vi\/([A-Za-z0-9_-]{11})\//;
-    var VIDEO_RENDERER_KEYS = ["gridVideoRenderer", "videoRenderer", "compactVideoRenderer", "playlistVideoRenderer"];
-    var DEARROW_MARKERS = ["tileRenderer", "gridVideoRenderer", "videoRenderer", "compactVideoRenderer", "playlistVideoRenderer", "videoDetails"];
-
     var feature = youtv.feature({
         id: "dearrow",
         nameKey: "feature.dearrow.name",
@@ -59,46 +52,34 @@
         vs: 1, with: 1
     };
 
-    var WS_RE = /\s+/g;
-    var BANG_RE = /!{2,}/g;
-    var QMARK_RE = /\?{2,}/g;
-    var PUNCT_REPEAT_RE = /([!?])\1+/g;
-    var TRIM_NON_WORD_RE = /^[^A-Za-z0-9\u0400-\u04FF]+|[^A-Za-z0-9\u0400-\u04FF]+$/g;
-
     function cleanUpTitle(raw) {
         if (!raw || typeof raw !== "string") return raw;
-        var s = raw.replace(WS_RE, " ").trim();
-        s = s.replace(BANG_RE, "!").replace(QMARK_RE, "?").replace(PUNCT_REPEAT_RE, "$1");
-        var totalLetters = 0;
+        var s = raw.replace(/\s+/g, " ").trim();
+        // Collapse repeated ! or ? spam (e.g. "!!!" -> "!", "?!?" -> "?")
+        s = s.replace(/!{2,}/g, "!").replace(/\?{2,}/g, "?").replace(/([!?])\1+/g, "$1");
+        // Count uppercase vs lowercase letters
+        var letters = s.match(/[A-Za-z]/g);
+        if (!letters || letters.length < 4) return s;
         var upper = 0;
-        for (var i = 0; i < s.length; i++) {
-            var ch = s.charAt(i);
-            var lo = ch.toLowerCase();
-            var up = ch.toUpperCase();
-            if (lo !== up) {
-                totalLetters++;
-                if (ch === up) upper++;
-            }
+        for (var i = 0; i < letters.length; i++) {
+            if (letters[i] >= "A" && letters[i] <= "Z") upper++;
         }
-        if (totalLetters < 4) return s;
-        var mostlyUpper = (upper / totalLetters) > 0.55;
+        var mostlyUpper = (upper / letters.length) > 0.55;
         var words = s.split(" ");
         var changed = false;
         for (var w = 0; w < words.length; w++) {
             var word = words[w];
-            var bare = word.replace(TRIM_NON_WORD_RE, "");
+            var bare = word.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, "");
             if (!bare) continue;
-            var bareUpper = bare.toUpperCase();
-            if (ACRONYMS[bareUpper]) continue;
-            var bareLower = bare.toLowerCase();
-            var isAllUpper = bare.length >= 2 && bare === bareUpper && bare !== bareLower;
+            if (ACRONYMS[bare.toUpperCase()]) continue;
+            var isAllUpper = bare.length >= 2 && bare === bare.toUpperCase() && /[A-Z]/.test(bare);
             if (mostlyUpper || (isAllUpper && bare.length >= 4)) {
                 changed = true;
                 var lower = word.toLowerCase();
-                if (w > 0 && w < words.length - 1 && SMALL_WORDS[bareLower]) {
+                if (w > 0 && w < words.length - 1 && SMALL_WORDS[bare.toLowerCase()]) {
                     words[w] = lower;
                 } else {
-                    words[w] = lower.replace(/[^\s\W\d_]/, function (c) { return c.toUpperCase(); });
+                    words[w] = lower.replace(/[a-z]/, function (c) { return c.toUpperCase(); });
                 }
             }
         }
@@ -118,6 +99,8 @@
     var queue = [];
     var activeRequests = 0;
 
+    // videoId -> data URL of the replacement thumbnail (50-150 KB each). Bounded like thumbDataCache: it
+    // used to grow for as long as the app ran, which adds up on a TV with 1 GB of RAM.
     var appliedThumbs = new Map();
     var MAX_APPLIED_THUMBS = 120;
 
@@ -127,10 +110,12 @@
         if (!data || typeof data !== "object") return null;
 
         var title = null;
-        if (isArray(data.titles) && data.titles.length > 0) {
+        if (Array.isArray(data.titles) && data.titles.length > 0) {
             for (var i = 0; i < data.titles.length; i++) {
                 var t = data.titles[i];
                 if (!t || (typeof t.votes === "number" && t.votes < 0 && !t.locked)) continue;
+                // The list is ordered best first. If the community's pick is the original title, keep the
+                // original; skipping it used to apply a lower-ranked replacement the community had passed over.
                 if (t.original) break;
                 if (typeof t.title === "string" && t.title.trim()) {
                     title = t.title.trim();
@@ -140,11 +125,11 @@
         }
 
         var thumbUrl = null;
-        if (isArray(data.thumbnails) && data.thumbnails.length > 0) {
+        if (Array.isArray(data.thumbnails) && data.thumbnails.length > 0) {
             for (var j = 0; j < data.thumbnails.length; j++) {
                 var th = data.thumbnails[j];
                 if (!th || (typeof th.votes === "number" && th.votes < 0 && !th.locked)) continue;
-                if (th.original) break;
+                if (th.original) break; // the community's pick is the original thumbnail
                 if (typeof th.timestamp === "number" && isFinite(th.timestamp)) {
                     thumbUrl = "https://dearrow-thumb.ajay.app/api/v1/getThumbnail?videoID=" +
                         videoId + "&time=" + th.timestamp;
@@ -212,7 +197,7 @@
         if (typeof titleObj.simpleText === "string") {
             titleObj.simpleText = newText;
         }
-        if (isArray(titleObj.runs) && titleObj.runs.length > 0) {
+        if (Array.isArray(titleObj.runs) && titleObj.runs.length > 0) {
             titleObj.runs[0].text = newText;
             if (titleObj.runs.length > 1) titleObj.runs.length = 1;
         }
@@ -221,7 +206,7 @@
     function getTitleText(titleObj) {
         if (!titleObj || typeof titleObj !== "object") return "";
         if (typeof titleObj.simpleText === "string") return titleObj.simpleText;
-        if (isArray(titleObj.runs)) {
+        if (Array.isArray(titleObj.runs)) {
             var out = "";
             for (var i = 0; i < titleObj.runs.length; i++) {
                 if (titleObj.runs[i] && typeof titleObj.runs[i].text === "string") {
@@ -233,11 +218,11 @@
         return "";
     }
 
-    function applyToTarget(target, entry, opts) {
-        var useTitles = opts.useTitles;
-        var useThumbs = opts.useThumbs;
-        var showTitleIcon = opts.showTitleIcon;
-        var doCleanup = opts.doCleanup;
+    function applyToTarget(target, entry) {
+        var useTitles = feature.settings.get("titles") !== false;
+        var useThumbs = feature.settings.get("thumbnails") !== false;
+        var showTitleIcon = feature.settings.get("show_title_icon") !== false;
+        var doCleanup = feature.settings.get("cleanup_titles") === true;
 
         if (useTitles && entry && entry.title) {
             var finalTitle = doCleanup ? cleanUpTitle(entry.title) : entry.title;
@@ -260,15 +245,15 @@
         if (useThumbs && entry && entry.thumbUrl) {
             fetchThumbDataUrl(entry.thumbUrl, function (dataUrl) {
                 if (!dataUrl) return;
-                if (target.thumbObj && isArray(target.thumbObj.thumbnails)) {
+                if (target.thumbObj && Array.isArray(target.thumbObj.thumbnails)) {
                     target.thumbObj.thumbnails = [
                         { url: dataUrl, width: 1280, height: 720 }
                     ];
                 }
-                appliedThumbs.delete(target.videoId);
+                appliedThumbs.delete(target.videoId); // re-insert: Map order = recency
                 appliedThumbs.set(target.videoId, dataUrl);
                 if (appliedThumbs.size > MAX_APPLIED_THUMBS) appliedThumbs.delete(appliedThumbs.keys().next().value);
-                scheduleDomThumbSync();
+                syncDomThumbnails();
             });
         }
     }
@@ -304,14 +289,14 @@
 
     function collectTargets(node, depth, out) {
         if (!node || typeof node !== "object" || depth > 25) return out;
-        if (isArray(node)) {
+        if (Array.isArray(node)) {
             for (var i = 0; i < node.length; i++) collectTargets(node[i], depth + 1, out);
             return out;
         }
 
         if (node.tileRenderer && typeof node.tileRenderer.contentId === "string") {
             var tr = node.tileRenderer;
-            if (VID_RE.test(tr.contentId)) {
+            if (/^[A-Za-z0-9_-]{11}$/.test(tr.contentId)) {
                 var meta = tr.metadata && tr.metadata.tileMetadataRenderer;
                 var hdr = tr.header && tr.header.tileHeaderRenderer;
                 out.push({
@@ -322,9 +307,10 @@
             }
         }
 
-        for (var k = 0; k < VIDEO_RENDERER_KEYS.length; k++) {
-            var vr = node[VIDEO_RENDERER_KEYS[k]];
-            if (vr && typeof vr.videoId === "string" && VID_RE.test(vr.videoId)) {
+        var keys = ["gridVideoRenderer", "videoRenderer", "compactVideoRenderer", "playlistVideoRenderer"];
+        for (var k = 0; k < keys.length; k++) {
+            var vr = node[keys[k]];
+            if (vr && typeof vr.videoId === "string" && /^[A-Za-z0-9_-]{11}$/.test(vr.videoId)) {
                 out.push({
                     videoId: vr.videoId,
                     titleObj: vr.title,
@@ -333,7 +319,7 @@
             }
         }
 
-        if (node.videoDetails && typeof node.videoDetails.videoId === "string" && VID_RE.test(node.videoDetails.videoId)) {
+        if (node.videoDetails && typeof node.videoDetails.videoId === "string" && /^[A-Za-z0-9_-]{11}$/.test(node.videoDetails.videoId)) {
             out.push({
                 videoId: node.videoDetails.videoId,
                 videoDetails: node.videoDetails,
@@ -342,7 +328,7 @@
         }
 
         for (var prop in node) {
-            if (hasOwn.call(node, prop)) {
+            if (Object.prototype.hasOwnProperty.call(node, prop)) {
                 var val = node[prop];
                 if (val && typeof val === "object") collectTargets(val, depth + 1, out);
             }
@@ -351,106 +337,83 @@
     }
 
     function onApiResponse(response, settings, text) {
-        if (!youtv.mentions(text, DEARROW_MARKERS)) return;
+        if (!feature.enabled()) return;
+        if (!youtv.mentions(text, ["tileRenderer", "gridVideoRenderer", "videoRenderer", "compactVideoRenderer", "videoDetails"])) return;
 
         var targets = collectTargets(response, 0, []);
         if (!targets.length) return;
 
-        var opts = {
-            useTitles: settings.get("titles") !== false,
-            useThumbs: settings.get("thumbnails") !== false,
-            showTitleIcon: settings.get("show_title_icon") !== false,
-            doCleanup: settings.get("cleanup_titles") === true
-        };
-        var needBranding = opts.useTitles || opts.useThumbs;
+        var doCleanup = feature.settings.get("cleanup_titles") === true;
+        var needBranding = feature.settings.get("titles") !== false || feature.settings.get("thumbnails") !== false;
 
         for (var i = 0; i < targets.length; i++) {
-            var target = targets[i];
-            if (opts.doCleanup) applyToTarget(target, null, opts);
-            if (!needBranding) continue;
-            (function (t) {
-                fetchBranding(t.videoId, function (entry) {
+            (function (target) {
+                if (doCleanup) applyToTarget(target, null);
+                if (!needBranding) return;
+                fetchBranding(target.videoId, function (entry) {
                     if (entry && (entry.title || entry.thumbUrl)) {
-                        applyToTarget(t, entry, opts);
+                        applyToTarget(target, entry);
                     }
                 });
-            })(target);
+            })(targets[i]);
         }
     }
 
     // ---- DOM Sync for Thumbnail Replacement & DeArrow Thumbnail Badge -------------------------
-    var badgeTemplate = null;
     function createDeArrowBadge() {
-        if (!badgeTemplate) {
-            var badge = document.createElement("div");
-            badge.className = "birdy-da-thumb-badge";
-            if (typeof document.createElementNS === "function") {
-                var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-                svg.setAttribute("viewBox", "0 0 24 24");
-                svg.setAttribute("fill", "none");
-                svg.setAttribute("stroke", "#3ea6ff");
-                svg.setAttribute("stroke-width", "2.4");
-                svg.setAttribute("stroke-linecap", "round");
-                svg.setAttribute("stroke-linejoin", "round");
-                var p = document.createElementNS("http://www.w3.org/2000/svg", "path");
-                p.setAttribute("d", "M5 12h14m-6-6 6 6-6 6");
-                svg.appendChild(p);
-                badge.appendChild(svg);
-            }
-            badgeTemplate = badge;
+        var badge = document.createElement("div");
+        badge.className = "birdy-da-thumb-badge";
+        if (typeof document.createElementNS === "function") {
+            var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+            svg.setAttribute("viewBox", "0 0 24 24");
+            svg.setAttribute("fill", "none");
+            svg.setAttribute("stroke", "#3ea6ff");
+            svg.setAttribute("stroke-width", "2.4");
+            svg.setAttribute("stroke-linecap", "round");
+            svg.setAttribute("stroke-linejoin", "round");
+            var p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+            p.setAttribute("d", "M5 12h14m-6-6 6 6-6 6");
+            svg.appendChild(p);
+            badge.appendChild(svg);
         }
-        return badgeTemplate.cloneNode(true);
+        return badge;
     }
 
     function attachThumbBadge(container) {
-        if (!container || container._birdyDaBadged) return;
-        if (container.querySelector && container.querySelector(".birdy-da-thumb-badge")) {
-            container._birdyDaBadged = true;
-            return;
-        }
+        if (!container || container.querySelector(".birdy-da-thumb-badge")) return;
         try {
             if (container.style && (!container.style.position || container.style.position === "static")) {
                 container.style.position = "relative";
             }
             container.appendChild(createDeArrowBadge());
-            container._birdyDaBadged = true;
         } catch (e) {}
     }
 
-    var scheduledSync = 0;
-    function scheduleDomThumbSync() {
-        if (scheduledSync) return;
-        scheduledSync = setTimeout(function () {
-            scheduledSync = 0;
-            syncDomThumbnails();
-        }, 80);
-    }
-
     function syncDomThumbnails() {
-        if (!appliedThumbs.size || typeof document === "undefined" || document.hidden) return;
-        if (!feature.enabled()) return;
+        if (!feature.enabled() || typeof document === "undefined" || document.hidden) return;
         var useThumbs = feature.settings.get("thumbnails") !== false;
         var showThumbIcon = feature.settings.get("show_thumb_icon") !== false;
-        if (!useThumbs) return;
+        if (!useThumbs || !appliedThumbs.size) return;
 
         var imgs = document.getElementsByTagName ? document.getElementsByTagName("img") : [];
         for (var i = 0; i < imgs.length; i++) {
             var img = imgs[i];
+            var vid = img.getAttribute("data-birdy-da-vid");
             var src = img.getAttribute("src") || "";
-            if (!src) continue;
-            var vid = img._birdyDaVid || "";
-            var isData = src.lastIndexOf("data:", 0) === 0;
-            if (!isData && src.indexOf("/vi/") !== -1) {
-                var m = VI_PATH_RE.exec(src);
+            // A src that still points at YouTube (not at our data URL) wins over the tag from an earlier
+            // pass: the app recycles <img> nodes, and trusting the old tag put video A's thumbnail on a
+            // tile that now shows video B. (Our own data URLs are long, so they are not scanned.)
+            if (src.lastIndexOf("data:", 0) !== 0 && src.indexOf("/vi/") !== -1) {
+                var m = /\/vi\/([A-Za-z0-9_-]{11})\//.exec(src);
                 if (m) vid = m[1];
             }
             if (!vid) continue;
             var dataUrl = appliedThumbs.get(vid);
             if (!dataUrl) continue;
 
-            if (!isData || img._birdyDaVid !== vid) {
+            if (img.getAttribute("src") !== dataUrl) {
                 img.setAttribute("src", dataUrl);
-                img._birdyDaVid = vid;
+                img.setAttribute("data-birdy-da-vid", vid);
             }
             if (showThumbIcon && img.parentElement) attachThumbBadge(img.parentElement);
         }
@@ -459,22 +422,23 @@
             var bgEls = document.getElementsByTagName("ytlr-thumbnail-details");
             for (var j = 0; j < bgEls.length; j++) {
                 var el = bgEls[j];
+                var bgVid = el.getAttribute("data-birdy-da-bg-vid");
                 var bg = (el.style && el.style.backgroundImage) || "";
-                if (!bg) continue;
-                var bgVid = el._birdyDaBgVid || "";
+                // Same as for <img>: a background that points at YouTube again (the app re-rendered or
+                // recycled the node) is re-resolved instead of trusting the old tag.
                 var bgIsOurs = bg.indexOf("data:") !== -1 && bg.indexOf("data:") < 10;
                 var bgFromApp = false;
                 if (!bgIsOurs && bg.indexOf("/vi/") !== -1) {
-                    var bm = VI_PATH_RE.exec(bg);
+                    var bm = /\/vi\/([A-Za-z0-9_-]{11})\//.exec(bg);
                     if (bm) { bgVid = bm[1]; bgFromApp = true; }
                 }
                 if (!bgVid) continue;
                 var bgDataUrl = appliedThumbs.get(bgVid);
                 if (!bgDataUrl) continue;
 
-                if (bgFromApp || el._birdyDaBgVid !== bgVid) {
+                if (bgFromApp) {
                     el.style.backgroundImage = 'url("' + bgDataUrl + '")';
-                    el._birdyDaBgVid = bgVid;
+                    el.setAttribute("data-birdy-da-bg-vid", bgVid);
                 }
                 if (showThumbIcon) attachThumbBadge(el);
             }
@@ -482,6 +446,6 @@
     }
 
     if (typeof setInterval === "function") {
-        setInterval(syncDomThumbnails, 2500);
+        setInterval(syncDomThumbnails, 1500);
     }
 })();
