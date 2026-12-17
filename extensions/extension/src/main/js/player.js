@@ -2509,6 +2509,12 @@
         return r <= 42 && g <= 42 && b <= 42;
     }
 
+    // Dialogs, pop-up menus and overlay panels keep their own (opaque) background: clearing it would show the page behind them.
+    var MODAL_SURFACE_SELECTOR =
+        "ytlr-overlay-panel, ytlr-overlay-two-column-renderer, ytlr-modal-overlay, ytlr-dialog, ytlr-dialog-renderer, " +
+        "ytlr-popup-container, ytlr-menu-renderer, ytlr-multi-page-menu-renderer, ytlr-engagement-panel-section-list-renderer, " +
+        "[role='dialog'], [aria-modal='true']";
+
     function clearYtOpaqueSurfaces() {
         if (typeof document === "undefined" || typeof window.getComputedStyle !== "function") return;
         if (isVideoPlaybackRoute()) return;
@@ -2546,16 +2552,15 @@
             }
             if (el.id && el.id.indexOf("birdy") === 0) continue;
             if (el.classList && el.classList.contains("birdy-yt-screen")) continue;
-            if (el.closest && el.closest(
-                ".birdy-yt-screen, ytlr-watch-default, ytlr-shorts-page, " +
-                "ytlr-sub-menu-renderer, ytlr-overlay-panel, ytlr-multi-page-menu-renderer, ytlr-dialog, ytlr-dialog-renderer"
-            )) continue;
+            if (el.closest && el.closest(".birdy-yt-screen, ytlr-watch-default, ytlr-shorts-page, " + MODAL_SURFACE_SELECTOR)) continue;
 
             if (!el.getBoundingClientRect) continue;
             var rect = el.getBoundingClientRect();
-            // Full-screen surfaces, and tall side columns (channel list / sub-menu panels).
+            // Full-screen surfaces, and tall side columns (channel list / sub-menu panels) that start in the left
+            // part of the screen: a tall panel further right (a list in a dialog) is not a side column.
             var isFullArea = rect.width >= vw * 0.55 && rect.height >= vh * 0.55;
-            var isSideColumn = rect.width >= vw * 0.12 && rect.height >= vh * 0.65;
+            var isSideColumn = rect.width >= vw * 0.12 && rect.height >= vh * 0.65 &&
+                rect.left <= vw * 0.30 && rect.right <= vw * 0.75;
             if (!isFullArea && !isSideColumn) continue;
 
             var cs = window.getComputedStyle(el);
@@ -2694,19 +2699,11 @@
             "ytlr-grid-renderer, ytlr-browse-response-renderer, ytlr-two-column-browse-results-renderer, " +
             "ytlr-feed-nudge-renderer, ytlr-guide-renderer, ytlr-guide-section-renderer, " +
             "ytlr-channel-list-sub-menu-renderer, ytlr-channel-list-sub-menu-renderer > div, ytlr-channel-list-sub-menu-renderer::before, " +
-            "[class*='channel-list'], [class*='channel-list'] > div, " +
+            "ytlr-sub-menu-renderer, ytlr-sub-menu-renderer > div, " +
+            "ytlr-browse-page [class*='channel-list'], ytlr-browse-page [class*='channel-list'] > div, " +
+            "ytlr-browse-page [class*='sub-menu'], " +
             "ytlr-search-page, ytlr-search-container, ytlr-page-manager {" +
             "  background-color: transparent !important;" +
-            "  background-image: none !important;" +
-            "}" +
-            "html body .birdy-yt-screen .birdy-yt-sidebar {" +
-            "  background: transparent !important;" +
-            "}" +
-            "ytlr-sub-menu-renderer, ytlr-sub-menu-renderer [class*='background'], " +
-            "ytlr-overlay-panel, ytlr-overlay-panel [class*='background'], " +
-            "ytlr-multi-page-menu-renderer, ytlr-multi-page-menu-renderer [class*='background'], " +
-            "ytlr-dialog, ytlr-dialog-renderer {" +
-            "  background-color: rgba(12, 14, 22, 0.95) !important;" +
             "  background-image: none !important;" +
             "}";
 

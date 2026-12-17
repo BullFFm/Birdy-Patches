@@ -1,10 +1,15 @@
-// Hide YouTube Channel Memberships (sponsorships): "Join" buttons in channel headers and player,
-// Membership tabs, Members-only shelves, Members-only video/Shorts cards, and sponsorship pop-ups.
-// Matched by renderer / command names and badge styles (language independent) with localized fallbacks.
+// Hide Members-only content: videos and Shorts marked "Members only", the shelves that hold them, the
+// "Join" buttons and the Membership tab of channels. Matching is done by renderer / command names and
+// badge style values (language independent) first, with a few localized labels as a fallback:
+// - list items that are a membership renderer, view model or command (sponsorshipsOfferButtonRenderer,
+//   sponsorButtonRenderer, sponsorshipsEndpoint, ...), actions that open one in a popup, buttons and menu items
+//   that carry one, Membership tabs, Members-only shelves and video cards carrying a Members-only badge;
+// - the same renderers / commands when they are plain fields of an object (key rule, like premium.js).
 (function () {
     if (!window.youtv) return;
 
     var hasOwn = Object.prototype.hasOwnProperty;
+    var isArray = Array.isArray;
 
     function toSet(list) {
         var set = Object.create(null);
@@ -12,107 +17,62 @@
         return set;
     }
 
-    // Renderer prefixes for sponsorship UI blocks, buttons, offers, and badges.
-    var PREFIXES = [
-        "sponsorships",
-        "sponsorButton",
-        "membership",
-        "membersOnly",
-        "ypcGetOffers",
-        "ypcOffer"
-    ];
+    // Renderer, view model and command names: <prefix>...<suffix>. All member names (these and the fields
+    // below) start with "s" or "m".
+    var PREFIXES = ["sponsorships", "sponsorButton", "membership", "membersOnly"];
     var MEMBER_RENDERER = new RegExp("^(" + PREFIXES.join("|") + ")\\w*(Renderer|ViewModel|Endpoint|Command)$");
+    // Fields that are a membership button or command on their own.
+    var MEMBER_KEYS = toSet(["sponsorButton", "sponsorshipsEndpoint", "showSponsorshipsEngagementsPanelCommand"]);
 
-    // Standalone keys that directly represent a membership action or button.
-    var MEMBER_KEYS = toSet([
-        "sponsorButton",
-        "sponsorshipsEndpoint",
-        "showSponsorshipsEngagementsPanelCommand",
-        "ypcGetOffersEndpoint"
-    ]);
-
-    // Strict identifiers and badges for video cards and shelves (safe from generic words like "Join").
-    var MEMBERS_BADGE_STRINGS = toSet([
+    // Badge style value (language independent) and localized labels of Members-only videos and shelves.
+    var MEMBERS_STRINGS = toSet([
         "BADGE_STYLE_TYPE_MEMBERS_ONLY",
-        "sponsorships-engagement-panel",
         "Members only", "Members-only", "Members only videos", "Members-only videos", "Members-only content",
-        "Только для спонсоров",
-        "Solo para miembros",
-        "Réservé aux membres",
-        "Nur für Mitglieder",
-        "Somente para membros",
-        "للأعضاء فقط"
+        "Только для спонсоров", "Тільки для спонсорів",
+        "Solo para miembros", "Réservé aux membres", "Nur für Mitglieder", "Somente para membros", "للأعضاء فقط"
     ]);
-
-    // Localized labels used strictly for buttons and channel tabs.
-    var BUTTON_AND_TAB_STRINGS = toSet([
-        "sponsorships-engagement-panel",
-        "Join", "Membership", "Memberships",
-        "Стать спонсором", "Спонсорство",
-        "Unirse", "Membresía",
-        "Rejoindre",
-        "Mitglied werden", "Mitgliedschaft",
-        "Seja membro",
-        "الانتساب"
+    // Titles of the Membership tab on a channel page.
+    var TAB_STRINGS = toSet([
+        "Membership", "Memberships", "Спонсорство", "Спонсорство на каналі", "Membresía", "Mitgliedschaft"
     ]);
-
+    // Longest label above: longer strings (titles, descriptions, links) are skipped without a lookup.
     var MAX_STRING_LENGTH = 36;
 
-    // Fast pre-check markers for raw JSON text before traversing objects.
-    var MARKERS = [
-        "MEMBERS_ONLY", "ponsorship", "ponsorButton", "ypcGetOffers", "ypcOffer",
-        "embers", "embres", "iembros", "embros", "itglied",
-        "понсор", "Стать спонсором", "أعضاء", "الانتساب"
-    ];
+    // Every rule above contains one of these. One regular expression scans the raw response text once, several
+    // times faster than one indexOf per marker (youtv.mentions accepts it in place of a list of strings).
+    var MARKERS = /MEMBERS_ONLY|ponsor(?:ship|Button)|embers|embres|iembros|embros|itglied|понсор|أعضاء/;
 
-    // Containers for individual videos and Shorts.
-    var VIDEO_CARD_KEYS = toSet([
-        "tileRenderer",
-        "gridVideoRenderer",
-        "compactVideoRenderer",
-        "videoRenderer",
-        "richItemRenderer",
-        "playlistVideoRenderer",
-        "reelItemRenderer",
-        "shortsLockupViewModel"
-    ]);
+    // What an item of a list is, by its first known field.
+    var KIND_BUTTON = 1, KIND_TAB = 2, KIND_SHELF = 3, KIND_CARD = 4, KIND_POPUP = 5;
+    var ITEM_KINDS = Object.create(null);
+    ["buttonRenderer", "buttonViewModel", "actionButtonRenderer", "menuServiceItemRenderer", "menuNavigationItemRenderer"]
+        .forEach(function (key) { ITEM_KINDS[key] = KIND_BUTTON; });
+    ITEM_KINDS.tabRenderer = KIND_TAB;
+    ITEM_KINDS.openPopupAction = KIND_POPUP;
+    ITEM_KINDS.shelfRenderer = ITEM_KINDS.richSectionRenderer = KIND_SHELF;
+    ["tileRenderer", "gridVideoRenderer", "compactVideoRenderer", "videoRenderer", "richItemRenderer",
+        "playlistVideoRenderer", "reelItemRenderer", "shortsLockupViewModel"]
+        .forEach(function (key) { ITEM_KINDS[key] = KIND_CARD; });
 
-    // Containers for buttons and menu items (including channel header action buttons).
-    var BUTTON_KEYS = toSet([
-        "buttonRenderer",
-        "buttonViewModel",
-        "actionButtonRenderer",
-        "menuServiceItemRenderer",
-        "menuNavigationItemRenderer"
-    ]);
+    // Branches of a card that never hold a badge or a label (commands and menus are the largest ones).
+    var SKIP_BRANCHES = toSet(["trackingParams", "thumbnail", "channelThumbnail", "navigationEndpoint", "onTap",
+        "onSelectCommand", "onLongPressCommand", "menu", "accessibility", "accessibilityData",
+        "inlinePlaybackEndpoint", "icon"]);
+    // Branches of a button or tab that never hold a Join command (its command is in onTap / endpoint fields).
+    var KEY_SKIP_BRANCHES = toSet(["trackingParams", "thumbnail", "channelThumbnail", "accessibility",
+        "accessibilityData", "icon"]);
 
-    // Branches that never hold badges or visible labels.
-    var SKIP_BRANCHES = toSet([
-        "trackingParams", "thumbnail", "channelThumbnail", "navigationEndpoint",
-        "onTap", "menu", "accessibility", "accessibilityData", "inlinePlaybackEndpoint", "icon"
-    ]);
-
-    // Branches inside buttons/tabs that never hold commands or labels.
-    var KEY_SKIP_BRANCHES = toSet([
-        "trackingParams", "thumbnail", "channelThumbnail", "accessibility", "accessibilityData", "icon"
-    ]);
-
-    // Bounded cache for key regex checks.
+    // Most response fields are not member names: the first letter rules them out. Repeated renderer
+    // names are cached, bounded so server-provided field names cannot accumulate indefinitely.
     var rendererMatches = Object.create(null);
     var rendererMatchCount = 0;
     function isMemberKey(key) {
+        var first = key.charCodeAt(0);
+        if (first !== 115 && first !== 109) return false;                        // "s" or "m"
         if (MEMBER_KEYS[key] === true) return true;
-        if (
-            key.indexOf("Renderer") === -1 &&
-            key.indexOf("ViewModel") === -1 &&
-            key.indexOf("Endpoint") === -1 &&
-            key.indexOf("Command") === -1
-        ) {
-            return false;
-        }
         var cached = rendererMatches[key];
         if (cached !== undefined) return cached;
-        if (rendererMatchCount >= 256) {
+        if (rendererMatchCount >= 512) {
             rendererMatches = Object.create(null);
             rendererMatchCount = 0;
         }
@@ -120,20 +80,12 @@
         return rendererMatches[key] = MEMBER_RENDERER.test(key);
     }
 
-    function memberKey(object) {
-        if (!object || typeof object !== "object" || Array.isArray(object)) return null;
-        for (var key in object) {
-            if (hasOwn.call(object, key) && isMemberKey(key)) return key;
-        }
-        return null;
-    }
-
-    // Search for exact string matches (badges, labels) in an object subtree.
+    // One of the strings in `set` anywhere in the tree (strings only, no JSON.stringify or RegExp).
     function hasString(node, set, depth) {
         if (!node || depth > 10) return false;
         if (typeof node === "string") return node.length <= MAX_STRING_LENGTH && set[node] === true;
         if (typeof node !== "object") return false;
-        if (Array.isArray(node)) {
+        if (isArray(node)) {
             for (var i = 0; i < node.length; i++) {
                 if (hasString(node[i], set, depth + 1)) return true;
             }
@@ -146,99 +98,69 @@
         return false;
     }
 
-    // Search for sponsorship keys, panel IDs, or localized button/tab labels (up to depth 6).
-    function hasMemberSignal(node, depth) {
-        if (!node || depth > 6) return false;
-        if (typeof node === "string") {
-            return node.length <= MAX_STRING_LENGTH && BUTTON_AND_TAB_STRINGS[node] === true;
-        }
-        if (typeof node !== "object") return false;
-        if (Array.isArray(node)) {
+    // A membership renderer or command anywhere in the tree (a few levels, for buttons and tabs).
+    function hasMemberKey(node, depth) {
+        if (!node || typeof node !== "object" || depth > 5) return false;
+        if (isArray(node)) {
             for (var i = 0; i < node.length; i++) {
-                if (hasMemberSignal(node[i], depth + 1)) return true;
+                if (hasMemberKey(node[i], depth + 1)) return true;
             }
             return false;
         }
         for (var key in node) {
             if (!hasOwn.call(node, key)) continue;
             if (isMemberKey(key)) return true;
-            if (!KEY_SKIP_BRANCHES[key] && hasMemberSignal(node[key], depth + 1)) return true;
+            if (!KEY_SKIP_BRANCHES[key] && hasMemberKey(node[key], depth + 1)) return true;
         }
         return false;
     }
 
-    // Check if an item has any navigation/action endpoint (to avoid hiding unrelated "Join" buttons).
-    function hasAnyEndpoint(node, depth) {
-        if (!node || typeof node !== "object" || depth > 4) return false;
-        if (Array.isArray(node)) {
-            for (var i = 0; i < node.length; i++) {
-                if (hasAnyEndpoint(node[i], depth + 1)) return true;
-            }
-            return false;
-        }
-        for (var key in node) {
-            if (!hasOwn.call(node, key)) continue;
-            if (key === "navigationEndpoint" || key === "serviceEndpoint" || key === "onTap" || key === "command") {
-                return true;
-            }
-            if (!KEY_SKIP_BRANCHES[key] && hasAnyEndpoint(node[key], depth + 1)) return true;
+    // A membership renderer or command among the fields of an object (a popup is shown from this field).
+    function hasOwnMemberKey(object) {
+        if (!object || typeof object !== "object" || isArray(object)) return false;
+        for (var key in object) {
+            if (hasOwn.call(object, key) && isMemberKey(key)) return true;
         }
         return false;
     }
 
     function isMembersOnly(item) {
-        if (!item || typeof item !== "object" || Array.isArray(item)) return false;
-
-        // 1. Direct membership renderer/command or popup opening one
-        if (memberKey(item)) return true;
-        var popup = item.openPopupAction && item.openPopupAction.popup;
-        if (memberKey(popup)) return true;
-
+        if (!item || typeof item !== "object" || isArray(item)) return false;
+        var kind = 0, kindKey = "";
         for (var key in item) {
             if (!hasOwn.call(item, key)) continue;
-
-            // 2. "Join" / "Стать спонсором" buttons in channel header, player, and menus
-            if (BUTTON_KEYS[key]) {
-                var btn = item[key];
-                if (!btn || typeof btn !== "object") return false;
-                // First check for explicit membership keys; fallback to text only if button is an action button
-                return hasMemberSignal(btn, 0);
-            }
-
-            // 3. "Membership" / "Спонсорство" tab on channel pages
-            if (key === "tabRenderer") {
-                var tab = item.tabRenderer;
-                return !!tab && typeof tab === "object" && hasMemberSignal(tab, 0);
-            }
-
-            // 4. Dedicated "Members-only" shelves/sections on channel homepages
-            if (key === "shelfRenderer" || key === "richSectionRenderer") {
-                var shelf = item[key];
-                return !!shelf && typeof shelf === "object" &&
-                    hasString(shelf.header || shelf.headerRenderer || shelf.title, MEMBERS_BADGE_STRINGS, 0);
-            }
-
-            // 5. Individual Members-only videos and Shorts in feeds/search
-            if (VIDEO_CARD_KEYS[key]) {
-                return hasString(item[key], MEMBERS_BADGE_STRINGS, 0);
-            }
+            // A membership renderer or command as the list item itself.
+            if (isMemberKey(key)) return true;
+            if (!kind && ITEM_KINDS[key]) { kind = ITEM_KINDS[key]; kindKey = key; }
         }
-
-        return false;
+        if (!kind) return false;
+        var value = item[kindKey];
+        if (!value || typeof value !== "object") return false;
+        switch (kind) {
+            case KIND_BUTTON:   // Join buttons and menu entries.
+                return hasMemberKey(value, 0);
+            case KIND_POPUP:    // An action that opens a membership popup (removing only the popup would leave it empty).
+                return hasOwnMemberKey(value.popup);
+            case KIND_TAB:      // The Membership tab of a channel.
+                return hasString(value.title, TAB_STRINGS, 0) || hasMemberKey(value.endpoint, 0);
+            case KIND_SHELF:    // A shelf of Members-only videos.
+                return hasString(value.header || value.headerRenderer || value.title, MEMBERS_STRINGS, 0);
+            default:            // A single Members-only video or Short.
+                return hasString(value, MEMBERS_STRINGS, 0);
+        }
     }
 
     youtv.feature({
         id: "members-only",
         nameKey: "feature.members-only.name",
         summaryKey: "feature.members-only.summary",
+        // Off by default: it hides content the user may want (their own memberships), so it is opt-in.
         defaultEnabled: false,
         treeFilter: {
             markers: MARKERS,
             item: isMembersOnly,
             key: isMemberKey,
-            report: function (removed) {
-                youtv.report("members-only: removed " + removed + " members-only item(s)");
-            }
+            report: function (removed) { youtv.report("members-only: removed " + removed + " members-only item(s)"); }
         }
     });
 })();

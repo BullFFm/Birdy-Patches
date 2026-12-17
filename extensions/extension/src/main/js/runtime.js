@@ -535,8 +535,11 @@
         request: request,
         translate: translate,
         // true if the response text contains any of the markers (or the text is unknown).
+        // `markers` is a list of strings, or one RegExp (without the g flag): a single pass over
+        // a long text is several times faster than one indexOf per marker when there are many.
         mentions: function (text, markers) {
             if (!text) return true;
+            if (typeof markers.test === "function") return markers.test(text);
             for (var i = 0; i < markers.length; i++) {
                 if (text.indexOf(markers[i]) !== -1) return true;
             }
