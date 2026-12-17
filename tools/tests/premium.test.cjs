@@ -18,7 +18,7 @@ const old=loadRef('v1.7.0-dev.9', file);
 const current=fs.readFileSync(file,'utf8');
 function filter(source){
     let feature; const reports=[];
-    const p=vm.createContext({youtv:{feature:f=>feature=f,mentions:(text,markers)=>markers.some(m=>text.includes(m)),report:m=>reports.push(m)}});
+    const p=vm.createContext({youtv:{feature:f=>feature=f,mentions:(text,markers)=>markers.test?markers.test(text):markers.some(m=>text.includes(m)),report:m=>reports.push(m)}});
     vm.runInContext('window=this;',p);vm.runInContext(fs.readFileSync('extensions/extension/src/main/js/response-tree.js','utf8'),p);vm.runInContext(source,p);
     return function(data,text=JSON.stringify(data)){if(feature.onResponse) feature.onResponse(data,null,text);
         else if(p.youtv.mentions(text,feature.treeFilter.markers)) {
@@ -66,4 +66,19 @@ test('premium filter does not modify responses without promotion markers or repl
     const keep={id:1};const input={items:[{mealbarPromoRenderer:{}},keep]};
     optimized(input);assert.equal(input.items[0],keep);
     const untouched={items:[{mealbarPromoRenderer:{}}]};optimized(untouched,'{}');assert.equal(untouched.items.length,1);
+});
+
+test('premium text markers (one regular expression) cover every renderer name the rule can match',()=>{
+    let feature;
+    const p=vm.createContext({youtv:{feature:f=>feature=f,report(){}}});
+    vm.runInContext('window=this;',p);vm.runInContext(current,p);
+    const rule=feature.treeFilter;
+    const prefixes=["mealbarPromo","bannerPromo","statementBanner","primetimePromo","premiumUpsell","upsellDialog","tvUpsellDialog","upsellPromo","ypcPromo","promoHeader"];
+    const names=['backgroundPromoRenderer','UpsellRenderer','fooUpsellBarRenderer','tvfooUpsell_2Renderer'];
+    for(const prefix of prefixes) names.push(prefix+'Renderer',prefix+'Xyz9Renderer');
+    for(const name of names){
+        assert.ok(rule.markers.test(name),'no marker covers '+name);
+        if(name!=='backgroundPromoRenderer') assert.equal(rule.key(name),true,name+' is a promo key');
+    }
+    for(const name of ['tileRenderer','promotedVideoRenderer','shortRenderer','upsel','Renderer','xRenderer','mealbarPromoRenderers']) assert.equal(rule.key(name),false,name);
 });

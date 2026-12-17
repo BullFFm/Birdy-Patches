@@ -11,7 +11,7 @@ function sandbox(treeSource, names) {
     const features = []; const reports = [];
     const p = vm.createContext({ youtv: {
         feature: f => { features.push(f); return { enabled: () => true }; },
-        mentions: (t, m) => !t || m.some(x => t.includes(x)),
+        mentions: (t, m) => !t || (m.test ? m.test(t) : m.some(x => t.includes(x))),
         report: m => reports.push(m) } });
     vm.runInContext('window=this;', p);
     vm.runInContext(treeSource, p);
@@ -109,11 +109,12 @@ test('members-only removes membership renderers and commands that are plain obje
     assert.equal(out.removed[0], 5);
 });
 test('members-only matches every localized label and the markers cover every rule', () => {
-    const strings = literal('MEMBERS_STRINGS'), tabs = literal('TAB_STRINGS'), markers = literal('MARKERS');
+    const strings = literal('MEMBERS_STRINGS'), tabs = literal('TAB_STRINGS');
+    const markers = eval(membersSource.match(/var MARKERS = (\/.*\/);/)[1]);
     const keys = literal('MEMBER_KEYS'), prefixes = literal('PREFIXES');
     const samples = strings.concat(tabs, keys, prefixes.map(p => p + 'Thing' + 'Renderer'));
     for (const sample of samples) {
-        assert.ok(markers.some(m => sample.includes(m)), 'no marker covers ' + sample);
+        assert.ok(markers.test(sample), 'no marker covers ' + sample);
     }
     for (const str of strings) {
         const out = run(members(), { contents: { items: [{ videoRenderer: { videoId: 'x', badges: [str] } }, { videoRenderer: { videoId: 'ok' } }] } });
@@ -140,4 +141,48 @@ test('members-only keeps ordinary content: similar words, other buttons and resp
     const out = run(members(), structuredClone(similar));
     assert.equal(out.removed[0], 0);
     assert.deepEqual(out.data, similar);
+});
+
+test('runtime mentions() accepts a list of strings or one regular expression', () => {
+    const noop = () => {};
+    const p = vm.createContext({ window: null, location: { hostname: 'www.youtube.com', href: '' }, document: { title: '' },
+        localStorage: { getItem: () => null, setItem: noop, removeItem: noop }, Storage: function () {},
+        setTimeout: noop, clearTimeout: noop,
+        farotvI18n: { t: k => k, locale: 'en', onChange: noop } });
+    p.window = p; p.Storage.prototype = { setItem: noop, removeItem: noop, clear: noop };
+    vm.runInContext(read(root + 'runtime.js'), p);
+    const mentions = p.youtv.mentions;
+    assert.equal(mentions('abc sponsorshipsEndpoint', ['x', 'sponsorships']), true);
+    assert.equal(mentions('abc', ['x', 'y']), false);
+    assert.equal(mentions('abc Members', /embers|zzz/), true);
+    assert.equal(mentions('abc', /embers|zzz/), false);
+    assert.equal(mentions('', /embers/), true);          // unknown text: do not skip
+    assert.equal(mentions(undefined, ['x']), true);
+});
+
+test('members-only removes membership popups with the action that opens them, and view model / command names', () => {
+    const input = { actions: [{ openPopupAction: { popup: { sponsorshipsOfferRenderer: { id: 1 } } } },
+        { openPopupAction: { popup: { confirmDialogRenderer: { id: 2 } } } }],
+        contents: { items: [
+            { openPopupAction: { popup: { membershipPerksViewModel: {} } } },
+            { sponsorshipsOfferViewModel: {} }, { sponsorshipsPurchaseCommand: {} }, { membersOnlyBadgeEndpoint: {} },
+            { actionButtonRenderer: { text: { simpleText: 'Join' }, command: { sponsorshipsEndpoint: {} } } },
+            { actionButtonRenderer: { text: { simpleText: 'Share' }, command: { shareEndpoint: {} } } },
+            { membershipNote: {} }, { sponsorBlockRenderer: {} }, tile(1)],
+            promo: { sponsorshipsPromoViewModel: {}, membershipUpsellCommand: {}, keep: 1 } } };
+    const out = run(members(), structuredClone(input));
+    assert.deepEqual(out.data.actions, [{ openPopupAction: { popup: { confirmDialogRenderer: { id: 2 } } } }]);
+    assert.deepEqual(out.data.contents.items.map(i => Object.keys(i)[0]),
+        ['actionButtonRenderer', 'membershipNote', 'sponsorBlockRenderer', 'tileRenderer']);
+    assert.equal(out.data.contents.items[0].actionButtonRenderer.text.simpleText, 'Share');
+    assert.deepEqual(out.data.contents.promo, { keep: 1 });
+    assert.equal(out.removed[0], 8);   // 6 list items + 2 fields of an object
+});
+test('members-only removes a Join button inside a tab but never the tab itself', () => {
+    const input = { contents: { items: [{ tabRenderer: { title: 'Home', content: { sectionListRenderer: { contents: [
+        { buttonRenderer: { command: { sponsorshipsEndpoint: {} } } }, tile(1)] } } } },
+        { tabRenderer: { title: 'Membership' } }] } };
+    const out = run(members(), structuredClone(input));
+    assert.deepEqual(out.data.contents.items.map(i => i.tabRenderer.title), ['Home']);
+    assert.deepEqual(out.data.contents.items[0].tabRenderer.content.sectionListRenderer.contents.map(label), ['v1']);
 });

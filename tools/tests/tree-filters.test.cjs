@@ -11,7 +11,7 @@ function loadRef(ref, targetFile) {
     }
 }
 function engine(old){
-    const defs=[];const p=vm.createContext({youtv:{feature:f=>defs.push(f),report(){},mentions:(t,m)=>!t||m.some(k=>t.includes(k))}});
+    const defs=[];const p=vm.createContext({youtv:{feature:f=>defs.push(f),report(){},mentions:(t,m)=>!t||(m.test?m.test(t):m.some(k=>t.includes(k)))}});
     vm.runInContext('window=this;',p);
     if(!old)vm.runInContext(fs.readFileSync(root+'response-tree.js','utf8'),p);
     for(const name of names)vm.runInContext(old?loadRef('v1.7.0-dev.10',root+name+'.js'):fs.readFileSync(root+name+'.js','utf8'),p);

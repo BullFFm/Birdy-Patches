@@ -11,7 +11,7 @@ function engine(scriptsDir, everywhereEnabled) {
     const defs = [];
     const youtv = {
         feature: f => { defs.push(f); return f; }, report() {}, rawParse: JSON.parse,
-        mentions: (t, m) => !t || m.some(k => t.includes(k))
+        mentions: (t, m) => !t || (m.test ? m.test(t) : m.some(k => t.includes(k)))
     };
     const sandbox = vm.createContext({
         youtv, localStorage: { getItem: k => (k.endsWith('SHORTS_EVERYWHERE') && everywhereEnabled) ? '{"data":true}' : null }
@@ -227,5 +227,5 @@ test('premium: empty-state backgroundPromo stays, Premium upsell variants go', (
     assert.equal(rule.item({ mealbarPromoRenderer: {} }), true);
     assert.equal(rule.item({ openPopupAction: { popup: { upsellDialogRenderer: {} } } }), true);
     assert.equal(rule.key('backgroundPromoRenderer'), false);
-    assert.ok(rule.markers.indexOf('backgroundPromo') !== -1, 'text pre-check still looks for it');
+    assert.ok(rule.markers.test('xbackgroundPromoRenderer'), 'text pre-check still looks for it');
 });
