@@ -27,6 +27,10 @@
     var lastAttemptAt = 0;
 
     var HEADING_RE = /who'?s\s+watching|qui[eé]n\s+est[aá]\s+viendo|qui\s+regarde|من\s+يشاهد|choose\s+an?\s+account|select\s+an?\s+account/i;
+    var PICKER_HASH_RE = /who_is_watching|FEwho_is_watching|account_selector|profile_picker/i;
+    var MAIN_HASH_RE = /^#\/(watch|shorts|search|settings)/i;
+    var NOT_ACCOUNT_RE = /add\s+account|signed\s+out|guest|إضافة\s+حساب|añadir\s+cuenta|ajouter\s+un\s+compte/i;
+    var ENTER_KEYS = { 13: true, 23: true, 66: true };
     var IGNORE_TILE_RE = /^(add\s+account|use\s+signed\s+out|sign\s+in|guest|kids|youtube\s+kids|remove|delete|settings|manage|añadir\s+cuenta|usar\s+sin\s+cuenta|invitado|ajouter\s+un\s+compte|utiliser\s+sans\s+compte|إضافة\s+حساب|الاستخدام\s+بدون\s+تسجيل|ضيف)$/i;
 
     function getSavedAccount() {
@@ -46,32 +50,33 @@
         } catch (e) {}
     }
 
+    function currentHash() {
+        return (typeof location !== "undefined" && location.hash) ? location.hash : "";
+    }
+
+    // Live collections by tag name are cached by the browser: asking whether a tag is on the page costs next to
+    // nothing, while querySelector walks the whole document when it finds nothing. The Enter-key and click
+    // listeners below ask this on every press for the whole session.
+    var PICKER_TAGS = ["ytlr-who-is-watching", "ytlr-account-selector", "ytlr-account-picker"];
+    var APP_TAGS = ["ytlr-guide", "ytlr-browse-section-list-renderer"];
+    function anyTag(tags) {
+        for (var i = 0; i < tags.length; i++) {
+            if (document.getElementsByTagName(tags[i]).length > 0) return true;
+        }
+        return false;
+    }
+
     function isWhoIsWatchingScreen() {
         if (typeof document === "undefined") return false;
-        var hash = (typeof location !== "undefined" && location.hash) ? location.hash : "";
-        if (/who_is_watching|FEwho_is_watching|account_selector|profile_picker/i.test(hash)) {
-            return true;
-        }
-        if (document.querySelector("ytlr-who-is-watching, ytlr-account-selector, ytlr-account-picker, [idomkey*='who-is-watching'], [idomkey*='account-selector']")) {
-            return true;
-        }
+        if (PICKER_HASH_RE.test(currentHash())) return true;
+        if (anyTag(PICKER_TAGS)) return true;
+        if (document.querySelector("[idomkey*='who-is-watching'], [idomkey*='account-selector']")) return true;
         var headings = document.querySelectorAll("h1, h2, yt-formatted-string, ytlr-formatted-string, [idomkey='title'], [idomkey='header']");
         for (var i = 0; i < headings.length; i++) {
             var txt = (headings[i].textContent || "").trim();
             if (txt && txt.length < 60 && HEADING_RE.test(txt)) {
                 var r = headings[i].getBoundingClientRect ? headings[i].getBoundingClientRect() : null;
                 if (!r || (r.width > 0 && r.height > 0)) return true;
-            }
-        }
-        return false;
-    }
-
-    function isMainAppLoaded() {
-        var hash = (typeof location !== "undefined" && location.hash) ? location.hash : "";
-        if (/^#\/(watch|shorts|search|settings)/i.test(hash)) return true;
-        if (typeof document !== "undefined") {
-            if (document.querySelector("ytlr-guide, ytlr-browse-section-list-renderer, #movie_player")) {
-                if (!isWhoIsWatchingScreen()) return true;
             }
         }
         return false;
@@ -104,8 +109,7 @@
             if (r && (r.width < 60 || r.height < 60)) continue;
             var label = extractTileLabel(el);
             if (!label || label.length > 80) continue;
-            if (IGNORE_TILE_RE.test(label) || HEADING_RE.test(label)) continue;
-            if (/add\s+account|signed\s+out|guest|إضافة\s+حساب|añadir\s+cuenta|ajouter\s+un\s+compte/i.test(label)) continue;
+            if (IGNORE_TILE_RE.test(label) || HEADING_RE.test(label) || NOT_ACCOUNT_RE.test(label)) continue;
             out.push({ el: el, label: label });
         }
         return out;
@@ -119,10 +123,9 @@
             if (typeof el.click === "function") el.click();
         } catch (e) {}
         try {
-            var kd = new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true });
-            var ku = new KeyboardEvent("keyup", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true });
-            el.dispatchEvent(kd);
-            el.dispatchEvent(ku);
+            ["keydown", "keyup"].forEach(function (type) {
+                el.dispatchEvent(new KeyboardEvent(type, { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+            });
         } catch (e) {}
     }
 
@@ -133,11 +136,19 @@
             markStartupDone();
             return;
         }
-        if (isMainAppLoaded()) {
+        if (typeof document === "undefined") return;
+        // The app is up when a watch / Shorts / search / settings page is open, or its guide or a browse list is
+        // on screen without the account picker. The picker is asked once (it is the dearest check).
+        if (MAIN_HASH_RE.test(currentHash())) {
             markStartupDone();
             return;
         }
-        if (!isWhoIsWatchingScreen()) return;
+        var picker = isWhoIsWatchingScreen();
+        if (!picker && (anyTag(APP_TAGS) || document.getElementById("movie_player"))) {
+            markStartupDone();
+            return;
+        }
+        if (!picker) return;
         if (attempts >= MAX_ATTEMPTS) {
             markStartupDone();
             return;
@@ -187,8 +198,7 @@
     // Track manual account picks whenever the user intentionally switches accounts later
     if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
         document.addEventListener("keydown", function (e) {
-            var code = e.keyCode || e.which;
-            if (code !== 13 && code !== 23 && code !== 66) return;
+            if (ENTER_KEYS[e.keyCode || e.which] !== true) return;
             if (!isWhoIsWatchingScreen()) return;
             var active = document.activeElement;
             var foc = document.querySelector(".focused, [focused]");
