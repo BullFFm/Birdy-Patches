@@ -24,6 +24,35 @@
         "productCarouselRenderer", "merchandiseShelfRenderer", "sponsoredProductRenderer",
         "adLayoutLoggingData", "adSlotLoggingData"];
 
+    // Selectors of the QR / companion / pause / shopping ad overlays; built once, applied on enable.
+    var QR_AD_CSS = (
+        "ytlr-ad-overlay-renderer, ytlr-ad-player-overlay-renderer, ytlr-companion-ad-renderer, " +
+        "ytlr-action-companion-ad-renderer, ytlr-pause-ad-renderer, ytlr-qr-code-ad-renderer, " +
+        "ytlr-qr-code-banner-renderer, ytlr-shorts-qr-code-renderer, ytlr-reel-qr-code-renderer, " +
+        "ytlr-shorts-ad-overlay-renderer, ytlr-reel-ad-overlay-renderer, " +
+        "ytlr-invideo-overlay-ad-renderer, ytlr-shopping-overlay-renderer, ytlr-product-overlay-renderer, " +
+        "ytlr-shopping-timely-shelf-renderer, ytlr-product-list-renderer, ytlr-merchandise-shelf-renderer, " +
+        "[class*='qr-code-ad'], [class*='ad-qr'], [class*='pause-ad'], [class*='shopping-qr'], [class*='product-qr'], " +
+        "[class*='timely-shelf'], [idomkey*='qr-ad'], [idomkey*='ad-qr'], [idomkey*='pause-ad'], " +
+        "ytlr-watch-default [class*='qr-code'], ytlr-watch-default [class*='qrcode'], " +
+        "ytlr-player-overlay [class*='qr-code'], ytlr-player-overlay [class*='qrcode'], " +
+        "ytlr-watch-default ytlr-qr-code-renderer, ytlr-player-overlay ytlr-qr-code-renderer, " +
+        "ytlr-shorts-page [class*='qr-code'], ytlr-shorts-page [class*='qrcode'], ytlr-shorts-page [idomkey*='qr'], " +
+        "ytlr-shorts-page ytlr-qr-code-renderer, " +
+        "ytlr-reel-player-overlay-renderer [class*='qr-code'], ytlr-reel-player-overlay-renderer [class*='qrcode'], " +
+        "ytlr-reel-player-overlay-renderer [idomkey*='qr'], ytlr-reel-player-overlay-renderer ytlr-qr-code-renderer, " +
+        "ytlr-shorts-player-overlay-renderer [class*='qr-code'], ytlr-shorts-player-overlay-renderer [class*='qrcode'], " +
+        "ytlr-shorts-player-overlay-renderer [idomkey*='qr'], ytlr-shorts-player-overlay-renderer ytlr-qr-code-renderer, " +
+        "ytlr-reel-video-renderer [class*='qr-code'], ytlr-reel-video-renderer [class*='qrcode'], " +
+        "ytlr-reel-video-renderer ytlr-qr-code-renderer, " +
+        "ytlr-shorts-player [class*='qr-code'], ytlr-shorts-player [class*='qrcode'], " +
+        "ytlr-shorts-player ytlr-qr-code-renderer, " +
+        "[class*='reel-player'] [class*='qr-code'], [class*='reel-player'] [class*='qrcode'], " +
+        "[class*='reel-player'] ytlr-qr-code-renderer, " +
+        "[class*='shorts-player'] [class*='qr-code'], [class*='shorts-player'] [class*='qrcode'], " +
+        "[class*='shorts-player'] ytlr-qr-code-renderer { display: none !important; }"
+    );
+
     var qrAdStyleEl = null;
     var lastQrAdCssState = null;
     // The page's CSP blocks <style> elements (branding.js, player.js and the other features use a
@@ -54,33 +83,7 @@
                     root.appendChild(qrAdStyleEl);
                 }
             }
-            var qrAdCssText = enabled ? (
-                "ytlr-ad-overlay-renderer, ytlr-ad-player-overlay-renderer, ytlr-companion-ad-renderer, " +
-                "ytlr-action-companion-ad-renderer, ytlr-pause-ad-renderer, ytlr-qr-code-ad-renderer, " +
-                "ytlr-qr-code-banner-renderer, ytlr-shorts-qr-code-renderer, ytlr-reel-qr-code-renderer, " +
-                "ytlr-shorts-ad-overlay-renderer, ytlr-reel-ad-overlay-renderer, " +
-                "ytlr-invideo-overlay-ad-renderer, ytlr-shopping-overlay-renderer, ytlr-product-overlay-renderer, " +
-                "ytlr-shopping-timely-shelf-renderer, ytlr-product-list-renderer, ytlr-merchandise-shelf-renderer, " +
-                "[class*='qr-code-ad'], [class*='ad-qr'], [class*='pause-ad'], [class*='shopping-qr'], [class*='product-qr'], " +
-                "[class*='timely-shelf'], [idomkey*='qr-ad'], [idomkey*='ad-qr'], [idomkey*='pause-ad'], " +
-                "ytlr-watch-default [class*='qr-code'], ytlr-watch-default [class*='qrcode'], " +
-                "ytlr-player-overlay [class*='qr-code'], ytlr-player-overlay [class*='qrcode'], " +
-                "ytlr-watch-default ytlr-qr-code-renderer, ytlr-player-overlay ytlr-qr-code-renderer, " +
-                "ytlr-shorts-page [class*='qr-code'], ytlr-shorts-page [class*='qrcode'], ytlr-shorts-page [idomkey*='qr'], " +
-                "ytlr-shorts-page ytlr-qr-code-renderer, " +
-                "ytlr-reel-player-overlay-renderer [class*='qr-code'], ytlr-reel-player-overlay-renderer [class*='qrcode'], " +
-                "ytlr-reel-player-overlay-renderer [idomkey*='qr'], ytlr-reel-player-overlay-renderer ytlr-qr-code-renderer, " +
-                "ytlr-shorts-player-overlay-renderer [class*='qr-code'], ytlr-shorts-player-overlay-renderer [class*='qrcode'], " +
-                "ytlr-shorts-player-overlay-renderer [idomkey*='qr'], ytlr-shorts-player-overlay-renderer ytlr-qr-code-renderer, " +
-                "ytlr-reel-video-renderer [class*='qr-code'], ytlr-reel-video-renderer [class*='qrcode'], " +
-                "ytlr-reel-video-renderer ytlr-qr-code-renderer, " +
-                "ytlr-shorts-player [class*='qr-code'], ytlr-shorts-player [class*='qrcode'], " +
-                "ytlr-shorts-player ytlr-qr-code-renderer, " +
-                "[class*='reel-player'] [class*='qr-code'], [class*='reel-player'] [class*='qrcode'], " +
-                "[class*='reel-player'] ytlr-qr-code-renderer, " +
-                "[class*='shorts-player'] [class*='qr-code'], [class*='shorts-player'] [class*='qrcode'], " +
-                "[class*='shorts-player'] ytlr-qr-code-renderer { display: none !important; }"
-            ) : "";
+            var qrAdCssText = enabled ? QR_AD_CSS : "";
             qrAdStyleEl.textContent = qrAdCssText;
             syncQrAdSheet(qrAdCssText);
             lastQrAdCssState = enabled;
@@ -105,6 +108,10 @@
     var hasOwn = Object.prototype.hasOwnProperty;
     var AD_ITEM_KEY_SET = Object.create(null);
     for (var k = 0; k < AD_ITEM_KEYS.length; k++) AD_ITEM_KEY_SET[AD_ITEM_KEYS[k]] = true;
+    // One pass over the response text instead of ~50 indexOf scans (about 7x faster on a response
+    // without ads). "isAd" and "adInfo" are checked by isAdItem too, but are not item keys, so
+    // without them a response that mentions only these was skipped by the text pre-check.
+    var AD_MARKERS = new RegExp(AD_ITEM_KEYS.concat(["isAd", "adInfo"]).join("|"));
 
     function isAdItem(item) {
         if (!item || typeof item !== "object" || Array.isArray(item)) return false;
@@ -129,9 +136,7 @@
             if (stripAds(response)) youtv.report("ads: removed ad schedule");
         },
         treeFilter: {
-            // "isAd" and "adInfo" are checked by isAdItem too, but are not item keys, so without them a response
-            // that mentions only these was skipped by the text pre-check.
-            markers: AD_ITEM_KEYS.concat(["isAd", "adInfo"]),
+            markers: AD_MARKERS,
             eligible: function (response) {
                 return !!(response.contents || response.onResponseReceivedActions || response.onResponseReceivedEndpoints ||
                     response.continuationContents || response.entries || response.replacementEntries || response.sequenceEntries ||
@@ -167,18 +172,43 @@
             return false;
         }
 
+        function dispatchArrowDown(target, type) {
+            var ev = new KeyboardEvent(type, { key: "ArrowDown", code: "ArrowDown", bubbles: true, cancelable: true });
+            try { Object.defineProperty(ev, "keyCode", { get: function () { return 40; } }); } catch (e) {}
+            try { Object.defineProperty(ev, "which", { get: function () { return 40; } }); } catch (e) {}
+            target.dispatchEvent(ev);
+        }
+
         function fireDownKey() {
             try {
                 var target = document.activeElement || document.body || window;
-                var ev = new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", bubbles: true, cancelable: true });
-                try { Object.defineProperty(ev, "keyCode", { get: function () { return 40; } }); } catch (e) {}
-                try { Object.defineProperty(ev, "which", { get: function () { return 40; } }); } catch (e) {}
-                target.dispatchEvent(ev);
-                var evUp = new KeyboardEvent("keyup", { key: "ArrowDown", code: "ArrowDown", bubbles: true, cancelable: true });
-                try { Object.defineProperty(evUp, "keyCode", { get: function () { return 40; } }); } catch (e) {}
-                try { Object.defineProperty(evUp, "which", { get: function () { return 40; } }); } catch (e) {}
-                target.dispatchEvent(evUp);
+                dispatchArrowDown(target, "keydown");
+                dispatchArrowDown(target, "keyup");
             } catch (e) {}
+        }
+
+        // Our own UI and catalog surfaces: never QR cards (shared by both scans).
+        var QR_SKIP_COMMON = "#birdy-yt-settings-screen, #birdy-browse-overlay, #birdy-speed-drawer, #birdy-clock-overlay, " +
+            "#birdy-quick-nav-bar, ytlr-pivot, ytlr-tile-renderer, ytlr-grid-renderer, ytlr-shelf-renderer, ytlr-guide-renderer";
+        var QR_SKIP_SHORTS = QR_SKIP_COMMON + ", ytlr-browse-page, ytlr-library-page";
+        var QR_SKIP_WATCH = QR_SKIP_COMMON + ", ytlr-video-owner-renderer, ytlr-transport-controls, ytlr-progress-bar, " +
+            "ytlr-storyboard-frame, ytlr-endscreen-renderer, ytlr-autonav-renderer, ytlr-search-page";
+
+        // Walks up from a matched element to the QR card wrapper (it includes the caption underneath)
+        // while the parent still fits the card size, then hides the wrapper for good.
+        function hideQrCard(el, maxCardW, maxCardH, maxRight, maxSteps) {
+            var card = el;
+            var parent = el.parentElement;
+            var steps = 0;
+            while (parent && parent !== document.body && steps < maxSteps) {
+                var pr = parent.getBoundingClientRect ? parent.getBoundingClientRect() : null;
+                if (!pr || pr.width > maxCardW || pr.height > maxCardH || pr.right > maxRight) break;
+                card = parent;
+                parent = parent.parentElement;
+                steps++;
+            }
+            card._birdyQrHidden = true;
+            card.style.setProperty("display", "none", "important");
         }
 
         function hideShortsLeftQrCards() {
@@ -205,23 +235,8 @@
                     var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
                     if (!r || r.width < 80 || r.height < 80 || r.right > maxLeftRight || r.left < -10) continue;
                     if (r.width > maxCardW || r.height > maxCardH) continue;
-                    if (el.closest && el.closest(
-                        "#birdy-yt-settings-screen, #birdy-browse-overlay, #birdy-speed-drawer, #birdy-clock-overlay, #birdy-quick-nav-bar, " +
-                        "ytlr-pivot, ytlr-tile-renderer, ytlr-grid-renderer, ytlr-shelf-renderer, ytlr-guide-renderer, ytlr-browse-page, ytlr-library-page"
-                    )) continue;
-                    // Walk up to the left-side QR card wrapper (includes the caption underneath)
-                    var card = el;
-                    var parent = el.parentElement;
-                    var steps = 0;
-                    while (parent && parent !== document.body && steps < 8) {
-                        var pr = parent.getBoundingClientRect ? parent.getBoundingClientRect() : null;
-                        if (!pr || pr.width > maxCardW || pr.height > maxCardH || pr.right > maxLeftRight + 30) break;
-                        card = parent;
-                        parent = parent.parentElement;
-                        steps++;
-                    }
-                    card._birdyQrHidden = true;
-                    card.style.setProperty("display", "none", "important");
+                    if (el.closest && el.closest(QR_SKIP_SHORTS)) continue;
+                    hideQrCard(el, maxCardW, maxCardH, maxLeftRight + 30, 8);
                 }
             } catch (e) {}
         }
@@ -247,12 +262,7 @@
                     if (!el || el._birdyQrHidden) continue;
                     var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
                     if (!r || r.width < 80 || r.height < 80 || r.width > maxCardW || r.height > maxCardH) continue;
-                    if (el.closest && el.closest(
-                        "#birdy-yt-settings-screen, #birdy-browse-overlay, #birdy-speed-drawer, #birdy-clock-overlay, #birdy-quick-nav-bar, " +
-                        "ytlr-pivot, ytlr-tile-renderer, ytlr-grid-renderer, ytlr-shelf-renderer, ytlr-video-owner-renderer, " +
-                        "ytlr-transport-controls, ytlr-progress-bar, ytlr-storyboard-frame, ytlr-endscreen-renderer, ytlr-autonav-renderer, " +
-                        "ytlr-search-page, ytlr-guide-renderer"
-                    )) continue;
+                    if (el.closest && el.closest(QR_SKIP_WATCH)) continue;
 
                     var tag = el.tagName ? String(el.tagName).toLowerCase() : "";
                     var cls = typeof el.className === "string" ? el.className : "";
@@ -276,18 +286,7 @@
                         if (!isWhiteBox && !(parentTxt.length <= 80 && QR_TEXT_RE.test(parentTxt))) continue;
                     }
 
-                    var card = el;
-                    var parent = el.parentElement;
-                    var steps = 0;
-                    while (parent && parent !== document.body && steps < 6) {
-                        var pr = parent.getBoundingClientRect ? parent.getBoundingClientRect() : null;
-                        if (!pr || pr.width > maxCardW || pr.height > maxCardH) break;
-                        card = parent;
-                        parent = parent.parentElement;
-                        steps++;
-                    }
-                    card._birdyQrHidden = true;
-                    card.style.setProperty("display", "none", "important");
+                    hideQrCard(el, maxCardW, maxCardH, Infinity, 6);
                 }
             } catch (e) {}
         }
@@ -324,7 +323,7 @@
                     hideWatchQrCards();
                 }
             }
-            if (Date.now() - lastSkipAt < 1200) return;
+            if (tickAt - lastSkipAt < 1200) return;
             if (!isShortNow) {
                 if (tickAt - lastIdleOverlayAt < IDLE_OVERLAY_POLL_MS) return;
                 lastIdleOverlayAt = tickAt;

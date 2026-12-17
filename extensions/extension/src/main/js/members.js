@@ -1,6 +1,6 @@
 // Hide Members-only content: videos and Shorts marked "Members only", the shelves that hold them, the
-// "Join" buttons and the Membership tab of channels. Matching is done by renderer / command names and
-// badge style values (language independent) first, with a few localized labels as a fallback:
+// "Join" buttons and the Membership tab of channels, plus the membership offers of paid content (ypc). Matching is done
+// by renderer / command names and badge style values (language independent) first, with a few localized labels as a fallback:
 // - list items that are a membership renderer, view model or command (sponsorshipsOfferButtonRenderer,
 //   sponsorButtonRenderer, sponsorshipsEndpoint, ...), actions that open one in a popup, buttons and menu items
 //   that carry one, Membership tabs, Members-only shelves and video cards carrying a Members-only badge;
@@ -17,9 +17,11 @@
         return set;
     }
 
-    // Renderer, view model and command names: <prefix>...<suffix>. All member names (these and the fields
-    // below) start with "s" or "m".
-    var PREFIXES = ["sponsorships", "sponsorButton", "membership", "membersOnly"];
+    // Renderer, view model and command names: <prefix>...<suffix>. ypc is YouTube
+    // Paid Content: only its membership names count (ypcMembershipOfferRenderer), never the rent / buy
+    // offers (ypcOfferModuleRenderer, ypcTrailerRenderer, ...). All member names (these and the fields
+    // below) start with "s", "m" or "y".
+    var PREFIXES = ["sponsorships", "sponsorButton", "membership", "membersOnly", "ypc\\w*?(?:Membership|Sponsorship)"];
     var MEMBER_RENDERER = new RegExp("^(" + PREFIXES.join("|") + ")\\w*(Renderer|ViewModel|Endpoint|Command)$");
     // Fields that are a membership button or command on their own.
     var MEMBER_KEYS = toSet(["sponsorButton", "sponsorshipsEndpoint", "showSponsorshipsEngagementsPanelCommand"]);
@@ -68,7 +70,7 @@
     var rendererMatchCount = 0;
     function isMemberKey(key) {
         var first = key.charCodeAt(0);
-        if (first !== 115 && first !== 109) return false;                        // "s" or "m"
+        if (first !== 115 && first !== 109 && first !== 121) return false;       // "s", "m" or "y"
         if (MEMBER_KEYS[key] === true) return true;
         var cached = rendererMatches[key];
         if (cached !== undefined) return cached;
