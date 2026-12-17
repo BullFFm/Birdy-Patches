@@ -37,12 +37,23 @@
     var TAB_STRINGS = toSet([
         "Membership", "Memberships", "Спонсорство", "Спонсорство на каналі", "Membresía", "Mitgliedschaft"
     ]);
+    // Labels of the Join button (whole label of a button, never part of a longer text). The button of a channel
+    // header does not always carry a membership name in its commands (it can be a generic offers command), the
+    // label is what every variant has.
+    var JOIN_LABELS = toSet([
+        "join", "become a member", "become a sponsor", "become member", "become sponsor",
+        "стать спонсором", "стать участником", "присоединиться", "стати спонсором", "стати учасником", "приєднатися",
+        "unirte", "unirse", "hacerse miembro", "devenir membre", "rejoindre", "mitglied werden", "beitreten",
+        "seja membro", "seja um membro", "junte-se", "انضمام", "انضم"
+    ]);
     // Longest label above: longer strings (titles, descriptions, links) are skipped without a lookup.
     var MAX_STRING_LENGTH = 36;
 
     // Every rule above contains one of these. One regular expression scans the raw response text once, several
     // times faster than one indexOf per marker (youtv.mentions accepts it in place of a list of strings).
-    var MARKERS = /MEMBERS_ONLY|ponsor(?:ship|Button)|embers|embres|iembros|embros|itglied|понсор|أعضاء/;
+    // The alternatives after the Arabic one cover the Join labels above; they end at the closing quote, so a
+    // longer text that merely contains "Join" does not make a response worth walking.
+    var MARKERS = /MEMBERS_ONLY|ponsor(?:ship|Button)|embers|embres|iembros|embros|itglied|понсор|أعضاء|Join"|Become (?:a )?(?:member|sponsor)"|Стать участником"|Присоединиться"|Стати учасником"|Приєднатися"|Unir(?:te|se)"|Devenir membre"|Rejoindre"|Beitreten"|Junte-se"|انضم(?:ام)?"/;
 
     // What an item of a list is, by its first known field.
     var KIND_BUTTON = 1, KIND_TAB = 2, KIND_SHELF = 3, KIND_CARD = 4, KIND_POPUP = 5;
@@ -80,6 +91,28 @@
         }
         rendererMatchCount++;
         return rendererMatches[key] = MEMBER_RENDERER.test(key);
+    }
+
+    // The text of a label: a plain string, { simpleText }, { content } or { runs: [{ text }, ...] }.
+    function labelText(x) {
+        if (typeof x === "string") return x;
+        if (!x || typeof x !== "object") return "";
+        if (typeof x.simpleText === "string") return x.simpleText;
+        if (typeof x.content === "string") return x.content;
+        var runs = x.runs;
+        if (!isArray(runs) || runs.length > 3) return "";
+        var text = "";
+        for (var i = 0; i < runs.length; i++) text += (runs[i] && typeof runs[i].text === "string") ? runs[i].text : "";
+        return text;
+    }
+    function isJoinLabel(x) {
+        var text = labelText(x);
+        return text.length >= 4 && text.length <= 24 && JOIN_LABELS[text.trim().toLowerCase()] === true;
+    }
+    // A button (renderer or view model) that is labelled "Join" / "Become a sponsor" / "Стать спонсором".
+    function hasJoinLabel(button) {
+        return isJoinLabel(button.text) || isJoinLabel(button.title) || isJoinLabel(button.titleFormatted) ||
+            isJoinLabel(button.label) || isJoinLabel(button.buttonText);
     }
 
     // One of the strings in `set` anywhere in the tree (strings only, no JSON.stringify or RegExp).
@@ -133,14 +166,17 @@
             if (!hasOwn.call(item, key)) continue;
             // A membership renderer or command as the list item itself.
             if (isMemberKey(key)) return true;
-            if (!kind && ITEM_KINDS[key]) { kind = ITEM_KINDS[key]; kindKey = key; }
+            if (!kind) {
+                if (ITEM_KINDS[key]) { kind = ITEM_KINDS[key]; kindKey = key; }
+                else if (key.indexOf("utton") !== -1) { kind = KIND_BUTTON; kindKey = key; }   // any other button renderer / view model
+            }
         }
         if (!kind) return false;
         var value = item[kindKey];
         if (!value || typeof value !== "object") return false;
         switch (kind) {
             case KIND_BUTTON:   // Join buttons and menu entries.
-                return hasMemberKey(value, 0);
+                return hasMemberKey(value, 0) || hasJoinLabel(value);
             case KIND_POPUP:    // An action that opens a membership popup (removing only the popup would leave it empty).
                 return hasOwnMemberKey(value.popup);
             case KIND_TAB:      // The Membership tab of a channel.

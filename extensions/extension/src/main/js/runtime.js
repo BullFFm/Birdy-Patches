@@ -53,19 +53,26 @@
     var registry = null;        // YouTube's known client settings ({ KEY: true })
     var defaults = null;        // YouTube's client setting defaults (Map)
 
-    // Cache decoding, not storage reads: native switches must take effect immediately.
+    // Decoding is cached, the storage is read on every call: native switches must take effect immediately.
+    // The one exception is a single hooked JSON.parse call (parseEpoch is its number, 0 outside of one): nothing
+    // can change a switch while it runs, and it asks for the same few switches several times (the tree filters
+    // check each feature again), so within it a switch is read once.
     var decodedSettings = Object.create(null);
+    var parseEpoch = 0, epochCounter = 0;
     function readSetting(setting) {
         try {
-            var raw = localStorage.getItem(STORAGE_PREFIX + setting.key);
             var cached = decodedSettings[setting.key];
-            if (!cached || cached.raw !== raw) {
-                var value;
-                try {
-                    var stored = raw === null ? null : parse(raw);
-                    if (stored && typeof stored.data === "boolean") value = stored.data;
-                } catch (e) {}
-                cached = decodedSettings[setting.key] = { raw: raw, value: value };
+            if (!parseEpoch || !cached || cached.epoch !== parseEpoch) {
+                var raw = localStorage.getItem(STORAGE_PREFIX + setting.key);
+                if (!cached || cached.raw !== raw) {
+                    var value;
+                    try {
+                        var stored = raw === null ? null : parse(raw);
+                        if (stored && typeof stored.data === "boolean") value = stored.data;
+                    } catch (e) {}
+                    cached = decodedSettings[setting.key] = { raw: raw, value: value, epoch: 0 };
+                }
+                cached.epoch = parseEpoch;
             }
             if (typeof cached.value === "boolean") return cached.value;
         } catch (e) {}
@@ -105,60 +112,19 @@
         return true;
     }
 
-    // ---- restart dialog -----------------------------------------------------------------------
-    // Switches marked restart: true open YouTube's own confirmation dialog. Its "Reiniciar" button
-    // stores the hidden client setting YOUTV_RESTART_REQUEST; the storage hook below sees that write
-    // and reloads youtube.com/tv, which fetches the menu (guide) again, like a fresh start.
-    var CLOSE_POPUP = { signalAction: { signal: "CLOSE_POPUP" } };
-
-    function restartDialogCommand() {
-        var restart = { commandExecutorCommand: { commands: [CLOSE_POPUP, clientSettingEndpoint(RESTART_SETTING.key, true)] } };
-        return { confirmDialogEndpoint: { content: { confirmDialogRenderer: {
-            title: runs(t("restart.title")),
-            dialogMessages: [runs(t("restart.message"))],
-            confirmButton: { buttonRenderer: {
-                style: "STYLE_PRIMARY",
-                text: runs(t("restart.confirm")),
-                serviceEndpoint: restart,
-                command: restart
-            } },
-            cancelButton: { buttonRenderer: {
-                style: "STYLE_DEFAULT",
-                text: runs(t("restart.later")),
-                serviceEndpoint: CLOSE_POPUP,
-                command: CLOSE_POPUP
-            } },
-            primaryIsCancel: false
-        } } } };
-    }
-
-    // The switch reads its on/off state from enableServiceEndpoint.setClientSettingEndpoint, so that
-    // key has to stay at the top level. The dialog goes in a commandExecutorCommand next to it.
-    function settingCommand(setting, value) {
-        var save = clientSettingEndpoint(setting.key, value);
-        if (!setting.restart) return save;
-        save.commandExecutorCommand = { commands: [clientSettingEndpoint(setting.key, value), restartDialogCommand()] };
-        return save;
-    }
-
-    function isRestartRequest(key, value) {
-        return key === STORAGE_PREFIX + RESTART_SETTING.key && String(value).indexOf("true") !== -1;
-    }
-
-    function isOpenHubRequest(key, value) {
-        return key === STORAGE_PREFIX + OPEN_HUB_SETTING.key && String(value).indexOf("true") !== -1;
-    }
-
-    function isEnterPipRequest(key, value) {
-        return key === STORAGE_PREFIX + ENTER_PIP_SETTING.key && String(value).indexOf("true") !== -1;
-    }
+    // ---- restart request ----------------------------------------------------------------------
+    // A write of the hidden client setting YOUTV_RESTART_REQUEST (a dialog's "restart" button) is seen by
+    // the storage hook below, which reloads youtube.com/tv, so the menu (guide) is fetched again.
+    var RESTART_KEY = STORAGE_PREFIX + RESTART_SETTING.key;
+    var OPEN_HUB_KEY = STORAGE_PREFIX + OPEN_HUB_SETTING.key;
+    var ENTER_PIP_KEY = STORAGE_PREFIX + ENTER_PIP_SETTING.key;
 
     var restarting = false;
     function restartApp() {
         if (restarting) return;
         restarting = true;
         report("restart requested");
-        try { localStorage.removeItem(STORAGE_PREFIX + RESTART_SETTING.key); } catch (e) {}
+        try { localStorage.removeItem(RESTART_KEY); } catch (e) {}
         setTimeout(function () { location.reload(); }, 300);
     }
 
@@ -166,25 +132,30 @@
         var setItem = Storage.prototype.setItem;
         Storage.prototype.setItem = function (key, value) {
             var result = setItem.apply(this, arguments);
-            try {
-                if (this === localStorage && isRestartRequest(key, value)) restartApp();
-                if (this === localStorage && isOpenHubRequest(key, value)) {
-                    try { localStorage.removeItem(STORAGE_PREFIX + OPEN_HUB_SETTING.key); } catch (e) {}
-                    if (window.birdyTvSettingsHub && typeof window.birdyTvSettingsHub.open === "function") {
-                        setTimeout(function () { window.birdyTvSettingsHub.open(); }, 0);
+            // Every write of the page goes through here; only our three request keys need more than a compare.
+            if (key === RESTART_KEY || key === OPEN_HUB_KEY || key === ENTER_PIP_KEY) {
+                try {
+                    if (this === localStorage && String(value).indexOf("true") !== -1) {
+                        if (key === RESTART_KEY) {
+                            restartApp();
+                        } else if (key === OPEN_HUB_KEY) {
+                            try { localStorage.removeItem(OPEN_HUB_KEY); } catch (e) {}
+                            if (window.birdyTvSettingsHub && typeof window.birdyTvSettingsHub.open === "function") {
+                                setTimeout(function () { window.birdyTvSettingsHub.open(); }, 0);
+                            }
+                        } else {
+                            try { localStorage.removeItem(ENTER_PIP_KEY); } catch (e) {}
+                            report("@enterpip");
+                        }
                     }
-                }
-                if (this === localStorage && isEnterPipRequest(key, value)) {
-                    try { localStorage.removeItem(STORAGE_PREFIX + ENTER_PIP_SETTING.key); } catch (e) {}
-                    report("@enterpip");
-                }
-            } catch (e) {}
+                } catch (e) {}
+            }
             return result;
         };
         // A leftover request (for example the app was closed before the reload) is dropped.
-        localStorage.removeItem(STORAGE_PREFIX + RESTART_SETTING.key);
-        localStorage.removeItem(STORAGE_PREFIX + OPEN_HUB_SETTING.key);
-        localStorage.removeItem(STORAGE_PREFIX + ENTER_PIP_SETTING.key);
+        localStorage.removeItem(RESTART_KEY);
+        localStorage.removeItem(OPEN_HUB_KEY);
+        localStorage.removeItem(ENTER_PIP_KEY);
     } catch (e) {
         report("restart hook failed: " + e);
     }
@@ -216,25 +187,6 @@
     // "Acerca de": "Ayuda" (ABOUT_HELP) and "Enviar comentarios" (the action item whose command
     // is a feedback one) are removed, and two items about the bundle and its author go first.
     var GSTATIC_PICTURE = "https://www.gstatic.com/ytlr/img/autoplay.png?birdy=";
-
-    // Built every time the Settings page loads: the YouTube version comes from the installed app
-    // (TvScripts sets window.__youtubeVersion), the list from the features that are switched on.
-    var FEATURE_LABELS = [
-        ["ads", "about.ads"], ["shorts", "about.shorts"], ["sponsorblock", "about.sponsorblock"],
-        ["ryd", "about.ryd"], ["premium-promos", "about.premium-promos"]
-    ];
-
-    function aboutSummary() {
-        var on = FEATURE_LABELS.filter(function (pair) {
-            for (var i = 0; i < features.length; i++) {
-                if (features[i].id === pair[0]) return features[i].enabled();
-            }
-            return false;
-        }).map(function (pair) { return t(pair[1]); });
-        var list = on.length > 1 ? on.slice(0, -1).join(", ") + t("list.and") + on[on.length - 1] : (on[0] || "");
-        var youtube = window.__youtubeVersion ? "YouTube " + window.__youtubeVersion : "YouTube";
-        return t("about.summary", { youtube: youtube, features: list ? ": " + list + "." : "." });
-    }
 
     function adjustAbout(category) {
         var items = category.items;
@@ -281,15 +233,9 @@
         }
     }
 
-    // Pictures of our switches (icons.js): a gstatic picture tagged "?farotv=<icon>" that a
-    // stylesheet replaces. Sub-switches use their feature's icon unless they have their own.
-    var icons = {};
-    function setIcons(map) { icons = map || {}; }
-    function settingThumbnail(setting) {
-        var icon = (setting.extra && icons[setting.feature + "." + setting.extra]) || icons[setting.feature];
-        if (!icon) return undefined;
-        return { thumbnails: [{ url: GSTATIC_PICTURE + icon }] };
-    }
+    // icons.js hands over the pictures of our switches (a gstatic picture tagged "?farotv=<icon>" that a
+    // stylesheet replaces); the hub draws its own rows, so nothing here reads them any more.
+    function setIcons() {}
 
     function injectSettingsCategory(response) {
         var items = response.items;
@@ -447,8 +393,8 @@
             } catch (e) { report(feature.id + ": prepare failed: " + e); }
         }
         var visited = active.length ? youtv.applyTreeFilters(response, active) : 0;
-        for (var i = 0; i < active.length; i++) {
-            if (active[i].removed && active[i].rule.report) active[i].rule.report(active[i].removed);
+        for (var k = 0; k < active.length; k++) {
+            if (active[k].removed && active[k].rule.report) active[k].rule.report(active[k].removed);
         }
         if (profiling) {
             var stats = profiling.treeFilters;
@@ -486,6 +432,17 @@
         // renderers or lists, so skip the per-feature checks, each of which reads localStorage.
         // (Not while the optional diagnostics patch is on: its counters should keep seeing every parse.)
         if (!profiling && isTinyFlatJson(result, text)) return result;
+        var outerEpoch = parseEpoch;
+        parseEpoch = ++epochCounter;
+        try {
+            processResponse(result, text, started, parsedAt);
+        } finally {
+            parseEpoch = outerEpoch;
+        }
+        return result;
+    };
+
+    function processResponse(result, text, started, parsedAt) {
         try {
             injectSettingsCategory(result);
         } catch (e) {
@@ -523,8 +480,7 @@
             profiling.scriptsMs += scriptsMs;
             profiling.maxScriptsMs = Math.max(profiling.maxScriptsMs, scriptsMs);
         }
-        return result;
-    };
+    }
 
     window.youtv = {
         report: report,

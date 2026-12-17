@@ -1,6 +1,8 @@
 // Shared synchronous pass for response filters. Mutate before YouTube consumes the result.
 (function () {
     if (!window.youtv || youtv.applyTreeFilters) return;
+    var hasOwn = Object.prototype.hasOwnProperty;
+    var isArray = Array.isArray;
     // Service branches that never hold list items, video cards, ads or promos. Their contents are not
     // walked (key rules still see the key itself, so nothing that was removed before is kept).
     var SKIP_BRANCHES = Object.create(null);
@@ -8,53 +10,69 @@
         "movingThumbnailDetails", "channelThumbnail", "accessibility", "accessibilityData", "playbackTracking",
         "playerConfig", "storyboards", "heartbeatParams", "attestation", "responseContext"
     ].forEach(function (name) { SKIP_BRANCHES[name] = true; });
-    youtv.applyTreeFilters = function (response, filters) {
-        var visited = 0;
-        var itemFilters = filters.filter(function (f) { return !!f.rule.item; });
-        var keyFilters = filters.filter(function (f) { return !!f.rule.key; });
-        function walk(node, depth) {
-            if (!node || typeof node !== "object" || depth > 30) return;
-            visited++;
-            if (Array.isArray(node)) {
-                var write = 0;
-                for (var read = 0; read < node.length; read++) {
-                    var item = node[read];
-                    var remove = false;
-                    for (var f = 0; f < itemFilters.length; f++) {
-                        // A rule that throws on an odd item keeps that item: an exception here would leave the
-                        // array half compacted (kept items shifted, length not trimmed).
-                        var hit = false;
-                        try { hit = itemFilters[f].rule.item(item); } catch (e) { hit = false; }
-                        if (hit) {
-                            itemFilters[f].removed++; remove = true; break;
-                        }
-                    }
-                    if (remove) continue;
-                    if (item && typeof item === "object") walk(item, depth + 1);
-                    if (write !== read) {
-                        if (read in node) node[write] = item;
-                        else delete node[write];
-                    }
-                    write++;
+
+    // State of the pass in progress: the rules that remove list items / object fields, the filter entries
+    // that count them, and the number of visited nodes. Module level, so no closures are made per response.
+    var itemFilters = [], itemRules = [], keyFilters = [], keyRules = [], visited = 0;
+
+    // The first item rule that matches, as its index in itemFilters (-1: none). A rule that throws on an odd
+    // item keeps that item: an exception here would leave the array half compacted (kept items shifted,
+    // length not trimmed).
+    function matchingItemRule(item) {
+        for (var f = 0; f < itemRules.length; f++) {
+            try { if (itemRules[f].item(item)) return f; } catch (e) {}
+        }
+        return -1;
+    }
+
+    function walk(node, depth) {
+        if (!node || typeof node !== "object" || depth > 30) return;
+        visited++;
+        if (isArray(node)) {
+            var write = 0;
+            for (var read = 0; read < node.length; read++) {
+                var item = node[read];
+                var hit = matchingItemRule(item);
+                if (hit !== -1) { itemFilters[hit].removed++; continue; }
+                if (item && typeof item === "object") walk(item, depth + 1);
+                if (write !== read) {
+                    if (read in node) node[write] = item;
+                    else delete node[write];
                 }
-                if (write !== node.length) node.length = write;
-                return;
+                write++;
             }
-            for (var key in node) {
-                if (!Object.prototype.hasOwnProperty.call(node, key)) continue;
-                var remove = false;
-                for (var f = 0; f < keyFilters.length; f++) {
-                    if (keyFilters[f].rule.key(key)) {
-                        delete node[key]; keyFilters[f].removed++; remove = true; break;
-                    }
+            if (write !== node.length) node.length = write;
+            return;
+        }
+        for (var key in node) {
+            if (!hasOwn.call(node, key)) continue;
+            var removed = false;
+            for (var f = 0; f < keyRules.length; f++) {
+                if (keyRules[f].key(key)) {
+                    delete node[key]; keyFilters[f].removed++; removed = true; break;
                 }
-                if (!remove && !SKIP_BRANCHES[key]) {
-                    var child = node[key];
-                    if (child && typeof child === "object") walk(child, depth + 1);
-                }
+            }
+            if (!removed && SKIP_BRANCHES[key] !== true) {
+                var child = node[key];
+                if (child && typeof child === "object") walk(child, depth + 1);
             }
         }
-        walk(response, 0);
-        return visited;
+    }
+
+    youtv.applyTreeFilters = function (response, filters) {
+        itemFilters = []; itemRules = []; keyFilters = []; keyRules = []; visited = 0;
+        for (var i = 0; i < filters.length; i++) {
+            var rule = filters[i].rule;
+            if (rule.item) { itemFilters.push(filters[i]); itemRules.push(rule); }
+            if (rule.key) { keyFilters.push(filters[i]); keyRules.push(rule); }
+        }
+        try {
+            walk(response, 0);
+        } finally {
+            var count = visited;
+            itemFilters = itemRules = keyFilters = keyRules = [];
+            visited = 0;
+        }
+        return count;
     };
 })();

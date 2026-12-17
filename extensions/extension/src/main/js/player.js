@@ -581,11 +581,11 @@
         var txt = panel.textContent;
         if (txt.length > 2500) return false;
         var hits = 0;
-        if (/(Quality|Calidad|Qualit[eé]|الجودة)/i.test(txt)) hits++;
-        if (/(Captions|Subtitles|Subt[ií]tulos|Sous-titres|الترجمة)/i.test(txt)) hits++;
-        if (/(Speed|Playback speed|Velocidad|Vitesse|السرعة)/i.test(txt)) hits++;
-        if (/(Audio|Pista de audio|Piste audio|الصوت)/i.test(txt)) hits++;
-        if (/(Stats for nerds|Estad[ií]sticas|Statistiques|إحصاءات)/i.test(txt)) hits++;
+        if (/(Quality|Calidad|Qualit[eé]|الجودة|\u041a\u0430\u0447\u0435\u0441\u0442\u0432\u043e)/i.test(txt)) hits++;
+        if (/(Captions|Subtitles|Subt[ií]tulos|Sous-titres|الترجمة|\u0421\u0443\u0431\u0442\u0438\u0442\u0440\u044b)/i.test(txt)) hits++;
+        if (/(Speed|Playback speed|Velocidad|Vitesse|السرعة|\u0421\u043a\u043e\u0440\u043e\u0441\u0442\u044c)/i.test(txt)) hits++;
+        if (/(Audio|Pista de audio|Piste audio|الصوت|\u0410\u0443\u0434\u0438\u043e|\u0417\u0432\u0443\u043a)/i.test(txt)) hits++;
+        if (/(Stats for nerds|Estad[ií]sticas|Statistiques|إحصاءات|\u0421\u0442\u0430\u0442\u0438\u0441\u0442\u0438\u043a\u0430)/i.test(txt)) hits++;
         return hits >= 2;
     }
 

@@ -1222,13 +1222,31 @@
         return false;
     }
 
+    // Texts of the native speed row and dialog by language. The row says "Playback speed" / "Speed" and
+    // the dialog title says "Video speed" in English; the other languages were missing here (Russian and
+    // French), so the native dialog was never replaced by the extended speed list there.
+    var SPEED_WORD_RE = /Speed|Velocidad|Vitesse|\u0633\u0631\u0639\u0629|\u0627\u0644\u0633\u0631\u0639\u0629|\u0421\u043a\u043e\u0440\u043e\u0441\u0442/i;
+    var SPEED_VALUE_WORD_RE = /Normal|Normale|\u0639\u0627\u062f\u064a|\u041e\u0431\u044b\u0447\u043d|\d+([.,]\d+)?x/i;
+    var SPEED_ROW_RE = new RegExp("^(Speed|Playback speed|Velocidad|Vitesse|Vitesse de lecture|\\u0421\\u043a\\u043e\\u0440\\u043e\\u0441\\u0442\\u044c|" +
+        "\\u0421\\u043a\\u043e\\u0440\\u043e\\u0441\\u0442\\u044c \\u0432\\u043e\\u0441\\u043f\\u0440\\u043e\\u0438\\u0437\\u0432\\u0435\\u0434\\u0435\\u043d\\u0438\\u044f|\\u0633\\u0631\\u0639\\u0629 \\u0627\\u0644\\u062a\\u0634\\u063a\\u064a\\u0644)$", "i");
+    // Only titles that cannot be the settings row itself: the row of the settings menu reads "Playback speed",
+    // "Vitesse de lecture", "Скорость воспроизведения", so those never count as the dialog title here (the
+    // listed rates below find the dialog when its title is spelled like the row).
+    var SPEED_DIALOG_TITLE_RE = new RegExp("^(Video speed|Velocidad de reproducci\\u00f3n|Vitesse de la vid\\u00e9o|" +
+        "\\u0421\\u043a\\u043e\\u0440\\u043e\\u0441\\u0442\\u044c \\u0432\\u0438\\u0434\\u0435\\u043e|" +
+        "\\u0633\\u0631\\u0639\\u0629 \\u0627\\u0644\\u062a\\u0634\\u063a\\u064a\\u0644)$", "i");
+    // The title of the "Video speed" dialog in the other spelling of the row ("Скорость видео", "Vitesse de la vidéo").
+    var SPEED_VIDEO_TITLE_RE = /Video speed|\u0421\u043a\u043e\u0440\u043e\u0441\u0442\u044c \u0432\u0438\u0434\u0435\u043e|Vitesse de la vid\u00e9o/i;
+    // The rates the native dialog lists. Whatever the language of its title, a dialog with several of these
+    // as separate entries is the speed dialog (the quality dialog has "1080p", captions have languages).
+    var SPEED_OPTION_RE = /^(0[.,]25|0[.,]5|0[.,]75|1[.,]25|1[.,]5|1[.,]75|2)x?$/;
+
     function isSpeedMenuItem(el) {
         if (!el || isSettingsHubActive()) return false;
         if (el.closest && el.closest(".birdy-yt-screen, #birdytv-settings-hub, .farotv-hub-screen, [class*='hub']")) return false;
         var t = (el.textContent || "").trim();
-        if (/Video speed/i.test(t)) return false;
-        return (/Speed|سرعة التشغيل|Velocidad/i.test(t) && /Normal|\d+(\.\d+)?x/i.test(t)) ||
-               /^(Speed|Playback speed|سرعة التشغيل|Velocidad)$/i.test(t);
+        if (SPEED_VIDEO_TITLE_RE.test(t)) return false;
+        return (SPEED_WORD_RE.test(t) && SPEED_VALUE_WORD_RE.test(t)) || SPEED_ROW_RE.test(t);
     }
 
     function findSpeedHeading() {
@@ -1240,16 +1258,27 @@
             if (!dlg || dlg.id === "birdy-custom-speed-drawer" || (dlg.classList && dlg.classList.contains("birdy-speed-drawer"))) continue;
             if (dlg.closest && dlg.closest("#birdy-custom-speed-drawer, .birdy-speed-drawer, #birdytv-settings-hub, .farotv-hub-screen")) continue;
             var headers = dlg.querySelectorAll("h1, h2, h3, h4, ytlr-dialog-title, [idomkey='title'], div, span");
+            var optionCount = 0;
+            var firstOption = null;
             for (var h = 0; h < headers.length; h++) {
                 var head = headers[h];
                 if (head.children && head.children.length > 2) continue;
                 var ht = (head.textContent || "").trim();
-                // Strictly match dialog title "Video speed", NEVER "Playback speed"
-                if (/^(Video speed|سرعة التشغيل|Velocidad de reproducción)$/i.test(ht)) {
+                // Strictly match the dialog title "Video speed" (or its translation), NEVER "Playback speed"
+                // in English.
+                if (SPEED_DIALOG_TITLE_RE.test(ht)) {
                     var r = head.getBoundingClientRect();
                     var vw = window.innerWidth || 1920;
                     if (r && r.width > 20 && r.height > 0 && r.right > 20 && r.left < vw - 20) return head;
+                } else if (head.childElementCount === 0 && ht.length <= 5 && SPEED_OPTION_RE.test(ht)) {
+                    if (!firstOption) firstOption = head;
+                    optionCount++;
                 }
+            }
+            // No known title (another language): four or more rates listed as entries is the speed dialog.
+            if (optionCount >= 4) {
+                var ro = firstOption.getBoundingClientRect();
+                if (ro && ro.width > 0 && ro.height > 0) return firstOption;
             }
         }
         return null;
@@ -1328,25 +1357,34 @@
         var isShort = isCurrentShort(player);
         var defaultRate = parseFloat(getStringSetting(isShort ? SHORTS_SPEED_KEY : VIDEO_SPEED_KEY, "1")) || 1;
         var r = (rate !== undefined && rate !== null) ? rate : (currentVideoOverrideRate !== null ? currentVideoOverrideRate : defaultRate);
-        var label = (Math.abs(r - 1) < 0.01 ? "Normal" : (r + "x"));
+        var label = (Math.abs(r - 1) < 0.01 ? speedNormalLabel() : (r + "x"));
         var items = document.querySelectorAll("ytlr-button, ytlr-button-renderer, ytlr-menu-item-renderer, [role='menuitem'], [role='button']");
         for (var i = 0; i < items.length; i++) {
             var it = items[i];
             if (!it || (it.closest && it.closest("#birdy-custom-speed-drawer, .birdy-speed-drawer, #birdytv-settings-hub, #birdy-dim-drawer, ytlr-transport-controls"))) continue;
             var text = (it.textContent || "").trim();
             if (!text || text.length > 60) continue;
-            if (/(Speed|Vitesse|سرعة|Velocidad)/i.test(text) && !/Video speed/i.test(text)) {
+            if (SPEED_WORD_RE.test(text) && !SPEED_VIDEO_TITLE_RE.test(text)) {
                 var subs = it.querySelectorAll("ytlr-formatted-string, yt-formatted-string, span, div, p");
                 for (var s = 0; s < subs.length; s++) {
                     var el = subs[s];
                     if (el.children && el.children.length > 0) continue;
                     var st = (el.textContent || "").trim();
-                    if (/^[\•\·\s]*(Normal|Normale|عادي|\d+(\.\d+)?x)$/i.test(st)) {
+                    if (/^[\•\·\s]*(Normal|Normale|عادي|Обычная|Обычный|\d+(\.\d+)?x)$/i.test(st)) {
                         if (el.textContent !== label) el.textContent = label;
                     }
                 }
             }
         }
+    }
+
+    function pageLang() {
+        return String((document.documentElement && document.documentElement.lang) || "").toLowerCase();
+    }
+    // What the speed row says for 1x ("Normal" everywhere before; Russian and French have their own word).
+    function speedNormalLabel() {
+        var lang = pageLang();
+        return lang.indexOf("ru") === 0 ? "\u041e\u0431\u044b\u0447\u043d\u0430\u044f" : (lang.indexOf("fr") === 0 ? "Normale" : "Normal");
     }
 
     function openCustomSpeedDrawer() {
@@ -1438,7 +1476,10 @@
         title.className = "birdy-speed-drawer-title";
         var isArabic = document.documentElement && document.documentElement.lang && document.documentElement.lang.indexOf("ar") === 0;
         var isSpanish = document.documentElement && document.documentElement.lang && document.documentElement.lang.indexOf("es") === 0;
-        title.textContent = isArabic ? "سرعة التشغيل" : (isSpanish ? "Velocidad de reproducción" : "Video speed");
+        var drawerLang = pageLang();
+        title.textContent = isArabic ? "سرعة التشغيل" : (isSpanish ? "Velocidad de reproducción" :
+            (drawerLang.indexOf("ru") === 0 ? "\u0421\u043a\u043e\u0440\u043e\u0441\u0442\u044c \u0432\u043e\u0441\u043f\u0440\u043e\u0438\u0437\u0432\u0435\u0434\u0435\u043d\u0438\u044f" :
+            (drawerLang.indexOf("fr") === 0 ? "Vitesse de lecture" : "Video speed")));
         title.style.cssText =
             "font-size: 38px !important; " +
             "font-weight: 700 !important; " +
@@ -1512,7 +1553,7 @@
                 item.setAttribute("data-rate", String(rate));
 
                 var labelSpan = document.createElement("span");
-                labelSpan.textContent = (rate === 1 ? "Normal" : (rate + "x"));
+                labelSpan.textContent = (rate === 1 ? speedNormalLabel() : (rate + "x"));
 
                 var checkSvg = createCheckSvg(isSelected);
 
@@ -1750,7 +1791,7 @@
     }
 
     var lastQualityMenuOpenAt = 0;
-    var QUALITY_MENU_RE = /^(Quality|Calidad|Qualit[eé]|الجودة)/i;
+    var QUALITY_MENU_RE = /^(Quality|Calidad|Qualit[eé]|الجودة|\u041a\u0430\u0447\u0435\u0441\u0442\u0432\u043e)/i;
 
     function isQualityDialogOpen() {
         if (Date.now() - lastQualityMenuOpenAt < 60000) return true;
@@ -1768,7 +1809,7 @@
         if (!text) return null;
         var t = text.trim();
         if (!t || QUALITY_MENU_RE.test(t)) return null;
-        if (/^(Auto|Autom[aá]tic|Automatique|تلقائي)/i.test(t)) return "auto";
+        if (/^(Auto|Autom[aá]tic|Automatique|تلقائي|\u0410\u0432\u0442\u043e)/i.test(t)) return "auto";
         var m = t.match(/\b(2160|1440|1080|720|480|360|240|144)p/i);
         if (!m) {
             if (/\b4K\b/i.test(t)) return "hd2160";
