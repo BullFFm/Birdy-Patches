@@ -10,6 +10,12 @@
     var cache = new Map(); // videoId -> { dislikes, expires }; bounded to long TV sessions.
     var CACHE_LIMIT = 100;
     var CACHE_TTL = 10 * 60 * 1000;
+    var API_URL = "https://returnyoutubedislikeapi.com/votes?videoId=";
+    var VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+    var MARKERS = ["likeButtonRenderer"];
+    var hasOwn = Object.prototype.hasOwnProperty;
+    // Branches response-tree.js does not walk (thumbnails, tracking, ...) never hold a like button either.
+    var SKIP = youtv.treeSkipBranches || {};
     var numberFormatter = null;
     var formatterLocale = null;
 
@@ -41,14 +47,49 @@
 
     function findLikeButtons(node, depth, out) {
         if (!node || typeof node !== "object" || depth > 30) return out;
-        if (node.likeButtonRenderer && node.likeButtonRenderer.target && node.likeButtonRenderer.target.videoId) {
-            out.push(node.likeButtonRenderer);
+        var like = node.likeButtonRenderer;
+        if (like && like.target && like.target.videoId) {
+            out.push(like);
             return out;
         }
         for (var key in node) {
-            if (Object.prototype.hasOwnProperty.call(node, key)) findLikeButtons(node[key], depth + 1, out);
+            if (hasOwn.call(node, key) && SKIP[key] !== true) findLikeButtons(node[key], depth + 1, out);
         }
         return out;
+    }
+
+    function cachedDislikes(id) {
+        var cached = cache.get(id);
+        if (!cached) return -1;
+        if (cached.expires > Date.now()) return cached.dislikes;
+        cache.delete(id);
+        return -1;
+    }
+
+    function showDislikes(renderer) {
+        if (renderer.hideDislikeButton) return;
+        var id = renderer.target.videoId;
+        if (!VIDEO_ID_RE.test(id)) return;
+        var known = cachedDislikes(id);
+        if (known >= 0) {
+            apply(renderer, known);
+            return;
+        }
+        youtv.request(API_URL + id, function (status, body) {
+            // Callers of one request share its answer: the first stores it, the others find it in the cache.
+            var dislikes = cachedDislikes(id);
+            if (dislikes < 0) {
+                if (status !== 200) return;
+                var data;
+                try { data = youtv.rawParse(body); } catch (e) { return; }
+                if (!data || typeof data.dislikes !== "number" || !isFinite(data.dislikes) || data.dislikes < 0) return;
+                dislikes = data.dislikes;
+                if (!cache.has(id) && cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value);
+                cache.set(id, { dislikes: dislikes, expires: Date.now() + CACHE_TTL });
+                youtv.report("ryd: " + id + " " + dislikes + " dislikes");
+            }
+            apply(renderer, dislikes);
+        });
     }
 
     youtv.feature({
@@ -58,33 +99,13 @@
         defaultEnabled: true,
         onResponse: function (response, settings, text) {
             if (!response.transportControls && !response.contents && !response.frameworkUpdates) return;
-            if (!youtv.mentions(text, ["likeButtonRenderer"])) return;
+            if (!youtv.mentions(text, MARKERS)) return;
             // The like button is one of the player controls (/next); only other responses are walked.
             var controls = response.transportControls && response.transportControls.transportControlsRenderer;
             var buttons = controls
                 ? findLikeButtons([controls.promotedActions, controls.engagementActions, controls.settingActions], 0, [])
                 : findLikeButtons(response, 0, []);
-            buttons.forEach(function (renderer) {
-                if (renderer.hideDislikeButton) return;
-                var id = renderer.target.videoId;
-                if (!/^[A-Za-z0-9_-]{11}$/.test(id)) return;
-                var cached = cache.get(id);
-                if (cached && cached.expires > Date.now()) {
-                    apply(renderer, cached.dislikes);
-                    return;
-                }
-                cache.delete(id);
-                youtv.request("https://returnyoutubedislikeapi.com/votes?videoId=" + id, function (status, body) {
-                    if (status !== 200) return;
-                    var data;
-                    try { data = youtv.rawParse(body); } catch (e) { return; }
-                    if (!data || typeof data.dislikes !== "number" || !isFinite(data.dislikes) || data.dislikes < 0) return;
-                    if (!cache.has(id) && cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value);
-                    cache.set(id, { dislikes: data.dislikes, expires: Date.now() + CACHE_TTL });
-                    apply(renderer, data.dislikes);
-                    youtv.report("ryd: " + id + " " + data.dislikes + " dislikes");
-                });
-            });
+            buttons.forEach(showDislikes);
         }
     });
 })();

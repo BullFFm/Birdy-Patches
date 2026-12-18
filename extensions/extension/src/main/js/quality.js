@@ -1301,6 +1301,80 @@
     var speedDrawerCloseTimer = null;
     var speedDrawerClosedAt = 0;
 
+    // D-pad control of the extended speed list. The keys are taken on window in the capture phase while the
+    // drawer is open (the same way the settings hub does it): the TV app moves its own focus on every key and
+    // the row-level handlers never saw Up/Down there, so the list stayed at its first rows. The position is
+    // kept in speedNav.idx instead of being read back from document.activeElement.
+    // speedNav = { list, items, idx, openedAt, select(rate) } while the drawer takes keys, else null.
+    var speedNav = null;
+
+    // Scrolls the list so that el is inside it (or centered). Offsets come from getBoundingClientRect:
+    // offsetTop is relative to the drawer here, not to the list (the list is not positioned).
+    function scrollSpeedItemIntoView(nav, el, center) {
+        var list = nav.list;
+        try {
+            var lr = list.getBoundingClientRect(), er = el.getBoundingClientRect();
+            var d;
+            if (center) d = (er.top + er.height / 2) - (lr.top + lr.height / 2);
+            else if (er.bottom > lr.bottom - 12) d = er.bottom - lr.bottom + 12;
+            else if (er.top < lr.top + 12) d = er.top - lr.top - 12;
+            else return;
+            var before = list.scrollTop;
+            list.scrollTop = before + d;
+            // A WebView that ignores scrollTop on this box still honours scrollIntoView.
+            if (list.scrollTop === before && Math.abs(d) > 1 && typeof el.scrollIntoView === "function") {
+                el.scrollIntoView({ block: center ? "center" : "nearest" });
+            }
+        } catch (e) {}
+    }
+
+    function moveSpeedFocus(nav, idx) {
+        if (idx < 0 || idx >= nav.items.length) return;
+        var prev = nav.items[nav.idx];
+        var el = nav.items[idx];
+        if (prev && prev !== el) prev.classList.remove("focused");
+        nav.idx = idx;
+        el.classList.add("focused");
+        try { el.focus({ preventScroll: true }); } catch (e) { try { el.focus(); } catch (e2) {} }
+        scrollSpeedItemIntoView(nav, el, false);
+    }
+
+    function onSpeedDrawerKey(ev) {
+        var nav = speedNav;
+        if (!nav) return;
+        var code = ev.keyCode || ev.which;
+        if (code === 40 || code === 20) { // Down
+            moveSpeedFocus(nav, nav.idx + 1);
+        } else if (code === 38 || code === 19) { // Up
+            moveSpeedFocus(nav, nav.idx - 1);
+        } else if (code === 13 || code === 23 || code === 66) { // Enter / OK
+            // The OK that opened the drawer may still be held: a repeat must not pick the first row.
+            if (!ev.repeat && Date.now() - nav.openedAt > 250) {
+                var row = nav.items[nav.idx];
+                if (row) nav.select(parseFloat(row.getAttribute("data-rate")));
+            }
+        } else if (code === 4 || code === 27 || code === 8 || code === 37) { // Back / Escape / Backspace / Left
+            closeCustomSpeedDrawer();
+            dismissNativeSpeedDialog();
+        } else if (code !== 39) { // Right is swallowed too; anything else goes on to the app
+            return;
+        }
+        if (ev.preventDefault) ev.preventDefault();
+        if (ev.stopPropagation) ev.stopPropagation();
+        if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
+    }
+
+    function attachSpeedKeys(nav) {
+        speedNav = nav;
+        window.removeEventListener("keydown", onSpeedDrawerKey, true);
+        window.addEventListener("keydown", onSpeedDrawerKey, true);
+    }
+
+    function detachSpeedKeys() {
+        speedNav = null;
+        window.removeEventListener("keydown", onSpeedDrawerKey, true);
+    }
+
     // Closing the drawer without choosing a rate (Back, Left, click on the backdrop) used to leave the native
     // "Video speed" dialog behind: it is shown again by the close, still contains the heading, and
     // checkSpeedMenuState reopened the drawer 750 ms later. Dismiss it the way a chosen rate does.
@@ -1320,6 +1394,7 @@
             clearTimeout(speedDrawerCloseTimer);
             speedDrawerCloseTimer = null;
         }
+        if (speedNav) detachSpeedKeys();
         var drawer = document.getElementById("birdy-custom-speed-drawer");
         var backdrop = document.getElementById("birdy-speed-backdrop");
         if (!drawer && !backdrop) return;
@@ -1419,12 +1494,21 @@
             var existingBackdrop = document.getElementById("birdy-speed-backdrop");
             if (existingBackdrop) existingBackdrop.classList.remove("closing");
             var existingItems = existing.querySelectorAll(".birdy-speed-item");
+            var selIdx = -1;
             for (var ei = 0; ei < existingItems.length; ei++) {
                 var eRate = parseFloat(existingItems[ei].getAttribute("data-rate"));
                 var isSel = Math.abs(eRate - currentRate) < 0.01;
+                if (isSel) selIdx = ei;
                 var eSvg = existingItems[ei].querySelector("svg");
                 if (eSvg) eSvg.style.visibility = isSel ? "visible" : "hidden";
                 existingItems[ei].setAttribute("aria-checked", isSel ? "true" : "false");
+            }
+            // Closing was cancelled: the drawer takes the keys again, from the current rate.
+            var existingNav = existing._birdyNav;
+            if (existingNav) {
+                existingNav.openedAt = Date.now();
+                attachSpeedKeys(existingNav);
+                if (selIdx >= 0) moveSpeedFocus(existingNav, selIdx);
             }
             return;
         }
@@ -1461,7 +1545,7 @@
             "top: 0 !important; " +
             "right: 0 !important; " +
             "width: 680px !important; " +
-            "height: 100vh !important; " +
+            "bottom: 0 !important; " +
             "background: #0f0f0f !important; " +
             "box-shadow: -16px 0 60px rgba(0, 0, 0, 0.95) !important; " +
             "z-index: 2147483645 !important; " +
@@ -1497,7 +1581,8 @@
             "display: flex !important; " +
             "flex-direction: column !important; " +
             "gap: 12px !important; " +
-            "max-height: calc(100vh - 140px) !important; " +
+            "flex: 1 1 0 !important; " +
+            "min-height: 0 !important; " +
             "overflow-y: auto !important; " +
             "overflow-x: hidden !important; " +
             "scrollbar-width: none !important; " +
@@ -1539,6 +1624,7 @@
 
         var itemsList = [];
         var activeItem = null;
+        var nav = { list: list, items: itemsList, idx: 0, openedAt: Date.now(), select: onSelectRate };
 
         for (var i = 0; i < SPEED_RATES.length; i++) {
             (function (idx) {
@@ -1561,8 +1647,11 @@
                 item.appendChild(checkSvg);
 
                 item.onfocus = function () {
+                    var prevRow = nav.items[nav.idx];
+                    if (prevRow && prevRow !== item) prevRow.classList.remove("focused");
+                    nav.idx = idx;
                     item.classList.add("focused");
-                    try { item.scrollIntoView({ block: "nearest" }); } catch (e) {}
+                    scrollSpeedItemIntoView(nav, item, false);
                 };
                 item.onblur = function () {
                     item.classList.remove("focused");
@@ -1579,69 +1668,21 @@
             })(i);
         }
 
-        // Wire D-pad navigation
-        for (var k = 0; k < itemsList.length; k++) {
-            (function (idx) {
-                var el = itemsList[idx];
-                el.onkeydown = function (ev) {
-                    var code = ev.keyCode || ev.which;
-                    if (code === 40 || code === 20) { // Down
-                        if (idx < itemsList.length - 1) {
-                            if (ev && ev.preventDefault) ev.preventDefault();
-                            if (ev && ev.stopPropagation) ev.stopPropagation();
-                            var nextItem = itemsList[idx + 1];
-                            nextItem.focus();
-                            try {
-                                var top = nextItem.offsetTop;
-                                var h = nextItem.offsetHeight;
-                                var listH = list.clientHeight;
-                                if (top + h > list.scrollTop + listH) {
-                                    list.scrollTop = top + h - listH + 28;
-                                }
-                            } catch (e) {}
-                            try { nextItem.scrollIntoView({ block: "nearest" }); } catch (e2) {}
-                        }
-                    } else if (code === 38 || code === 19) { // Up
-                        if (idx > 0) {
-                            if (ev && ev.preventDefault) ev.preventDefault();
-                            if (ev && ev.stopPropagation) ev.stopPropagation();
-                            var prevItem = itemsList[idx - 1];
-                            prevItem.focus();
-                            try {
-                                var top2 = prevItem.offsetTop;
-                                if (top2 < list.scrollTop) {
-                                    list.scrollTop = Math.max(0, top2 - 28);
-                                }
-                            } catch (e) {}
-                            try { prevItem.scrollIntoView({ block: "nearest" }); } catch (e2) {}
-                        }
-                    } else if (code === 13 || code === 23 || code === 66) { // Enter / OK
-                        if (ev && ev.preventDefault) ev.preventDefault();
-                        if (ev && ev.stopPropagation) ev.stopPropagation();
-                        var r = parseFloat(el.getAttribute("data-rate"));
-                        onSelectRate(r);
-                    } else if (code === 4 || code === 27 || code === 37) { // Back / Escape / Left
-                        if (ev && ev.preventDefault) ev.preventDefault();
-                        if (ev && ev.stopPropagation) ev.stopPropagation();
-                        closeCustomSpeedDrawer();
-                        dismissNativeSpeedDialog();
-                    }
-                };
-            })(k);
-        }
-
+        drawer._birdyNav = nav;
         (document.body || document.documentElement).appendChild(drawer);
 
-        // Initial focus on active rate
+        // The keys are handled by onSpeedDrawerKey (window, capture phase) from the moment the drawer is shown.
         var targetToFocus = activeItem || itemsList[0];
-        if (targetToFocus && typeof targetToFocus.focus === "function") {
+        nav.idx = Math.max(0, itemsList.indexOf(targetToFocus));
+        attachSpeedKeys(nav);
+
+        // Initial focus on the active rate, centered
+        if (targetToFocus) {
             setTimeout(function () {
-                try {
-                    targetToFocus.focus();
-                    if (typeof targetToFocus.scrollIntoView === "function") {
-                        targetToFocus.scrollIntoView({ block: "center", behavior: "instant" });
-                    }
-                } catch (e) {}
+                if (speedNav !== nav) return; // closed in the meantime
+                try { targetToFocus.focus({ preventScroll: true }); } catch (e) { try { targetToFocus.focus(); } catch (e2) {} }
+                targetToFocus.classList.add("focused");
+                scrollSpeedItemIntoView(nav, targetToFocus, true);
             }, 50);
         }
 

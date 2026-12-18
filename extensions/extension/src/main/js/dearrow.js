@@ -37,6 +37,17 @@
         }
     } catch (e) {}
 
+    var VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+    var THUMB_VIDEO_RE = /\/vi\/([A-Za-z0-9_-]{11})\//;
+    var VIDEO_KEYS = ["gridVideoRenderer", "videoRenderer", "compactVideoRenderer", "playlistVideoRenderer"];
+    // One scan of the response text: tile cards, the four video renderers above (the name of each ends in
+    // "ideoRenderer"; playlistVideoRenderer was missing from the old list, so a playlist-only response was
+    // skipped) and the player's videoDetails.
+    var MARKERS = /tileRenderer|[Vv]ideoRenderer|videoDetails/;
+    var hasOwn = Object.prototype.hasOwnProperty;
+    // Branches response-tree.js does not walk (thumbnails, tracking, ...) hold no video cards either.
+    var SKIP = youtv.treeSkipBranches || {};
+
     // ---- Title Cleanup ------------------------------------------------------------------------
     var ACRONYMS = {
         TV: 1, HD: 1, FHD: 1, UHD: 1, "4K": 1, "8K": 1, PC: 1, PS4: 1, PS5: 1,
@@ -219,14 +230,11 @@
     }
 
     function applyToTarget(target, entry) {
-        var useTitles = feature.settings.get("titles") !== false;
-        var useThumbs = feature.settings.get("thumbnails") !== false;
-        var showTitleIcon = feature.settings.get("show_title_icon") !== false;
         var doCleanup = feature.settings.get("cleanup_titles") === true;
 
-        if (useTitles && entry && entry.title) {
+        if (entry && entry.title && feature.settings.get("titles") !== false) {
             var finalTitle = doCleanup ? cleanUpTitle(entry.title) : entry.title;
-            var displayTitle = showTitleIcon ? ("\u25B8 " + finalTitle) : finalTitle;
+            var displayTitle = feature.settings.get("show_title_icon") !== false ? ("\u25B8 " + finalTitle) : finalTitle;
             if (target.titleObj) setTitleText(target.titleObj, displayTitle);
             if (target.videoDetails && typeof target.videoDetails.title === "string") {
                 target.videoDetails.title = displayTitle;
@@ -242,7 +250,7 @@
             }
         }
 
-        if (useThumbs && entry && entry.thumbUrl) {
+        if (entry && entry.thumbUrl && feature.settings.get("thumbnails") !== false) {
             fetchThumbDataUrl(entry.thumbUrl, function (dataUrl) {
                 if (!dataUrl) return;
                 if (target.thumbObj && Array.isArray(target.thumbObj.thumbnails)) {
@@ -253,7 +261,7 @@
                 appliedThumbs.delete(target.videoId); // re-insert: Map order = recency
                 appliedThumbs.set(target.videoId, dataUrl);
                 if (appliedThumbs.size > MAX_APPLIED_THUMBS) appliedThumbs.delete(appliedThumbs.keys().next().value);
-                syncDomThumbnails();
+                scheduleDomSync();
             });
         }
     }
@@ -294,23 +302,20 @@
             return out;
         }
 
-        if (node.tileRenderer && typeof node.tileRenderer.contentId === "string") {
-            var tr = node.tileRenderer;
-            if (/^[A-Za-z0-9_-]{11}$/.test(tr.contentId)) {
-                var meta = tr.metadata && tr.metadata.tileMetadataRenderer;
-                var hdr = tr.header && tr.header.tileHeaderRenderer;
-                out.push({
-                    videoId: tr.contentId,
-                    titleObj: meta && meta.title,
-                    thumbObj: hdr && hdr.thumbnail
-                });
-            }
+        var tr = node.tileRenderer;
+        if (tr && typeof tr.contentId === "string" && VIDEO_ID_RE.test(tr.contentId)) {
+            var meta = tr.metadata && tr.metadata.tileMetadataRenderer;
+            var hdr = tr.header && tr.header.tileHeaderRenderer;
+            out.push({
+                videoId: tr.contentId,
+                titleObj: meta && meta.title,
+                thumbObj: hdr && hdr.thumbnail
+            });
         }
 
-        var keys = ["gridVideoRenderer", "videoRenderer", "compactVideoRenderer", "playlistVideoRenderer"];
-        for (var k = 0; k < keys.length; k++) {
-            var vr = node[keys[k]];
-            if (vr && typeof vr.videoId === "string" && /^[A-Za-z0-9_-]{11}$/.test(vr.videoId)) {
+        for (var k = 0; k < VIDEO_KEYS.length; k++) {
+            var vr = node[VIDEO_KEYS[k]];
+            if (vr && typeof vr.videoId === "string" && VIDEO_ID_RE.test(vr.videoId)) {
                 out.push({
                     videoId: vr.videoId,
                     titleObj: vr.title,
@@ -319,16 +324,17 @@
             }
         }
 
-        if (node.videoDetails && typeof node.videoDetails.videoId === "string" && /^[A-Za-z0-9_-]{11}$/.test(node.videoDetails.videoId)) {
+        var details = node.videoDetails;
+        if (details && typeof details.videoId === "string" && VIDEO_ID_RE.test(details.videoId)) {
             out.push({
-                videoId: node.videoDetails.videoId,
-                videoDetails: node.videoDetails,
-                thumbObj: node.videoDetails.thumbnail
+                videoId: details.videoId,
+                videoDetails: details,
+                thumbObj: details.thumbnail
             });
         }
 
         for (var prop in node) {
-            if (Object.prototype.hasOwnProperty.call(node, prop)) {
+            if (hasOwn.call(node, prop) && SKIP[prop] !== true) {
                 var val = node[prop];
                 if (val && typeof val === "object") collectTargets(val, depth + 1, out);
             }
@@ -338,7 +344,7 @@
 
     function onApiResponse(response, settings, text) {
         if (!feature.enabled()) return;
-        if (!youtv.mentions(text, ["tileRenderer", "gridVideoRenderer", "videoRenderer", "compactVideoRenderer", "videoDetails"])) return;
+        if (!youtv.mentions(text, MARKERS)) return;
 
         var targets = collectTargets(response, 0, []);
         if (!targets.length) return;
@@ -380,12 +386,18 @@
     }
 
     function attachThumbBadge(container) {
-        if (!container || container.querySelector(".birdy-da-thumb-badge")) return;
+        if (!container) return;
+        // Every sync pass asks this for every replaced thumbnail: the badge we added last time is checked first.
+        var known = container._birdyDaBadge;
+        if (known && known.parentNode === container) return;
+        if (container.querySelector(".birdy-da-thumb-badge")) return;
         try {
             if (container.style && (!container.style.position || container.style.position === "static")) {
                 container.style.position = "relative";
             }
-            container.appendChild(createDeArrowBadge());
+            var badge = createDeArrowBadge();
+            container.appendChild(badge);
+            container._birdyDaBadge = badge;
         } catch (e) {}
     }
 
@@ -398,20 +410,21 @@
         var imgs = document.getElementsByTagName ? document.getElementsByTagName("img") : [];
         for (var i = 0; i < imgs.length; i++) {
             var img = imgs[i];
-            var vid = img.getAttribute("data-birdy-da-vid");
             var src = img.getAttribute("src") || "";
+            var vid = null;
             // A src that still points at YouTube (not at our data URL) wins over the tag from an earlier
             // pass: the app recycles <img> nodes, and trusting the old tag put video A's thumbnail on a
             // tile that now shows video B. (Our own data URLs are long, so they are not scanned.)
             if (src.lastIndexOf("data:", 0) !== 0 && src.indexOf("/vi/") !== -1) {
-                var m = /\/vi\/([A-Za-z0-9_-]{11})\//.exec(src);
+                var m = THUMB_VIDEO_RE.exec(src);
                 if (m) vid = m[1];
             }
+            if (!vid) vid = img.getAttribute("data-birdy-da-vid");
             if (!vid) continue;
             var dataUrl = appliedThumbs.get(vid);
             if (!dataUrl) continue;
 
-            if (img.getAttribute("src") !== dataUrl) {
+            if (src !== dataUrl) {
                 img.setAttribute("src", dataUrl);
                 img.setAttribute("data-birdy-da-vid", vid);
             }
@@ -429,7 +442,7 @@
                 var bgIsOurs = bg.indexOf("data:") !== -1 && bg.indexOf("data:") < 10;
                 var bgFromApp = false;
                 if (!bgIsOurs && bg.indexOf("/vi/") !== -1) {
-                    var bm = /\/vi\/([A-Za-z0-9_-]{11})\//.exec(bg);
+                    var bm = THUMB_VIDEO_RE.exec(bg);
                     if (bm) { bgVid = bm[1]; bgFromApp = true; }
                 }
                 if (!bgVid) continue;
@@ -443,6 +456,17 @@
                 if (showThumbIcon) attachThumbBadge(el);
             }
         }
+    }
+
+    // Replaced thumbnails arrive in bursts (a whole shelf of tiles answers within a few ms): one scan of the
+    // page's images after the burst instead of one per thumbnail.
+    var domSyncTimer = null;
+    function scheduleDomSync() {
+        if (domSyncTimer !== null || typeof setTimeout !== "function") return;
+        domSyncTimer = setTimeout(function () {
+            domSyncTimer = null;
+            syncDomThumbnails();
+        }, 40);
     }
 
     if (typeof setInterval === "function") {

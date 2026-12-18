@@ -10,6 +10,8 @@
         "movingThumbnailDetails", "channelThumbnail", "accessibility", "accessibilityData", "playbackTracking",
         "playerConfig", "storyboards", "heartbeatParams", "attestation", "responseContext"
     ].forEach(function (name) { SKIP_BRANCHES[name] = true; });
+    // Shared with the features that walk a response themselves (ryd.js).
+    youtv.treeSkipBranches = SKIP_BRANCHES;
 
     // State of the pass in progress: the rules that remove list items / object fields, the filter entries
     // that count them, and the number of visited nodes. Module level, so no closures are made per response.
