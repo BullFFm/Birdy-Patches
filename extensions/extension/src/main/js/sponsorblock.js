@@ -27,6 +27,20 @@
         filler: "#9C27B0"         // Purple
     };
 
+    var CATEGORY_KEYS = [];
+    var CAT_INDEX = Object.create(null);   // category key -> bit number, for the seekbar mask
+    var LABELS = Object.create(null);
+    var ACTIONS = Object.create(null);
+    var MODE_KEYS = Object.create(null);   // category key -> localStorage key of its mode
+    var STORAGE_PREFIX = "yt.leanback.default::YOUTV_SPONSORBLOCK_";
+    CATEGORIES.forEach(function (c, i) {
+        CATEGORY_KEYS.push(c.key);
+        CAT_INDEX[c.key] = i;
+        LABELS[c.key] = c.labelKey;
+        ACTIONS[c.key] = c.actionKey;
+        MODE_KEYS[c.key] = STORAGE_PREFIX + c.key.toUpperCase() + "_MODE";
+    });
+
     // 1. Feature: SponsorBlock skipping (1 setting per category in list, 3 options on its page: On, Prompt to skip, Off)
     var featureSettings = [
         { key: "prompt_all", titleKey: "sponsor.prompt_all.title", summaryKey: "sponsor.prompt_all.summary", default: false }
@@ -65,54 +79,60 @@
 
     var videoId = null;
     var segments = [];      // { start, end, category, label, actionKey, skipped, prompted }
+    var segVersion = 0;     // bumped whenever `segments` is replaced: the seekbar redraws only when it changes
+    function setSegments(list) {
+        segments = list;
+        segVersion++;
+    }
 
+    // The tick asks every 400 ms; the address changes a few times per session.
+    var VIDEO_ID_RE = /[?&#]v=([A-Za-z0-9_-]{11})/;
+    var lastLocation = null, lastLocationId = null;
     function currentVideoId() {
-        var match = /[?&#]v=([A-Za-z0-9_-]{11})/.exec(location.hash || location.search || "");
-        return match ? match[1] : null;
+        var loc = location.hash || location.search || "";
+        if (loc !== lastLocation) {
+            var match = VIDEO_ID_RE.exec(loc);
+            lastLocation = loc;
+            lastLocationId = match ? match[1] : null;
+        }
+        return lastLocationId;
+    }
+
+    // The stored mode, decoded once per distinct stored text (the storage itself is read on every call, a change
+    // made in the settings hub takes effect on the next tick).
+    var modeCache = Object.create(null);
+    function storedMode(key) {
+        try {
+            var raw = localStorage.getItem(MODE_KEYS[key] || (STORAGE_PREFIX + key.toUpperCase() + "_MODE"));
+            if (!raw) return null;
+            var c = modeCache[key];
+            if (!c || c.raw !== raw) c = modeCache[key] = { raw: raw, mode: JSON.parse(raw) };
+            return c.mode;
+        } catch (e) {}
+        return null;
     }
 
     // 3 options per category: "skip" (automatic), "prompt" (manual overlay), "off" (disabled)
     function getCategoryMode(key) {
         if (!feature.enabled()) return "off";
         var globalPrompt = feature.settings.get("prompt_all");
-        var rawMode = null;
-        try {
-            var raw = localStorage.getItem("yt.leanback.default::YOUTV_SPONSORBLOCK_" + key.toUpperCase() + "_MODE");
-            if (raw) rawMode = JSON.parse(raw);
-        } catch (e) {}
+        var rawMode = storedMode(key);
         if (rawMode === "off") return "off";
         if (rawMode === "prompt") return "prompt";
         if (rawMode === "skip") return globalPrompt ? "prompt" : "skip";
-        var isManual = feature.settings.get(key + "_prompt");
-        var isAuto = feature.settings.get(key);
-        if (isManual || (isAuto && globalPrompt)) return "prompt";
-        if (isAuto) return "skip";
-        return "off";
+        if (!feature.settings.get(key)) return "off";
+        return globalPrompt ? "prompt" : "skip";
     }
 
-    function setCategoryMode(key, mode) {
-        var upper = key.toUpperCase();
-        try {
-            localStorage.setItem("yt.leanback.default::YOUTV_SPONSORBLOCK_" + upper + "_MODE", JSON.stringify(mode));
-            if (mode === "skip") {
-                localStorage.setItem("yt.leanback.default::YOUTV_SPONSORBLOCK_" + upper, '{"data":true}');
-                localStorage.setItem("yt.leanback.default::YOUTV_SPONSORBLOCK_" + upper + "_PROMPT", '{"data":false}');
-            } else if (mode === "prompt") {
-                localStorage.setItem("yt.leanback.default::YOUTV_SPONSORBLOCK_" + upper, '{"data":false}');
-                localStorage.setItem("yt.leanback.default::YOUTV_SPONSORBLOCK_" + upper + "_PROMPT", '{"data":true}');
-            } else {
-                localStorage.setItem("yt.leanback.default::YOUTV_SPONSORBLOCK_" + upper, '{"data":false}');
-                localStorage.setItem("yt.leanback.default::YOUTV_SPONSORBLOCK_" + upper + "_PROMPT", '{"data":false}');
-            }
-        } catch (e) {}
-    }
-
-    function enabledCategories() {
-        return CATEGORIES.filter(function (c) {
-            var skipMode = getCategoryMode(c.key);
-            var seekbarOn = seekbarFeature && seekbarFeature.enabled() && seekbarFeature.settings.get(c.key + "_seekbar");
-            return skipMode !== "off" || seekbarOn;
-        });
+    // Keys of the categories that are skipped, prompted or drawn on the seekbar.
+    function enabledKeys() {
+        var keys = [];
+        var barOn = !!(seekbarFeature && seekbarFeature.enabled());
+        for (var i = 0; i < CATEGORY_KEYS.length; i++) {
+            var key = CATEGORY_KEYS[i];
+            if (getCategoryMode(key) !== "off" || (barOn && seekbarFeature.settings.get(key + "_seekbar"))) keys.push(key);
+        }
+        return keys;
     }
 
     // Short-lived, bounded cache, including 404s. Never share mutable skipped flags.
@@ -144,19 +164,19 @@
     var loadRetries = 0;
     var lastKeyCheckAt = 0;
     function categoriesKey() {
-        return enabledCategories().map(function (c) { return c.key; }).join(",");
+        return enabledKeys().join(",");
     }
 
     var loadSeq = 0;
     function load(id) {
         var mySeq = ++loadSeq;
-        segments = [];
-        var categories = enabledCategories();
-        loadedKey = categories.map(function (c) { return c.key; }).join(",");
+        setSegments([]);
+        var keys = enabledKeys();
+        loadedKey = keys.join(",");
         loadFailedAt = 0;
-        if (!categories.length) return;
+        if (!keys.length) return;
         var url = "https://sponsor.ajay.app/api/skipSegments?videoID=" + id +
-            "&categories=" + encodeURIComponent(JSON.stringify(categories.map(function (c) { return c.key; })));
+            "&categories=" + encodeURIComponent(JSON.stringify(keys));
         requestSegments(url, function (status, body) {
             if (id !== videoId || mySeq !== loadSeq) return; // other video, or superseded by a newer load
             if (status !== 200) {
@@ -169,33 +189,29 @@
             var list;
             try { list = youtv.rawParse(body); } catch (e) { return; }
             if (!Array.isArray(list)) return;
-            var labels = {};
-            var actions = {};
-            CATEGORIES.forEach(function (c) {
-                labels[c.key] = c.labelKey;
-                actions[c.key] = c.actionKey;
-            });
-            segments = list.filter(function (s) {
-                return s && Array.isArray(s.segment) && (s.actionType || "skip") === "skip" && s.segment[1] > s.segment[0];
-            }).map(function (s) {
-                return {
+            var found = [];
+            for (var i = 0; i < list.length; i++) {
+                var s = list[i];
+                if (!(s && Array.isArray(s.segment) && (s.actionType || "skip") === "skip" && s.segment[1] > s.segment[0])) continue;
+                found.push({
                     start: s.segment[0],
                     end: s.segment[1],
                     category: s.category,
-                    label: labels[s.category] || s.category,
-                    actionKey: actions[s.category] || "sponsor.prompt.action",
+                    label: LABELS[s.category] || s.category,
+                    actionKey: ACTIONS[s.category] || "sponsor.prompt.action",
                     skipped: false,
                     prompted: false
-                };
-            });
+                });
+            }
+            setSegments(found);
             youtv.report("sponsorblock: " + segments.length + " segment(s) for " + id);
-            updateSeekbarMarkers();
+            updateSeekbarMarkers(feature.enabled(), !!(seekbarFeature && seekbarFeature.enabled()));
         });
     }
 
     // ---- notices, prompts and seekbar styles --------------------------------------------------
-    var sheet = new CSSStyleSheet();
     try {
+        var sheet = new CSSStyleSheet();
         sheet.replaceSync(
             ".birdy-skip-notice, .farotv-skip-notice," +
             ".birdy-skip-prompt, .farotv-skip-prompt {" +
@@ -215,8 +231,7 @@
             "[dir='rtl'] .birdy-skip-prompt, [dir='rtl'] .farotv-skip-prompt { right: auto; left: 4.5rem; }" +
             ".birdy-skip-notice b, .farotv-skip-notice b { color: #ffffff; font-weight: 500; margin-left: 0.3rem; }" +
             ".birdy-skip-icon { width: 1.4rem; height: 1.4rem; fill: #ffffff; margin-left: 0.6rem; vertical-align: middle; flex-shrink: 0; }" +
-            "[dir='rtl'] .birdy-skip-icon { margin-left: 0; margin-right: 0.6rem; transform: scaleX(-1); }" +
-            ".birdy-setting-prompt-button { outline: none; cursor: pointer; }");
+            "[dir='rtl'] .birdy-skip-icon { margin-left: 0; margin-right: 0.6rem; transform: scaleX(-1); }");
         document.adoptedStyleSheets = document.adoptedStyleSheets.concat([sheet]);
     } catch (e) {}
 
@@ -336,6 +351,8 @@
         try {
             var hub = document.getElementById("birdytv-settings-hub");
             if (hub && hub.style && hub.style.display !== "none") return false;
+            // The settings screen of today is .birdy-yt-screen, it has no such id.
+            if (window.birdyTvSettingsHub && typeof window.birdyTvSettingsHub.isOpen === "function" && window.birdyTvSettingsHub.isOpen()) return false;
             var speedDrawer = document.getElementById("birdy-custom-speed-drawer");
             if (speedDrawer && speedDrawer.style && speedDrawer.style.display !== "none") return false;
 
@@ -356,6 +373,17 @@
         return true;
     }
 
+    // Jumps to the end of a segment chosen from the prompt (OK on the remote, or a click).
+    function skipPromptTarget(target, logIt) {
+        var video = document.querySelector("video");
+        if (video && isFinite(video.duration)) {
+            target.skipped = true;
+            video.currentTime = Math.min(target.end, video.duration - 0.1);
+            showNotice(target.label);
+            if (logIt) youtv.report("sponsorblock: prompt-skipped " + target.label + " " + target.start.toFixed(1) + "-" + target.end.toFixed(1));
+        }
+    }
+
     function onPromptKeyDown(e) {
         if (!isPromptShowing() || !activePromptSegment) return;
         if (!isVideoPlayerFocused()) return;
@@ -366,13 +394,7 @@
             if (e.stopImmediatePropagation) e.stopImmediatePropagation();
             var target = activePromptSegment;
             hidePrompt();
-            var video = document.querySelector("video");
-            if (video && isFinite(video.duration)) {
-                target.skipped = true;
-                video.currentTime = Math.min(target.end, video.duration - 0.1);
-                showNotice(target.label);
-                youtv.report("sponsorblock: prompt-skipped " + target.label + " " + target.start.toFixed(1) + "-" + target.end.toFixed(1));
-            }
+            skipPromptTarget(target, true);
         }
     }
 
@@ -418,12 +440,7 @@
                 if (!activePromptSegment) return;
                 var target = activePromptSegment;
                 hidePrompt();
-                var video = document.querySelector("video");
-                if (video && isFinite(video.duration)) {
-                    target.skipped = true;
-                    video.currentTime = Math.min(target.end, video.duration - 0.1);
-                    showNotice(target.label);
-                }
+                skipPromptTarget(target, false);
             };
         }
         var inPlayer = mountOverlay(prompt);
@@ -445,6 +462,25 @@
     // flashing) and it tracks focus/unfocus/fade/scrub animations at 60fps in the GPU.
     var lastMarkersKey = "";
     var lastBarSelector = "";
+    // What the gradient on the seekbar was built for (video, rounded duration, segments, categories drawn): while
+    // it is the same, the tick does not rebuild the key and the gradient.
+    var drawnVideoId = null, drawnDuration = -1, drawnVersion = -1, drawnMask = -1;
+    var gradientSet = false;
+
+    // The bar is looked up with attribute selectors that scan the whole page. A bar that is there is trusted for
+    // BAR_RECHECK_MS (until it leaves the page); a missing one (controls hidden, the usual state) is looked for
+    // every BAR_MISS_MS, or right away after a key press or a focus change, which is what shows the controls.
+    var BAR_RECHECK_MS = 2000;
+    var BAR_MISS_MS = 1000;
+    var cachedBar = null, barCheckedAt = 0, nextBarSearchAt = 0;
+    function currentBar(now) {
+        if (cachedBar && cachedBar.isConnected !== false && now - barCheckedAt < BAR_RECHECK_MS) return cachedBar;
+        if (!cachedBar && now < nextBarSearchAt) return null;
+        cachedBar = findProgressBar();
+        barCheckedAt = now;
+        nextBarSearchAt = cachedBar ? 0 : now + BAR_MISS_MS;
+        return cachedBar;
+    }
 
     function findProgressBar() {
         if (!document || typeof document.querySelector !== "function") return null;
@@ -505,6 +541,9 @@
 
     function clearSeekbarMarkers() {
         lastMarkersKey = "";
+        drawnVersion = -1;
+        if (!gradientSet) return;
+        gradientSet = false;
         try {
             if (document && document.documentElement && document.documentElement.style) {
                 document.documentElement.style.removeProperty("--birdy-sb-gradient");
@@ -617,13 +656,25 @@
     }
 
     if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-        window.addEventListener("focusin", syncBarFocusState, true);
-        window.addEventListener("focusout", syncBarFocusState, true);
-        window.addEventListener("keydown", function () { setTimeout(syncBarFocusState, 30); }, true);
+        var onBarFocus = function () {
+            nextBarSearchAt = 0;
+            syncBarFocusState();
+        };
+        window.addEventListener("focusin", onBarFocus, true);
+        window.addEventListener("focusout", onBarFocus, true);
+        window.addEventListener("keydown", function () {
+            nextBarSearchAt = 0;
+            setTimeout(syncBarFocusState, 30);
+        }, true);
     }
 
-    function ensureBarRule(bar) {
+    // The selector is worked out with a page-wide query; for the same bar it is checked every BAR_RECHECK_MS.
+    var ruleBar = null, ruleCheckedAt = 0;
+    function ensureBarRule(bar, now) {
         if (!sbBarSheet || !bar) return;
+        if (bar === ruleBar && now - ruleCheckedAt < BAR_RECHECK_MS) return;
+        ruleBar = bar;
+        ruleCheckedAt = now;
         var sel = getNativeBarSelector(bar);
         if (!sel || sel === lastBarSelector) return;
         var pseudo = "::after";
@@ -679,44 +730,61 @@
         return "linear-gradient(to right, " + stops.join(", ") + ")";
     }
 
-    function updateSeekbarMarkers() {
-        if (!feature || !feature.enabled() || !seekbarFeature || !seekbarFeature.enabled()) {
-            clearSeekbarMarkers();
-            return;
-        }
+    // The first <video> of the page (what querySelector("video") finds); the tag collection is kept by the engine.
+    function findVideo() {
+        if (typeof document.getElementsByTagName === "function") return document.getElementsByTagName("video")[0] || null;
+        return typeof document.querySelector === "function" ? document.querySelector("video") : null;
+    }
+
+    var SEEKBAR_KEYS = CATEGORY_KEYS.map(function (k) { return k + "_seekbar"; });
+
+    function updateSeekbarMarkers(sbOn, barOn) {
         // Most videos have no segments: do not search for the progress bar every tick for nothing.
-        if (!segments.length) {
+        if (!sbOn || !barOn || !segments.length) {
             clearSeekbarMarkers();
             return;
         }
-        var bar = findProgressBar();
+        var now = Date.now();
+        var bar = currentBar(now);
         if (!bar) return;
 
-        var video = document.querySelector ? document.querySelector("video") : null;
-        if (!video || !isFinite(video.duration) || video.duration <= 0 || !segments.length) {
+        var video = findVideo();
+        if (!video || !isFinite(video.duration) || video.duration <= 0) {
             clearSeekbarMarkers();
             return;
         }
         var duration = video.duration;
 
-        var activeSegs = [];
+        // Categories drawn: one switch read per category present, bit i = CATEGORIES[i].
+        var seen = 0, mask = 0;
         for (var i = 0; i < segments.length; i++) {
-            var s = segments[i];
-            var isCategorySeekbar = seekbarFeature.settings.get(s.category + "_seekbar");
-            if (isCategorySeekbar !== false && CATEGORY_COLORS[s.category]) {
-                activeSegs.push(s);
-            }
+            var bit = CAT_INDEX[segments[i].category];
+            if (bit === undefined || (seen & (1 << bit))) continue;
+            seen |= 1 << bit;
+            if (seekbarFeature.settings.get(SEEKBAR_KEYS[bit]) !== false) mask |= 1 << bit;
         }
-        if (!activeSegs.length) {
+        if (!mask) {
             clearSeekbarMarkers();
             return;
         }
 
-        ensureBarRule(bar);
+        ensureBarRule(bar, now);
         syncBarFocusState();
 
-        var markersKey = (videoId || "") + ":" + Math.round(duration) + ":" + activeSegs.map(function (s) {
-            return s.category + ":" + s.start.toFixed(1) + "-" + s.end.toFixed(1);
+        var rounded = Math.round(duration);
+        if (drawnVideoId === videoId && drawnDuration === rounded && drawnVersion === segVersion && drawnMask === mask) return;
+        drawnVideoId = videoId;
+        drawnDuration = rounded;
+        drawnVersion = segVersion;
+        drawnMask = mask;
+
+        var activeSegs = [];
+        for (var j = 0; j < segments.length; j++) {
+            var cb = CAT_INDEX[segments[j].category];
+            if (cb !== undefined && (mask & (1 << cb))) activeSegs.push(segments[j]);
+        }
+        var markersKey = (videoId || "") + ":" + rounded + ":" + activeSegs.map(function (a) {
+            return a.category + ":" + a.start.toFixed(1) + "-" + a.end.toFixed(1);
         }).join(",");
 
         if (markersKey !== lastMarkersKey) {
@@ -724,169 +792,32 @@
             try {
                 if (document && document.documentElement && document.documentElement.style) {
                     document.documentElement.style.setProperty("--birdy-sb-gradient", grad);
+                    gradientSet = true;
                 }
             } catch (e) {}
             lastMarkersKey = markersKey;
         }
     }
 
-    // ---- 3-choice settings page enhancer (On, Prompt to skip, Off) ----------------------------
-    function updateButtonCheckmarks(pane, catKey) {
-        if (!pane || typeof pane.querySelectorAll !== "function") return;
-        var mode = getCategoryMode(catKey);
-        var buttons = pane.querySelectorAll("[role='button'], button");
-        if (buttons.length < 3) return;
-        var onBtn = buttons[0];
-        var promptBtn = buttons[1];
-        var offBtn = buttons[2];
-
-        function setCheck(btn, show) {
-            var svg = btn.querySelector ? btn.querySelector("svg, [class*='check'], [idomkey*='check']") : null;
-            if (svg) {
-                svg.style.display = show ? "" : "none";
-                svg.style.visibility = show ? "visible" : "hidden";
-            }
-            if (show) {
-                btn.setAttribute("aria-checked", "true");
-            } else {
-                btn.setAttribute("aria-checked", "false");
-            }
-        }
-
-        setCheck(onBtn, mode === "skip");
-        setCheck(promptBtn, mode === "prompt");
-        setCheck(offBtn, mode === "off");
-    }
-
-    function enhanceSettingsPane() {
-        if (!document || !document.body || typeof document.querySelectorAll !== "function") return;
-        var titles = document.querySelectorAll("h1, h2, h3, [class*='title'], [class*='heading']");
-        var activeCat = null;
-        var activeTitleEl = null;
-
-        for (var i = 0; i < titles.length; i++) {
-            var el = titles[i];
-            var txt = (el.textContent || "").trim();
-            if (!txt) continue;
-            for (var c = 0; c < CATEGORIES.length; c++) {
-                var cat = CATEGORIES[c];
-                var expected = youtv.t(cat.titleKey);
-                if (txt === expected || txt.indexOf(expected) !== -1 || expected.indexOf(txt) !== -1) {
-                    var p = el.closest ? (el.closest("ytlr-setting-boolean-renderer, [class*='setting'], [class*='pane'], [class*='renderer']") || el.parentElement) : el.parentElement;
-                    if (p && p.querySelectorAll) {
-                        var btns = p.querySelectorAll("[role='button'], button");
-                        if (btns.length >= 2) {
-                            activeCat = cat;
-                            activeTitleEl = el;
-                            break;
-                        }
-                    }
-                }
-            }
-            if (activeCat) break;
-        }
-        if (!activeCat || !activeTitleEl) return;
-
-        var pane = activeTitleEl.closest ? (activeTitleEl.closest("ytlr-setting-boolean-renderer, [class*='setting'], [class*='pane'], [class*='renderer']") || activeTitleEl.parentElement) : activeTitleEl.parentElement;
-        if (!pane || !pane.querySelectorAll) return;
-
-        var buttons = pane.querySelectorAll("[role='button'], button");
-        if (buttons.length < 2) return;
-
-        var onBtn = buttons[0];
-        var offBtn = buttons[buttons.length - 1];
-
-        var promptBtn = pane.querySelector ? pane.querySelector(".birdy-setting-prompt-button") : null;
-        if (!promptBtn && typeof onBtn.cloneNode === "function") {
-            promptBtn = onBtn.cloneNode(true);
-            promptBtn.className = (onBtn.className || "") + " birdy-setting-prompt-button";
-            promptBtn.setAttribute("data-category", activeCat.key);
-
-            // Replace text inside promptBtn with "Prompt to skip"
-            if (typeof document.createTreeWalker === "function") {
-                try {
-                    var walk = document.createTreeWalker(promptBtn, NodeFilter.SHOW_TEXT, null, false);
-                    var n;
-                    while ((n = walk.nextNode())) {
-                        if (n.nodeValue && n.nodeValue.trim()) {
-                            n.nodeValue = youtv.t("sponsor.option.prompt");
-                            break;
-                        }
-                    }
-                } catch (e) {}
-            } else {
-                promptBtn.textContent = youtv.t("sponsor.option.prompt");
-            }
-
-            if (offBtn.parentNode && offBtn.parentNode.insertBefore) {
-                offBtn.parentNode.insertBefore(promptBtn, offBtn);
-            }
-
-            var currentKey = activeCat.key;
-            promptBtn.addEventListener("click", function (e) {
-                if (e.preventDefault) e.preventDefault();
-                if (e.stopPropagation) e.stopPropagation();
-                setCategoryMode(currentKey, "prompt");
-                updateButtonCheckmarks(pane, currentKey);
-            }, true);
-
-            promptBtn.addEventListener("keydown", function (e) {
-                var code = e.keyCode || e.which;
-                if (code === 13 || code === 23) {
-                    if (e.preventDefault) e.preventDefault();
-                    if (e.stopPropagation) e.stopPropagation();
-                    setCategoryMode(currentKey, "prompt");
-                    updateButtonCheckmarks(pane, currentKey);
-                } else if (code === 38 && onBtn.focus) {
-                    if (e.preventDefault) e.preventDefault();
-                    if (e.stopPropagation) e.stopPropagation();
-                    onBtn.focus();
-                } else if (code === 40 && offBtn.focus) {
-                    if (e.preventDefault) e.preventDefault();
-                    if (e.stopPropagation) e.stopPropagation();
-                    offBtn.focus();
-                }
-            }, true);
-
-            onBtn.addEventListener("keydown", function (e) {
-                var code = e.keyCode || e.which;
-                if (code === 40 && promptBtn.focus) {
-                    if (e.preventDefault) e.preventDefault();
-                    if (e.stopPropagation) e.stopPropagation();
-                    promptBtn.focus();
-                }
-            }, true);
-
-            offBtn.addEventListener("keydown", function (e) {
-                var code = e.keyCode || e.which;
-                if (code === 38 && promptBtn.focus) {
-                    if (e.preventDefault) e.preventDefault();
-                    if (e.stopPropagation) e.stopPropagation();
-                    promptBtn.focus();
-                }
-            }, true);
-
-            onBtn.addEventListener("click", function () {
-                setCategoryMode(currentKey, "skip");
-                setTimeout(function () { updateButtonCheckmarks(pane, currentKey); }, 50);
-            }, true);
-
-            offBtn.addEventListener("click", function () {
-                setCategoryMode(currentKey, "off");
-                setTimeout(function () { updateButtonCheckmarks(pane, currentKey); }, 50);
-            }, true);
-        }
-
-        updateButtonCheckmarks(pane, activeCat.key);
-    }
-
     // ---- main playback tick -------------------------------------------------------------------
+    // A category's mode costs several storage reads; within one tick it is read once.
+    var tickModes = null;
+    function modeOf(category) {
+        if (!tickModes) tickModes = Object.create(null);
+        var m = tickModes[category];
+        if (m === undefined) m = tickModes[category] = getCategoryMode(category);
+        return m;
+    }
+
     setInterval(function () {
         if (typeof document !== "undefined" && document.hidden) return;
-        var id = (feature.enabled() || (seekbarFeature && seekbarFeature.enabled())) ? currentVideoId() : null;
+        tickModes = null;
+        var sbOn = feature.enabled();
+        var barOn = !!(seekbarFeature && seekbarFeature.enabled());
+        var id = (sbOn || barOn) ? currentVideoId() : null;
         if (id !== videoId) {
             videoId = id;
-            segments = [];
+            setSegments([]);
             loadRetries = 0;
             hidePrompt();
             clearSeekbarMarkers();
@@ -902,11 +833,11 @@
             lastKeyCheckAt = tickNow;
             if (categoriesKey() !== loadedKey) load(videoId);
         }
-        updateSeekbarMarkers();
+        updateSeekbarMarkers(sbOn, barOn);
         if (isPromptShowing()) syncPromptPosition();
 
-        if (!segments.length || !feature.enabled()) return;
-        var video = document.querySelector("video");
+        if (!segments.length || !sbOn) return;
+        var video = findVideo();
         if (!video || video.paused || !isFinite(video.duration)) {
             if (isPromptShowing()) hidePrompt();
             return;
@@ -926,10 +857,8 @@
         for (var i = 0; i < segments.length; i++) {
             var s = segments[i];
             var inRange = t >= s.start && t < s.end - 0.5;
-            // The mode costs several storage reads; it only matters for a segment being played or
-            // one that was skipped and may need re-arming.
             if (!inRange && !s.skipped) continue;
-            var mode = getCategoryMode(s.category);
+            var mode = modeOf(s.category);
             if (mode === "prompt" && s.skipped && (t < s.start - 0.5 || t >= s.end)) {
                 s.skipped = false;
             }
