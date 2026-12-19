@@ -55,14 +55,20 @@
     // ---- accent colour ------------------------------------------------------------------------
     // YouTube TV's red accent is maintained and unified into Birdy Red.
     var RED = /rgba?\(225, 0, 45(?:, [0-9.]+)?\)|rgb\(255, 0, 51\)|rgb\(255, 0, 0\)|rgb\(255, 39, 145\)|#ff0033\b|#f03\b|#ff0000\b|#f00\b|#ff2791\b/gi;
-    function redAccent(value) {
-        return value.replace(RED, function (m) {
-            if (/39, 145|2791/i.test(m)) return "#FF3741";
-            var alpha = /225, 0, 45, ([0-9.]+)/.exec(m);
-            return alpha ? "rgba(255, 32, 40, " + alpha[1] + ")" : "#FF2028";
-        });
+    // The same colours without the g flag: test() on it keeps no position between calls.
+    var HAS_RED = new RegExp(RED.source, "i");
+    var PINK_RE = /39, 145|2791/i;
+    var ALPHA_RE = /225, 0, 45, ([0-9.]+)/;
+    function recolorMatch(m) {
+        if (PINK_RE.test(m)) return "#FF3741";
+        var alpha = ALPHA_RE.exec(m);
+        return alpha ? "rgba(255, 32, 40, " + alpha[1] + ")" : "#FF2028";
     }
-    var accent = new CSSStyleSheet();
+    function redAccent(value) {
+        return value.replace(RED, recolorMatch);
+    }
+    var accentSheet = new CSSStyleSheet();
+    var rulesBeforeScan = 0;
     var seenRules = {};
     var accentRules = [];
     // Walk CSS in small scheduled slices instead of scanning all sheets in one task.
@@ -72,24 +78,30 @@
     var lastSheetCount = -1;
     var metrics = window.__farotvDiagnostics ? { passes: 0, slices: 0, rules: 0, ms: 0, maxSliceMs: 0 } : null;
     if (metrics) window.__farotvBrandingPerformance = metrics;
+    var hasPerfNow = !!(window.performance && typeof performance.now === "function");
     function now() {
-        return window.performance && typeof performance.now === "function" ? performance.now() : Date.now();
+        return hasPerfNow ? performance.now() : Date.now();
     }
+    // A slice stops after SLICE_MS or SLICE_RULES rules, the clock is read every 16 rules.
+    var SLICE_MS = 4;
+    var SLICE_RULES = 1024;
+    var GROUP_RE = /^@(-webkit-)?keyframes/i;
     // `wrap` lists the conditions of the enclosing @media/@supports/... rules (outermost first). A recoloured rule
     // is emitted inside them again: flattened to top level it would apply in every situation.
     function collectRule(rule, wrap) {
         if (!rule.style || !rule.selectorText) return;
-        var css = rule.style.cssText;
-        RED.lastIndex = 0;
+        var style = rule.style;
+        var css = style.cssText;
+        // Almost no rule has a red in it: the key is only built for those.
+        if (!HAS_RED.test(css)) return;
         var seenKey = (wrap && wrap.length ? wrap.join("{") + "{" : "") + rule.selectorText + css;
-        if (!RED.test(css) || seenRules[seenKey]) return;
+        if (seenRules[seenKey]) return;
         seenRules[seenKey] = true;
         var decls = [];
-        for (var j = 0; j < rule.style.length; j++) {
-            var prop = rule.style[j];
-            var value = rule.style.getPropertyValue(prop);
-            RED.lastIndex = 0;
-            if (!RED.test(value)) continue;
+        for (var j = 0; j < style.length; j++) {
+            var prop = style[j];
+            var value = style.getPropertyValue(prop);
+            if (!HAS_RED.test(value)) continue;
             decls.push(prop + ": " + redAccent(value) + " !important");
         }
         if (decls.length) {
@@ -98,42 +110,43 @@
             accentRules.push(text);
         }
     }
+    function recordSlice(started, count) {
+        if (!metrics) return;
+        var elapsed = now() - started;
+        metrics.slices++; metrics.rules += count; metrics.ms += elapsed;
+        metrics.maxSliceMs = Math.max(metrics.maxSliceMs, elapsed);
+    }
     function scanSlice() {
         var started = now();
         var count = 0;
-        while (pendingRules.length && count < 64 && (count === 0 || now() - started < 4)) {
+        while (pendingRules.length && count < SLICE_RULES && (count === 0 || (count & 15) !== 0 || now() - started < SLICE_MS)) {
             var frame = pendingRules[pendingRules.length - 1];
             try {
                 if (frame.index >= frame.rules.length) { pendingRules.pop(); continue; }
                 var rule = frame.rules[frame.index++];
                 count++;
-                if (rule.cssRules && !rule.selectorText) {
+                if (rule.selectorText) {
+                    collectRule(rule, frame.wrap);
+                } else if (rule.cssRules) {
                     var head = String(rule.cssText || "");
                     head = head.slice(0, Math.max(0, head.indexOf("{"))).trim();
                     // Keyframes hold no selectors worth recolouring; other groups keep their condition.
-                    if (/^@(-webkit-)?keyframes/i.test(head)) continue;
+                    if (GROUP_RE.test(head)) continue;
                     pendingRules.push({ rules: rule.cssRules, index: 0, wrap: head ? frame.wrap.concat([head]) : frame.wrap });
-                } else collectRule(rule, frame.wrap);
+                }
             } catch (ignored) { pendingRules.pop(); }
         }
-        function recordSlice() {
-            if (!metrics) return;
-            var elapsed = now() - started;
-            metrics.slices++; metrics.rules += count; metrics.ms += elapsed;
-            metrics.maxSliceMs = Math.max(metrics.maxSliceMs, elapsed);
-        }
-        if (pendingRules.length) { recordSlice(); setTimeout(scanSlice, 0); return; }
+        if (pendingRules.length) { recordSlice(started, count); setTimeout(scanSlice, 0); return; }
         if (accentRules.length !== rulesBeforeScan) {
             try {
-                accent.replaceSync(accentRules.join("\n"));
+                accentSheet.replaceSync(accentRules.join("\n"));
                 youtv.report("branding: " + accentRules.length + " red rule(s) recoloured");
             } catch (e) { youtv.report("branding: recolour failed: " + e); }
         }
         scanning = false;
-        recordSlice();
+        recordSlice(started, count);
         if (rescan) { rescan = false; recolor(); }
     }
-    var rulesBeforeScan = 0;
     function recolor() {
         var sheets = document.styleSheets;
         if (sheets.length === lastSheetCount) return;
@@ -149,7 +162,7 @@
         setTimeout(scanSlice, 0);
     }
     try {
-        document.adoptedStyleSheets = document.adoptedStyleSheets.concat([accent]);
+        document.adoptedStyleSheets = document.adoptedStyleSheets.concat([accentSheet]);
     } catch (e) {}
     recolor();
     // YouTube loads more stylesheets as you move around; check again for a while.
