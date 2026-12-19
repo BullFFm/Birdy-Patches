@@ -186,3 +186,41 @@ test('members-only removes a Join button inside a tab but never the tab itself',
     assert.deepEqual(out.data.contents.items.map(i => i.tabRenderer.title), ['Home']);
     assert.deepEqual(out.data.contents.items[0].tabRenderer.content.sectionListRenderer.contents.map(label), ['v1']);
 });
+test('members-only removes only the membership side of ypc (paid content), never rent / buy offers', () => {
+    const input = { contents: { items: [
+        { ypcMembershipOfferRenderer: { id: 1 } }, { ypcGetMembershipCheckoutEndpoint: {} },
+        { openPopupAction: { popup: { ypcSponsorshipsClickwrapRenderer: {} } } },
+        { ypcOfferModuleRenderer: {} }, { ypcTrailerRenderer: {} }, { ypcGetOfflineUpsellEndpoint: {} },
+        { ypcMembershipNote: {}, keep: 1 }, { yesterdayRenderer: {} }, tile(1)],
+        offer: { ypcMembershipCheckoutCommand: {}, ypcCheckoutCommand: {}, keep: 1 } } };
+    const out = run(members(), structuredClone(input));
+    assert.deepEqual(out.data.contents.items.map(i => Object.keys(i)[0]),
+        ['ypcOfferModuleRenderer', 'ypcTrailerRenderer', 'ypcGetOfflineUpsellEndpoint', 'ypcMembershipNote', 'yesterdayRenderer', 'tileRenderer']);
+    assert.deepEqual(out.data.contents.offer, { ypcCheckoutCommand: {}, keep: 1 });
+    assert.equal(out.removed[0], 4);   // 3 list items + 1 field of an object
+    assert.ok(members().features[0].treeFilter.markers.test('{"a":{"ypcMembershipOfferRenderer":{}}}'));
+});
+test('members-only removes a Join / "Стать спонсором" button by its label, whatever commands it carries', () => {
+    const generic = { innertubeCommand: { ypcGetOffersEndpoint: { params: 'x' } } };   // no membership name in the command
+    const input = { header: { buttons: [
+        { buttonViewModel: { title: 'Включить микс', onTap: {} } },
+        { buttonViewModel: { title: 'Стать спонсором', onTap: generic } },
+        { buttonRenderer: { text: { simpleText: 'Join' }, navigationEndpoint: generic } },
+        { buttonRenderer: { text: { runs: [{ text: 'Become a member' }] } } },
+        { toggleButtonRenderer: { defaultText: { simpleText: 'x' }, text: { simpleText: 'Присоединиться' } } },
+        { buttonViewModel: { titleFormatted: { content: 'Devenir membre' } } },
+        { buttonViewModel: { title: 'Вы подписаны' } },
+        { buttonViewModel: { title: 'Join the party' } },
+        { buttonRenderer: { text: { simpleText: 'Rent' }, navigationEndpoint: generic } },
+        { buttonRenderer: { text: { simpleText: 'Buy' } } }] },
+        contents: { items: [{ videoRenderer: { title: { simpleText: 'Join' } } }, tile(1)] } };
+    const env = members();
+    const out = run(env, structuredClone(input));
+    const rest = out.data.header.buttons.map(b => { const v = Object.values(b)[0]; return v.title || v.text.simpleText; });
+    assert.deepEqual(rest, ['Включить микс', 'Вы подписаны', 'Join the party', 'Rent', 'Buy']);
+    assert.equal(out.data.contents.items.length, 2);   // a video that is called "Join" is a video, not a button
+    assert.equal(out.removed[0], 5);
+    for (const label of ['Стать спонсором', 'Присоединиться', 'Devenir membre', 'Become a member', 'Join', 'Приєднатися', 'Mitglied werden']) {
+        assert.ok(env.features[0].treeFilter.markers.test('{"title":"' + label + '"}'), label);
+    }
+});
