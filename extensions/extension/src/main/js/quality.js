@@ -1308,23 +1308,47 @@
     // speedNav = { list, items, idx, openedAt, select(rate) } while the drawer takes keys, else null.
     var speedNav = null;
 
-    // Scrolls the list so that el is inside it (or centered). Offsets come from getBoundingClientRect:
-    // offsetTop is relative to the drawer here, not to the list (the list is not positioned).
-    function scrollSpeedItemIntoView(nav, el, center) {
-        var list = nav.list;
+    // Scrolls the list so that el is inside it (or centered). The rows sit in a track that is moved with a
+    // transform: a TV WebView that ignores scrollTop on this box (the first version scrolled with it and the
+    // focus walked off the screen) still draws it. Offsets are layout pixels (offsetTop is relative to the
+    // track, which is positioned).
+    var SPEED_EDGE = 12;
+    // Height of the window the rows are seen through. The list is also capped to it, so that it can never be
+    // taller than the screen even when the drawer is not pinned to the viewport by the page.
+    function speedViewHeight(nav) {
+        var list = nav.list, h = list.clientHeight || 0;
         try {
-            var lr = list.getBoundingClientRect(), er = el.getBoundingClientRect();
-            var d;
-            if (center) d = (er.top + er.height / 2) - (lr.top + lr.height / 2);
-            else if (er.bottom > lr.bottom - 12) d = er.bottom - lr.bottom + 12;
-            else if (er.top < lr.top + 12) d = er.top - lr.top - 12;
+            var vh = window.innerHeight || (document.documentElement && document.documentElement.clientHeight) || 0;
+            var room = vh > 0 ? vh - list.getBoundingClientRect().top - 32 : 0;
+            if (room > 0 && (h <= 0 || room < h)) h = room;
+        } catch (e) {}
+        if (!(h > 98)) h = 98;
+        if (nav.capped !== h) {
+            nav.capped = h;
+            list.style.setProperty("max-height", h + "px", "important");
+        }
+        return h;
+    }
+    function scrollSpeedItemIntoView(nav, el, center) {
+        var track = nav.track;
+        if (!track) return;
+        try {
+            var view = speedViewHeight(nav);
+            var top = el.offsetTop || 0, h = el.offsetHeight || 98;
+            var cur = nav.offset || 0;
+            var off;
+            if (center) off = top + h / 2 - view / 2;
+            else if (top - SPEED_EDGE < cur) off = top - SPEED_EDGE;
+            else if (top + h + SPEED_EDGE > cur + view) off = top + h + SPEED_EDGE - view;
             else return;
-            var before = list.scrollTop;
-            list.scrollTop = before + d;
-            // A WebView that ignores scrollTop on this box still honours scrollIntoView.
-            if (list.scrollTop === before && Math.abs(d) > 1 && typeof el.scrollIntoView === "function") {
-                el.scrollIntoView({ block: center ? "center" : "nearest" });
-            }
+            var total = track.scrollHeight || track.offsetHeight || 0;
+            var max = Math.max(0, total - view);
+            off = Math.max(0, Math.min(max, off));
+            if (off === cur) return;
+            nav.offset = off;
+            var t = "translateY(" + (-off) + "px)";
+            track.style.setProperty("transform", t, "important");
+            track.style.setProperty("-webkit-transform", t, "important");
         } catch (e) {}
     }
 
@@ -1353,7 +1377,12 @@
                 var row = nav.items[nav.idx];
                 if (row) nav.select(parseFloat(row.getAttribute("data-rate")));
             }
-        } else if (code === 4 || code === 27 || code === 8 || code === 37) { // Back / Escape / Backspace / Left
+        } else if (code === 4 || code === 27 || code === 8) { // Back / Escape / Backspace
+            // The native "Video speed" dialog is still open under the drawer. The real key goes on to the app
+            // untouched and closes it: one Back, as without the drawer (a second one leaves the player).
+            closeCustomSpeedDrawer();
+            return;
+        } else if (code === 37) { // Left closes the drawer too, with one Back for the native dialog
             closeCustomSpeedDrawer();
             dismissNativeSpeedDialog();
         } else if (code !== 39) { // Right is swallowed too; anything else goes on to the app
@@ -1379,13 +1408,13 @@
     // "Video speed" dialog behind: it is shown again by the close, still contains the heading, and
     // checkSpeedMenuState reopened the drawer 750 ms later. Dismiss it the way a chosen rate does.
     // Sent to <body>, not the focused drawer row, so the drawer's own key handler does not see it.
+    // ONE Back only: Escape and Android Back both close the dialog, so sending both made the second one
+    // leave the player for the home screen.
     function dismissNativeSpeedDialog() {
-        [27, 4].forEach(function (code) {
-            try {
-                var evt = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, keyCode: code, which: code });
-                (document.body || document.documentElement).dispatchEvent(evt);
-            } catch (e) {}
-        });
+        try {
+            var evt = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Escape", keyCode: 27, which: 27 });
+            (document.body || document.documentElement).dispatchEvent(evt);
+        } catch (e) {}
     }
 
     function closeCustomSpeedDrawer(immediate) {
@@ -1578,16 +1607,22 @@
         list.id = "birdy-speed-list";
         list.setAttribute("role", "menu");
         list.style.cssText =
+            "display: block !important; " +
+            "flex: 1 1 0 !important; " +
+            "min-height: 0 !important; " +
+            "overflow: hidden !important; " +
+            "outline: none !important;";
+        // The rows live in a track that is moved with a transform (see scrollSpeedItemIntoView).
+        var track = document.createElement("div");
+        track.id = "birdy-speed-track";
+        track.style.cssText =
+            "position: relative !important; " +
             "display: flex !important; " +
             "flex-direction: column !important; " +
             "gap: 12px !important; " +
-            "flex: 1 1 0 !important; " +
-            "min-height: 0 !important; " +
-            "overflow-y: auto !important; " +
-            "overflow-x: hidden !important; " +
-            "scrollbar-width: none !important; " +
-            "outline: none !important; " +
-            "padding-bottom: 24px !important;";
+            "padding-bottom: 24px !important; " +
+            "will-change: transform !important;";
+        list.appendChild(track);
         drawer.appendChild(list);
 
         function onSelectRate(rate) {
@@ -1604,13 +1639,8 @@
 
             closeCustomSpeedDrawer();
 
-            // Dismiss native settings menu as well
-            [27, 4].forEach(function (code) {
-                try {
-                    var evt = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, keyCode: code, which: code });
-                    (document.activeElement || document.body || window).dispatchEvent(evt);
-                } catch (e) {}
-            });
+            // Dismiss the native speed dialog as well: one Back (two would leave the player)
+            dismissNativeSpeedDialog();
 
             // Only the speed is re-asserted: applyAllTweaks(true) would also reset a quality picked by hand
             // for this video and re-force the default caption and audio track.
@@ -1624,7 +1654,7 @@
 
         var itemsList = [];
         var activeItem = null;
-        var nav = { list: list, items: itemsList, idx: 0, openedAt: Date.now(), select: onSelectRate };
+        var nav = { list: list, track: track, items: itemsList, idx: 0, openedAt: Date.now(), offset: 0, select: onSelectRate };
 
         for (var i = 0; i < SPEED_RATES.length; i++) {
             (function (idx) {
@@ -1662,7 +1692,7 @@
                     onSelectRate(rate);
                 };
 
-                list.appendChild(item);
+                track.appendChild(item);
                 itemsList.push(item);
                 if (isSelected) activeItem = item;
             })(i);
