@@ -1384,14 +1384,12 @@
                     nav.select(parseFloat(row.getAttribute("data-rate")));
                 }
             }
-        } else if (code === 4 || code === 27 || code === 8) { // Back / Escape / Backspace
-            // The native "Video speed" dialog is still open under the drawer. The real key goes on to the app
-            // untouched and closes it: one Back, as without the drawer (a second one leaves the player).
+        } else if (code === 4 || code === 27 || code === 8 || code === 37) { // Back / Escape / Backspace / Left
+            // The native "Video speed" dialog is still open under the drawer. The drawer had the DOM focus, so
+            // a real Back would start outside the app: it is swallowed and one Back of our own is sent from the
+            // app's focused element once the focus is back there.
             closeCustomSpeedDrawer();
-            return;
-        } else if (code === 37) { // Left closes the drawer too, with one Back for the native dialog
-            closeCustomSpeedDrawer();
-            dismissNativeSpeedDialog();
+            endSpeedDialog();
         } else if (code !== 39) { // Right is swallowed too; anything else goes on to the app
             return;
         }
@@ -1411,18 +1409,54 @@
         window.removeEventListener("keydown", onSpeedDrawerKey, true);
     }
 
+    var SPEED_OWN_NODES = "#birdy-custom-speed-drawer, #birdy-speed-backdrop, #birdytv-settings-hub, .farotv-hub-screen";
+    // The app's own DOM focus, remembered so that it can be given back: the drawer takes the focus for its rows,
+    // and with the focus left on <body> (outside the app) the app ignores every key, Back included.
+    var lastAppFocus = null;
+    function isAppFocusNode(el) {
+        return !!el && el !== document.body && el !== document.documentElement && el.nodeType === 1 && !(el.closest && el.closest(SPEED_OWN_NODES));
+    }
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+        window.addEventListener("focusin", function (e) {
+            if (isAppFocusNode(e.target)) lastAppFocus = e.target;
+        }, true);
+    }
+    function restoreAppFocus() {
+        try {
+            if (isAppFocusNode(document.activeElement)) return;
+            var t = lastAppFocus;
+            if (!(t && document.documentElement.contains(t))) {
+                t = speedNativeDialog && document.documentElement.contains(speedNativeDialog)
+                    ? speedNativeDialog.querySelector("[focused], .focused, [aria-selected='true'], [tabindex]") : null;
+            }
+            if (t && typeof t.focus === "function") t.focus({ preventScroll: true });
+        } catch (e) {}
+    }
+
     // Closing the drawer without choosing a rate (Back, Left, click on the backdrop) used to leave the native
     // "Video speed" dialog behind: it is shown again by the close, still contains the heading, and
-    // checkSpeedMenuState reopened the drawer 750 ms later. Dismiss it the way a chosen rate does.
-    // Sent to <body>, not the focused drawer row, so the drawer's own key handler does not see it.
+    // checkSpeedMenuState reopened the drawer 750 ms later. It is closed the way a chosen rate closes it.
+    // Sent from the app's focused element (the focus is given back to it first), else from <body>.
     // ONE Back only: Escape and Android Back both close the dialog, so sending both made the second one
     // leave the player for the home screen.
     function dismissNativeSpeedDialog(backCode) {
         var code = backCode || 27;
         try {
             var evt = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: code === 27 ? "Escape" : "GoBack", keyCode: code, which: code });
-            (document.body || document.documentElement).dispatchEvent(evt);
+            var from = isAppFocusNode(document.activeElement) ? document.activeElement : (document.body || document.documentElement);
+            from.dispatchEvent(evt);
         } catch (e) {}
+    }
+    // The drawer is gone and the native dialog has to go too: first Back now, the retries run from
+    // checkSpeedMenuState. Until it is gone the dialog stays invisible.
+    function endSpeedDialog() {
+        speedPickAt = speedPickSentAt = Date.now();
+        speedPickTries = 0;
+        dismissNativeSpeedDialog();
+        if (speedNativeDialog && document.documentElement.contains(speedNativeDialog)) {
+            speedNativeDialog.style.setProperty("opacity", "0", "important");
+            speedNativeDialog.style.setProperty("pointer-events", "none", "important");
+        }
     }
 
     function closeCustomSpeedDrawer(immediate) {
@@ -1445,6 +1479,7 @@
                 nativeDialogs[nd].style.removeProperty("display");
             }
         }
+        if (!immediate) restoreAppFocus();
 
         if (immediate) {
             if (drawer && drawer.parentNode) drawer.parentNode.removeChild(drawer);
@@ -1564,7 +1599,7 @@
             "z-index: 2147483640 !important;";
         backdrop.onclick = function () {
             closeCustomSpeedDrawer();
-            dismissNativeSpeedDialog();
+            endSpeedDialog();
         };
         (document.body || document.documentElement).appendChild(backdrop);
 
@@ -1649,9 +1684,7 @@
 
             // Dismiss the native speed dialog as well: one Back (two would leave the player). If the dialog is
             // still there afterwards checkSpeedMenuState sends the other kind of Back, one at a time.
-            speedPickAt = speedPickSentAt = Date.now();
-            speedPickTries = 0;
-            dismissNativeSpeedDialog();
+            endSpeedDialog();
 
             // Only the speed is re-asserted: applyAllTweaks(true) would also reset a quality picked by hand
             // for this video and re-force the default caption and audio track.
