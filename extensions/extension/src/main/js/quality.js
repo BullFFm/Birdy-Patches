@@ -1226,7 +1226,11 @@
     // the dialog title says "Video speed" in English; the other languages were missing here (Russian and
     // French), so the native dialog was never replaced by the extended speed list there.
     var SPEED_WORD_RE = /Speed|Velocidad|Vitesse|\u0633\u0631\u0639\u0629|\u0627\u0644\u0633\u0631\u0639\u0629|\u0421\u043a\u043e\u0440\u043e\u0441\u0442/i;
-    var SPEED_VALUE_WORD_RE = /Normal|Normale|\u0639\u0627\u062f\u064a|\u041e\u0431\u044b\u0447\u043d|\d+([.,]\d+)?x/i;
+    // A rate is written with "x", with the multiplication sign "×" (U+00D7: the Russian app shows 4×, 0,25×) or with a
+    // Cyrillic "х" (U+0445). Without the sign the row stopped being recognised as soon as it showed a rate such as 4×,
+    // and the native dialog (which has no rates above 2×) opened instead of the extended list.
+    var SPEED_TIMES = "[x\u00d7\u0445]";
+    var SPEED_VALUE_WORD_RE = new RegExp("Normal|Normale|\u0639\u0627\u062f\u064a|\u041e\u0431\u044b\u0447\u043d|\\d+([.,]\\d+)?\\s*" + SPEED_TIMES, "i");
     var SPEED_ROW_RE = new RegExp("^(Speed|Playback speed|Velocidad|Vitesse|Vitesse de lecture|\\u0421\\u043a\\u043e\\u0440\\u043e\\u0441\\u0442\\u044c|" +
         "\\u0421\\u043a\\u043e\\u0440\\u043e\\u0441\\u0442\\u044c \\u0432\\u043e\\u0441\\u043f\\u0440\\u043e\\u0438\\u0437\\u0432\\u0435\\u0434\\u0435\\u043d\\u0438\\u044f|\\u0633\\u0631\\u0639\\u0629 \\u0627\\u0644\\u062a\\u0634\\u063a\\u064a\\u0644)$", "i");
     // Only titles that cannot be the settings row itself: the row of the settings menu reads "Playback speed",
@@ -1239,7 +1243,7 @@
     var SPEED_VIDEO_TITLE_RE = /Video speed|\u0421\u043a\u043e\u0440\u043e\u0441\u0442\u044c \u0432\u0438\u0434\u0435\u043e|Vitesse de la vid\u00e9o/i;
     // The rates the native dialog lists. Whatever the language of its title, a dialog with several of these
     // as separate entries is the speed dialog (the quality dialog has "1080p", captions have languages).
-    var SPEED_OPTION_RE = /^(0[.,]25|0[.,]5|0[.,]75|1[.,]25|1[.,]5|1[.,]75|2)x?$/;
+    var SPEED_OPTION_RE = new RegExp("^(0[.,]25|0[.,]5|0[.,]75|1[.,]25|1[.,]5|1[.,]75|2)" + SPEED_TIMES + "?$");
 
     function isSpeedMenuItem(el) {
         if (!el || isSettingsHubActive()) return false;
@@ -1498,6 +1502,7 @@
         if (old && old.parentNode) old.parentNode.removeChild(old);
     }
 
+    var SPEED_SUBTITLE_RE = new RegExp("^[\u2022\u00b7\\s]*(Normal|Normale|\u0639\u0627\u062f\u064a|\u041e\u0431\u044b\u0447\u043d\u0430\u044f|\u041e\u0431\u044b\u0447\u043d\u044b\u0439|\\d+([.,]\\d+)?\\s*" + SPEED_TIMES + ")$", "i");
     function updateSettingsMenuSubtitle(rate) {
         if (typeof document === "undefined") return;
         var player = findPlayer();
@@ -1517,8 +1522,10 @@
                     var el = subs[s];
                     if (el.children && el.children.length > 0) continue;
                     var st = (el.textContent || "").trim();
-                    if (/^[\•\·\s]*(Normal|Normale|عادي|Обычная|Обычный|\d+(\.\d+)?x)$/i.test(st)) {
-                        if (el.textContent !== label) el.textContent = label;
+                    if (SPEED_SUBTITLE_RE.test(st)) {
+                        // The row keeps the sign the app writes its rates with.
+                        var shown = st.indexOf("\u00d7") >= 0 ? label.replace("x", "\u00d7") : label;
+                        if (el.textContent !== shown) el.textContent = shown;
                     }
                 }
             }

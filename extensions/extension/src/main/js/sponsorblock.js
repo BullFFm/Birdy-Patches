@@ -482,6 +482,11 @@
         return cachedBar;
     }
 
+    // The bar grows when it is focused or scrubbed (the carousel of previews opens above it). A track is never
+    // thicker than this: anything taller is a container (the player bar with its carousel), and the strip drawn on
+    // it covered the whole carousel as one green square instead of lying on the bar.
+    var MAX_BAR_HEIGHT = 40;
+
     function findProgressBar() {
         if (!document || typeof document.querySelector !== "function") return null;
         // 1. Prefer the inner visual bar track (avoids outer wrapper padding offset)
@@ -501,12 +506,22 @@
                     var mc = multi.children[m];
                     if (!mc || typeof mc.getBoundingClientRect !== "function") continue;
                     var mcRect = mc.getBoundingClientRect();
-                    if (mcRect && mcRect.width >= mRect.width * 0.85 && mcRect.height >= 2 && mcRect.height <= 14) {
+                    if (mcRect && mcRect.width >= mRect.width * 0.85 && mcRect.height >= 2 && mcRect.height <= MAX_BAR_HEIGHT) {
                         return mc;
                     }
                 }
+                // A tall container (carousel open): the track is one of the elements inside it.
+                if (mRect.height > MAX_BAR_HEIGHT && typeof multi.querySelectorAll === "function") {
+                    var inside = multi.querySelectorAll("*");
+                    for (var q = 0; q < inside.length; q++) {
+                        var qe = inside[q];
+                        if (!qe || typeof qe.getBoundingClientRect !== "function") continue;
+                        var qr = qe.getBoundingClientRect();
+                        if (qr && qr.width >= mRect.width * 0.85 && qr.height >= 2 && qr.height <= MAX_BAR_HEIGHT) return qe;
+                    }
+                }
             }
-            return multi;
+            if (!multi.getBoundingClientRect || multi.getBoundingClientRect().height <= MAX_BAR_HEIGHT) return multi;
         }
 
         // 2. Look inside ytlr-progress-bar for the middle child (between current time and duration labels)
@@ -531,7 +546,7 @@
                 var cand = allPb[p];
                 if (!cand || cand.tagName === "VIDEO") continue;
                 var cr = typeof cand.getBoundingClientRect === "function" ? cand.getBoundingClientRect() : null;
-                if (cr && cr.width > 10 && cr.height >= 2 && cr.height <= 18) return cand;
+                if (cr && cr.width > 10 && cr.height >= 2 && cr.height <= MAX_BAR_HEIGHT) return cand;
                 if (!best) best = cand;
             }
             if (best) return best;
@@ -650,6 +665,11 @@
                 } else if (ae.closest && ae.closest("ytlr-progress-bar, .ytlr-progress-bar, [idomkey='progress-bar'], ytlr-multi-markers-player-bar-renderer")) {
                     isFocused = true;
                 }
+            }
+            // The app also marks the focused bar itself (focused attribute or class) while the DOM focus is elsewhere,
+            // as it can be while scrubbing with the previews open.
+            if (!isFocused && typeof document.querySelector === "function") {
+                isFocused = !!document.querySelector("ytlr-progress-bar[focused], ytlr-progress-bar.focused, ytlr-multi-markers-player-bar-renderer[focused], ytlr-multi-markers-player-bar-renderer.focused");
             }
             document.documentElement.classList.toggle("birdy-sb-bar-focused", isFocused);
         } catch (e) {}
