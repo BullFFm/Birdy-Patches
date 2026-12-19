@@ -474,7 +474,14 @@
     var BAR_MISS_MS = 1000;
     var cachedBar = null, barCheckedAt = 0, nextBarSearchAt = 0;
     function currentBar(now) {
-        if (cachedBar && cachedBar.isConnected !== false && now - barCheckedAt < BAR_RECHECK_MS) return cachedBar;
+        if (cachedBar && cachedBar.isConnected !== false && now - barCheckedAt < BAR_RECHECK_MS) {
+            try {
+                var cr = cachedBar.getBoundingClientRect ? cachedBar.getBoundingClientRect() : null;
+                if (cr && cr.height > 0 && cr.height <= MAX_BAR_HEIGHT) return cachedBar;
+            } catch (e) {
+                return cachedBar;
+            }
+        }
         if (!cachedBar && now < nextBarSearchAt) return null;
         cachedBar = findProgressBar();
         barCheckedAt = now;
@@ -510,16 +517,28 @@
                         return mc;
                     }
                 }
-                // A tall container (carousel open): the track is one of the elements inside it.
+                // A tall container (carousel open): pick the lowest thin track inside it
+                // (avoids the hint/header row above the chapter thumbnails).
                 if (mRect.height > MAX_BAR_HEIGHT && typeof multi.querySelectorAll === "function") {
                     var inside = multi.querySelectorAll("*");
+                    var bestTrack = null;
+                    var bestBottom = -1;
+                    var bestHeight = Infinity;
                     for (var q = 0; q < inside.length; q++) {
                         var qe = inside[q];
                         if (!qe || typeof qe.getBoundingClientRect !== "function") continue;
+                        var qt = (qe.textContent || "").trim();
+                        if (qt && qt.length > 0) continue; // skip text/hint rows like "Чтобы посмотреть эпизоды..."
                         var qr = qe.getBoundingClientRect();
-                        if (qr && qr.width >= mRect.width * 0.85 && qr.height >= 2 && qr.height <= MAX_BAR_HEIGHT) return qe;
+                        if (qr && qr.width >= mRect.width * 0.85 && qr.height >= 2 && qr.height <= MAX_BAR_HEIGHT) {
+                            if (qr.bottom > bestBottom + 1 || (Math.abs(qr.bottom - bestBottom) <= 1 && qr.height < bestHeight)) {
+                                bestTrack = qe;
+                                bestBottom = qr.bottom;
+                                bestHeight = qr.height;
+                            }
+                        }
                     }
-                    return null;
+                    return bestTrack;
                 }
             }
             if (multi.getBoundingClientRect && multi.getBoundingClientRect().height <= MAX_BAR_HEIGHT) return multi;

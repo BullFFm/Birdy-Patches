@@ -1534,6 +1534,9 @@
         if (typeof document === "undefined") return;
         var player = findPlayer();
         var isShort = isCurrentShort(player);
+        var customSpeedOn = getBoolSetting(isShort ? SHORTS_CUSTOM_SPEED_KEY : VIDEO_CUSTOM_SPEED_KEY, true);
+        // When custom speed drawer is disabled, don't overwrite the native menu subtitle.
+        if (!customSpeedOn && (rate === undefined || rate === null)) return;
         var defaultRate = parseFloat(getStringSetting(isShort ? SHORTS_SPEED_KEY : VIDEO_SPEED_KEY, "1")) || 1;
         var actualRate = getActualPlaybackRate(player);
         var r = (rate !== undefined && rate !== null)
