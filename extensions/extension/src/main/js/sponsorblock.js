@@ -578,9 +578,21 @@
         return null;
     }
 
+    var markedBarEl = null;
+    function setMarkedBarAttr(bar) {
+        if (markedBarEl && markedBarEl !== bar && markedBarEl.removeAttribute) {
+            try { markedBarEl.removeAttribute("data-birdy-sb-bar"); } catch (e) {}
+        }
+        markedBarEl = bar || null;
+        if (markedBarEl && markedBarEl.setAttribute) {
+            try { markedBarEl.setAttribute("data-birdy-sb-bar", "1"); } catch (e) {}
+        }
+    }
+
     function clearSeekbarMarkers() {
         lastMarkersKey = "";
         drawnVersion = -1;
+        setMarkedBarAttr(null);
         if (!gradientSet) return;
         gradientSet = false;
         try {
@@ -716,12 +728,19 @@
     var ruleBar = null, ruleCheckedAt = 0;
     function ensureBarRule(bar, now) {
         if (!sbBarSheet || !bar) return;
+        var rect = null;
+        try { rect = bar.getBoundingClientRect ? bar.getBoundingClientRect() : null; } catch (eR) {}
+        if (!rect || rect.width < 50 || rect.height < 2 || rect.height > MAX_BAR_HEIGHT) {
+            clearSeekbarMarkers();
+            return;
+        }
+        setMarkedBarAttr(bar);
         var barChanged = bar !== ruleBar;
         if (!barChanged && now - ruleCheckedAt < BAR_RECHECK_MS) return;
         ruleBar = bar;
         ruleCheckedAt = now;
-        var sel = getNativeBarSelector(bar);
-        if (!sel || (!barChanged && sel === lastBarSelector)) return;
+        var sel = "[data-birdy-sb-bar='1']";
+        if (!barChanged && sel === lastBarSelector) return;
         var pseudo = "::after";
         try {
             if (window.getComputedStyle) {
@@ -735,11 +754,11 @@
             sbBarSheet.replaceSync(
                 sel + " { position: relative !important; }\n" +
                 sel + pseudo + " { content: '' !important; position: absolute !important; left: 0 !important; right: 0 !important;" +
-                " top: calc(50% + 2.5px) !important; height: 6px !important;" +
+                " top: 50% !important; height: 6px !important;" +
                 " -webkit-transform: translateY(-50%) !important; transform: translateY(-50%) !important;" +
                 " background-image: var(--birdy-sb-gradient, none) !important; background-size: 100% 100% !important; background-repeat: no-repeat !important;" +
                 " pointer-events: none !important; border-radius: 9999px !important; z-index: 1 !important; }\n" +
-                "html.birdy-sb-bar-focused " + sel + pseudo + " { top: auto !important; bottom: 0 !important; height: 14px !important; margin-top: 0 !important; -webkit-transform: none !important; transform: none !important; }\n" +
+                "html.birdy-sb-bar-focused " + sel + pseudo + " { top: 50% !important; bottom: auto !important; height: 10px !important; margin-top: 0 !important; -webkit-transform: translateY(-50%) !important; transform: translateY(-50%) !important; }\n" +
                 "ytlr-progress-bar [idomkey*='playhead'], ytlr-progress-bar [idomkey*='scrubber'], ytlr-progress-bar [idomkey*='thumb']," +
                 " ytlr-progress-bar [class*='playhead'], ytlr-progress-bar [class*='scrubber'], ytlr-progress-bar [class*='thumb'] { z-index: 10 !important; }"
             );
