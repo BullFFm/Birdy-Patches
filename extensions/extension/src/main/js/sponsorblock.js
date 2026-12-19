@@ -519,9 +519,10 @@
                         var qr = qe.getBoundingClientRect();
                         if (qr && qr.width >= mRect.width * 0.85 && qr.height >= 2 && qr.height <= MAX_BAR_HEIGHT) return qe;
                     }
+                    return null;
                 }
             }
-            if (!multi.getBoundingClientRect || multi.getBoundingClientRect().height <= MAX_BAR_HEIGHT) return multi;
+            if (multi.getBoundingClientRect && multi.getBoundingClientRect().height <= MAX_BAR_HEIGHT) return multi;
         }
 
         // 2. Look inside ytlr-progress-bar for the middle child (between current time and duration labels)
@@ -692,11 +693,12 @@
     var ruleBar = null, ruleCheckedAt = 0;
     function ensureBarRule(bar, now) {
         if (!sbBarSheet || !bar) return;
-        if (bar === ruleBar && now - ruleCheckedAt < BAR_RECHECK_MS) return;
+        var barChanged = bar !== ruleBar;
+        if (!barChanged && now - ruleCheckedAt < BAR_RECHECK_MS) return;
         ruleBar = bar;
         ruleCheckedAt = now;
         var sel = getNativeBarSelector(bar);
-        if (!sel || sel === lastBarSelector) return;
+        if (!sel || (!barChanged && sel === lastBarSelector)) return;
         var pseudo = "::after";
         try {
             if (window.getComputedStyle) {
@@ -714,7 +716,7 @@
                 " -webkit-transform: translateY(-50%) !important; transform: translateY(-50%) !important;" +
                 " background-image: var(--birdy-sb-gradient, none) !important; background-size: 100% 100% !important; background-repeat: no-repeat !important;" +
                 " pointer-events: none !important; border-radius: 9999px !important; z-index: 1 !important; }\n" +
-                "html.birdy-sb-bar-focused " + sel + pseudo + " { top: 50% !important; height: 100% !important; }\n" +
+                "html.birdy-sb-bar-focused " + sel + pseudo + " { top: 50% !important; height: 14px !important; margin-top: -7px !important; -webkit-transform: none !important; transform: none !important; }\n" +
                 "ytlr-progress-bar [idomkey*='playhead'], ytlr-progress-bar [idomkey*='scrubber'], ytlr-progress-bar [idomkey*='thumb']," +
                 " ytlr-progress-bar [class*='playhead'], ytlr-progress-bar [class*='scrubber'], ytlr-progress-bar [class*='thumb'] { z-index: 10 !important; }"
             );
