@@ -2,17 +2,29 @@
 (function () {
     if (window.farotvI18n) return;
     var catalogs = window.__farotvTranslations || {};
+    var has = Object.prototype.hasOwnProperty;
+    var LANGUAGE_KEY = "yt.leanback.default::YOUTV_LANGUAGE";
+    var TOKEN_RE = /\{([A-Za-z0-9_]+)\}/g;
+    var EMPTY = {};
     var listener = null;
     var lastLanguage = null;
+
+    // The storage is read on every call (a change made elsewhere must show at once); what is decoded from it,
+    // and the catalog language a requested language resolves to, are kept for as long as the text is the same.
+    var lastSaved = null, lastSavedValue;
+    var lastRequested = null, lastResolved = "en";
 
     function configuredLanguage() {
         // User preference in Birdy Settings overrides YouTube/system language
         try {
-            var saved = localStorage.getItem("yt.leanback.default::YOUTV_LANGUAGE");
+            var saved = localStorage.getItem(LANGUAGE_KEY);
             if (saved !== null) {
-                var parsed = JSON.parse(saved);
-                var l = (typeof parsed === "string" ? parsed : (parsed && parsed.data));
-                if (l && l !== "auto") return l;
+                if (saved !== lastSaved) {
+                    var parsed = JSON.parse(saved);
+                    lastSavedValue = typeof parsed === "string" ? parsed : (parsed && parsed.data);
+                    lastSaved = saved;
+                }
+                if (lastSavedValue && lastSavedValue !== "auto") return lastSavedValue;
             }
         } catch (ignored) {}
 
@@ -29,10 +41,24 @@
         return (html && html.lang) || navigator.language || "en";
     }
 
+    function resolveLanguage(requested) {
+        var wanted = String(requested).toLowerCase().replace(/_/g, "-");
+        var language = has.call(catalogs, wanted) ? wanted : wanted.split("-")[0];
+        return has.call(catalogs, language) ? language : "en";
+    }
+
     function locale() {
-        var requested = String(configuredLanguage()).toLowerCase().replace(/_/g, "-");
-        var language = Object.prototype.hasOwnProperty.call(catalogs, requested) ? requested : requested.split("-")[0];
-        if (!Object.prototype.hasOwnProperty.call(catalogs, language)) language = "en";
+        var requested = configuredLanguage();
+        var language;
+        if (typeof requested === "string" && requested === lastRequested) {
+            language = lastResolved;
+        } else {
+            language = resolveLanguage(requested);
+            if (typeof requested === "string") {
+                lastRequested = requested;
+                lastResolved = language;
+            }
+        }
         if (lastLanguage !== language) {
             lastLanguage = language;
             if (listener) listener(language);
@@ -41,12 +67,12 @@
     }
 
     function t(key, values) {
-        var selected = catalogs[locale()] || {};
-        var fallback = catalogs.en || {};
-        var value = Object.prototype.hasOwnProperty.call(selected, key) ? selected[key] : fallback[key];
+        var selected = catalogs[locale()] || EMPTY;
+        var value = has.call(selected, key) ? selected[key] : (catalogs.en || EMPTY)[key];
         if (typeof value !== "string") return key;
-        return value.replace(/\{([A-Za-z0-9_]+)\}/g, function (token, name) {
-            return values && Object.prototype.hasOwnProperty.call(values, name) ? String(values[name]) : token;
+        if (value.indexOf("{") === -1) return value;
+        return value.replace(TOKEN_RE, function (token, name) {
+            return values && has.call(values, name) ? String(values[name]) : token;
         });
     }
 
@@ -57,7 +83,7 @@
         onChange: function (callback) { listener = callback; lastLanguage = null; locale(); },
         setLanguage: function (lang) {
             try {
-                localStorage.setItem("yt.leanback.default::YOUTV_LANGUAGE", JSON.stringify(String(lang)));
+                localStorage.setItem(LANGUAGE_KEY, JSON.stringify(String(lang)));
             } catch (e) {}
             lastLanguage = null;
             locale();

@@ -6,10 +6,12 @@
     if (!window.youtv) return;
 
     var TOPIC_KEYS = ["gaming", "music", "news", "sports", "podcasts", "movies"];
+    var HIDE_KEYS = TOPIC_KEYS.map(function (key) { return "hide_" + key; });
+    var TOPIC_PREFIX = "FEtopics_";
 
-    var topicSettings = TOPIC_KEYS.map(function (key) {
+    var topicSettings = TOPIC_KEYS.map(function (key, i) {
         return {
-            key: "hide_" + key,
+            key: HIDE_KEYS[i],
             titleKey: "topics." + key + ".title",
             default: true,
             restart: true
@@ -24,15 +26,28 @@
         restart: true,
         settings: topicSettings,
         onResponse: function (response) {
-            if (!Array.isArray(response.items)) return;
+            var items = response.items;
+            if (!Array.isArray(items)) return;
             var removed = 0;
-            response.items.forEach(function (item) {
+            for (var i = 0; i < items.length; i++) {
+                var item = items[i];
                 var section = item && item.guideSectionRenderer;
-                if (!section || !Array.isArray(section.items)) return;
-                var kept = section.items.filter(function (entry) { return !shouldHideTopicTab(entry); });
-                removed += section.items.length - kept.length;
-                section.items = kept;
-            });
+                var entries = section && section.items;
+                if (!Array.isArray(entries)) continue;
+                // The list is only rebuilt when it has a tab to drop; most sections have none.
+                var kept = null;
+                for (var j = 0; j < entries.length; j++) {
+                    if (shouldHideTopicTab(entries[j])) {
+                        if (!kept) kept = entries.slice(0, j);
+                    } else if (kept) {
+                        kept.push(entries[j]);
+                    }
+                }
+                if (kept) {
+                    removed += entries.length - kept.length;
+                    section.items = kept;
+                }
+            }
             if (removed) youtv.report("topics: removed " + removed + " tab(s)");
         }
     });
@@ -41,12 +56,14 @@
         var renderer = entry && entry.guideEntryRenderer;
         var browse = renderer && renderer.navigationEndpoint && renderer.navigationEndpoint.browseEndpoint;
         var browseId = browse && browse.browseId;
-        if (!browseId || !/^FEtopics_./.test(browseId)) return false;
-        var suffix = browseId.slice("FEtopics_".length).toLowerCase();
+        // "FEtopics_" and at least one character after it (a line terminator does not count).
+        if (typeof browseId !== "string" || browseId.length <= 9 || browseId.indexOf(TOPIC_PREFIX) !== 0) return false;
+        var c = browseId.charCodeAt(9);
+        if (c === 10 || c === 13 || c === 0x2028 || c === 0x2029) return false;
+        var suffix = browseId.slice(9).toLowerCase();
         for (var i = 0; i < TOPIC_KEYS.length; i++) {
-            var key = TOPIC_KEYS[i];
-            if (suffix === key || suffix.indexOf(key) === 0) {
-                return feature && feature.settings ? feature.settings.get("hide_" + key) !== false : true;
+            if (suffix.indexOf(TOPIC_KEYS[i]) === 0) {
+                return feature && feature.settings ? feature.settings.get(HIDE_KEYS[i]) !== false : true;
             }
         }
         return true;

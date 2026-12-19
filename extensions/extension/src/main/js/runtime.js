@@ -233,10 +233,6 @@
         }
     }
 
-    // icons.js hands over the pictures of our switches (a gstatic picture tagged "?farotv=<icon>" that a
-    // stylesheet replaces); the hub draws its own rows, so nothing here reads them any more.
-    function setIcons() {}
-
     function injectSettingsCategory(response) {
         var items = response.items;
         if (Array.isArray(items)) adjustYouTubeCategories(items);
@@ -501,7 +497,6 @@
             }
             return false;
         },
-        setIcons: setIcons,
         deliver: deliver,
         performanceSnapshot: function () {
             var snapshot = profiling;
