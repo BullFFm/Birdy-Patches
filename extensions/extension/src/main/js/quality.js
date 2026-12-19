@@ -1300,6 +1300,10 @@
 
     var speedDrawerCloseTimer = null;
     var speedDrawerClosedAt = 0;
+    // After a rate is picked the native dialog has to go: the rate list of the app only knows rates up to 2x
+    // and showed "2x" selected while 4x played. speedPick* drive the retries, speedEnterGuardUntil keeps the
+    // OK key release (which could reopen the dialog) from reaching the app.
+    var speedPickAt = 0, speedPickTries = 0, speedPickSentAt = 0, speedEnterGuardUntil = 0, speedNativeDialog = null;
 
     // D-pad control of the extended speed list. The keys are taken on window in the capture phase while the
     // drawer is open (the same way the settings hub does it): the TV app moves its own focus on every key and
@@ -1375,7 +1379,10 @@
             // The OK that opened the drawer may still be held: a repeat must not pick the first row.
             if (!ev.repeat && Date.now() - nav.openedAt > 250) {
                 var row = nav.items[nav.idx];
-                if (row) nav.select(parseFloat(row.getAttribute("data-rate")));
+                if (row) {
+                    speedEnterGuardUntil = Date.now() + 700;
+                    nav.select(parseFloat(row.getAttribute("data-rate")));
+                }
             }
         } else if (code === 4 || code === 27 || code === 8) { // Back / Escape / Backspace
             // The native "Video speed" dialog is still open under the drawer. The real key goes on to the app
@@ -1410,9 +1417,10 @@
     // Sent to <body>, not the focused drawer row, so the drawer's own key handler does not see it.
     // ONE Back only: Escape and Android Back both close the dialog, so sending both made the second one
     // leave the player for the home screen.
-    function dismissNativeSpeedDialog() {
+    function dismissNativeSpeedDialog(backCode) {
+        var code = backCode || 27;
         try {
-            var evt = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Escape", keyCode: 27, which: 27 });
+            var evt = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: code === 27 ? "Escape" : "GoBack", keyCode: code, which: code });
             (document.body || document.documentElement).dispatchEvent(evt);
         } catch (e) {}
     }
@@ -1639,7 +1647,10 @@
 
             closeCustomSpeedDrawer();
 
-            // Dismiss the native speed dialog as well: one Back (two would leave the player)
+            // Dismiss the native speed dialog as well: one Back (two would leave the player). If the dialog is
+            // still there afterwards checkSpeedMenuState sends the other kind of Back, one at a time.
+            speedPickAt = speedPickSentAt = Date.now();
+            speedPickTries = 0;
             dismissNativeSpeedDialog();
 
             // Only the speed is re-asserted: applyAllTweaks(true) would also reset a quality picked by hand
@@ -1737,6 +1748,26 @@
         var isShort = sharedIsShort(shared, player);
         if (!getBoolSetting(isShort ? SHORTS_CUSTOM_SPEED_KEY : VIDEO_CUSTOM_SPEED_KEY, true)) return;
 
+        // A rate was just picked and the native dialog (kept by reference: a hidden one has no readable
+        // heading) is still on screen, showing the app's own lower rate: hide it and press Back again, with
+        // the other Back key, at most twice and 300 ms apart. A Back is only ever sent while the dialog is
+        // there, so it cannot leave the player.
+        if (speedPickAt && Date.now() - speedPickAt < 3000 && speedNativeDialog) {
+            var leftDialog = speedNativeDialog;
+            var leftRect = leftDialog.isConnected !== false && document.documentElement.contains(leftDialog) ? leftDialog.getBoundingClientRect() : null;
+            if (leftRect && leftRect.width > 20 && leftRect.height > 0) {
+                leftDialog.style.setProperty("opacity", "0", "important");
+                leftDialog.style.setProperty("pointer-events", "none", "important");
+                var tNow = Date.now();
+                if (speedPickTries < 2 && tNow - speedPickSentAt >= 300) {
+                    speedPickTries++;
+                    speedPickSentAt = tNow;
+                    dismissNativeSpeedDialog(speedPickTries === 1 ? 4 : 27);
+                }
+                if (speedPickTries < 2 || Date.now() - speedPickSentAt < 600) return;
+            }
+        }
+
         // Avoid auto-reopening right after user just closed the custom speed drawer
         if (Date.now() - speedDrawerClosedAt < 750) return;
 
@@ -1747,6 +1778,7 @@
             var nativeDialog = head.closest("ytlr-dialog-renderer, [role='dialog']:not([data-birdy-drawer]), .ytlr-dialog-renderer") || head.parentElement;
             if (nativeDialog && nativeDialog.id !== "birdy-custom-speed-drawer" && !nativeDialog.classList.contains("birdy-speed-drawer")) {
                 nativeDialog.style.setProperty("display", "none", "important");
+                speedNativeDialog = nativeDialog;
             }
             // Open our custom speed drawer in its place
             openCustomSpeedDrawer();
@@ -1923,6 +1955,21 @@
             lastAppliedVid = vid;
             youtv.report("quality: manual per-video override -> " + target);
         } catch (e) {}
+    }
+
+    // The release of the OK key that picked a rate must not reach the app: it could press the "Speed" entry
+    // of the settings menu again and open the native dialog right after it was closed.
+    function swallowSpeedEnterRelease(e) {
+        if (Date.now() >= speedEnterGuardUntil) return;
+        var c = e.keyCode || e.which;
+        if (c !== 13 && c !== 23 && c !== 66) return;
+        if (e.preventDefault) e.preventDefault();
+        if (e.stopPropagation) e.stopPropagation();
+        if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+    }
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+        window.addEventListener("keyup", swallowSpeedEnterRelease, true);
+        window.addEventListener("keypress", swallowSpeedEnterRelease, true);
     }
 
     // Intercept clicks and Enter keys on the "Speed", "Quality", and Auto-translate language items
