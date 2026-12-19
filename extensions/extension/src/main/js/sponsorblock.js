@@ -497,10 +497,14 @@
     function findProgressBar() {
         if (!document || typeof document.querySelector !== "function") return null;
         // 1. Prefer the inner visual bar track (avoids outer wrapper padding offset)
+        // Skip anything taller than MAX_BAR_HEIGHT (when the carousel is open, these wrappers expand).
         var inner = document.querySelector(".ytlr-multi-markers-player-bar-renderer-bar") ||
                     document.querySelector(".progress-bar-line") ||
                     document.querySelector(".ytp-progress-bar");
-        if (inner && inner.tagName !== "VIDEO" && typeof inner.querySelector === "function") return inner;
+        if (inner && inner.tagName !== "VIDEO" && typeof inner.getBoundingClientRect === "function") {
+            var ir = inner.getBoundingClientRect();
+            if (ir && ir.width > 10 && ir.height >= 2 && ir.height <= MAX_BAR_HEIGHT) return inner;
+        }
 
         var multi = document.querySelector("ytlr-multi-markers-player-bar-renderer") ||
                     document.querySelector("[idomkey='multi-markers-player-bar']") ||
@@ -735,7 +739,7 @@
                 " -webkit-transform: translateY(-50%) !important; transform: translateY(-50%) !important;" +
                 " background-image: var(--birdy-sb-gradient, none) !important; background-size: 100% 100% !important; background-repeat: no-repeat !important;" +
                 " pointer-events: none !important; border-radius: 9999px !important; z-index: 1 !important; }\n" +
-                "html.birdy-sb-bar-focused " + sel + pseudo + " { top: 50% !important; height: 14px !important; margin-top: -7px !important; -webkit-transform: none !important; transform: none !important; }\n" +
+                "html.birdy-sb-bar-focused " + sel + pseudo + " { top: auto !important; bottom: 0 !important; height: 14px !important; margin-top: 0 !important; -webkit-transform: none !important; transform: none !important; }\n" +
                 "ytlr-progress-bar [idomkey*='playhead'], ytlr-progress-bar [idomkey*='scrubber'], ytlr-progress-bar [idomkey*='thumb']," +
                 " ytlr-progress-bar [class*='playhead'], ytlr-progress-bar [class*='scrubber'], ytlr-progress-bar [class*='thumb'] { z-index: 10 !important; }"
             );
