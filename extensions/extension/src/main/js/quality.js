@@ -684,22 +684,6 @@
         return match ? match[1] : null;
     }
 
-    function getActualPlaybackRate(player) {
-        try {
-            if (player && typeof player.getPlaybackRate === "function") {
-                var pr = Number(player.getPlaybackRate());
-                if (isFinite(pr) && pr > 0) return pr;
-            }
-        } catch (e) {}
-        try {
-            var vid = typeof document !== "undefined" ? document.querySelector("video") : null;
-            if (vid && isFinite(vid.playbackRate) && vid.playbackRate > 0) {
-                return Number(vid.playbackRate);
-            }
-        } catch (e) {}
-        return null;
-    }
-
     // Live collections (getElementsByTagName/ClassName) are cached by the browser, so asking whether an
     // element of one of these names exists costs next to nothing, while querySelector walks the whole
     // document every time it finds nothing, and these checks run on every key press and timer tick.
@@ -1056,16 +1040,6 @@
         var defaultRate = parseFloat(defaultRaw);
         if (!isFinite(defaultRate) || defaultRate <= 0) defaultRate = 1;
 
-        var customSpeedOn = getBoolSetting(isShort ? SHORTS_CUSTOM_SPEED_KEY : VIDEO_CUSTOM_SPEED_KEY, true);
-        if (!customSpeedOn) {
-            var actual = getActualPlaybackRate(player);
-            if (actual !== null && Math.abs(actual - lastSpeedRate) > 0.01) {
-                lastSpeedRate = actual;
-                lastSpeedVid = vid;
-            }
-            if (!forceNow && defaultRate === 1) return;
-        }
-
         var rate = currentVideoOverrideRate !== null ? currentVideoOverrideRate : defaultRate;
 
         var video = typeof document !== "undefined" ? document.querySelector("video") : null;
@@ -1126,7 +1100,6 @@
             video._birdyQualityBound = true;
             var onEvt = function () {
                 applyAllTweaks(false);
-                updateSettingsMenuSubtitle();
                 if (!video._birdyCapLogged) {
                     var p = findPlayer();
                     if (p) {
@@ -1534,16 +1507,8 @@
         if (typeof document === "undefined") return;
         var player = findPlayer();
         var isShort = isCurrentShort(player);
-        var customSpeedOn = getBoolSetting(isShort ? SHORTS_CUSTOM_SPEED_KEY : VIDEO_CUSTOM_SPEED_KEY, true);
-        // When custom speed drawer is disabled, don't overwrite the native menu subtitle.
-        if (!customSpeedOn && (rate === undefined || rate === null)) return;
         var defaultRate = parseFloat(getStringSetting(isShort ? SHORTS_SPEED_KEY : VIDEO_SPEED_KEY, "1")) || 1;
-        var actualRate = getActualPlaybackRate(player);
-        var r = (rate !== undefined && rate !== null)
-            ? rate
-            : (currentVideoOverrideRate !== null
-                ? currentVideoOverrideRate
-                : (actualRate !== null ? actualRate : defaultRate));
+        var r = (rate !== undefined && rate !== null) ? rate : (currentVideoOverrideRate !== null ? currentVideoOverrideRate : defaultRate);
         var label = (Math.abs(r - 1) < 0.01 ? speedNormalLabel() : (r + "x"));
         var items = document.querySelectorAll("ytlr-button, ytlr-button-renderer, ytlr-menu-item-renderer, [role='menuitem'], [role='button']");
         for (var i = 0; i < items.length; i++) {
@@ -1568,7 +1533,7 @@
     }
 
     function pageLang() {
-        return String((document.documentElement && document.documentElement.lang) || (typeof navigator !== "undefined" && navigator.language) || "").toLowerCase();
+        return String((document.documentElement && document.documentElement.lang) || "").toLowerCase();
     }
     // What the speed row says for 1x ("Normal" everywhere before; Russian and French have their own word).
     function speedNormalLabel() {
@@ -1817,11 +1782,12 @@
             return;
         }
 
-        updateSettingsMenuSubtitle();
-
         var player = sharedPlayer(shared);
         var isShort = sharedIsShort(shared, player);
+        // With the extended speed picker off the row belongs to the app: it shows the rate picked in its own
+        // dialog, and writing our default ("Normal") over it left it stuck there.
         if (!getBoolSetting(isShort ? SHORTS_CUSTOM_SPEED_KEY : VIDEO_CUSTOM_SPEED_KEY, true)) return;
+        updateSettingsMenuSubtitle();
 
         // A rate was just picked and the native dialog (kept by reference: a hidden one has no readable
         // heading) is still on screen, showing the app's own lower rate: hide it and press Back again, with

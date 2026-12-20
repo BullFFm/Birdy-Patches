@@ -11,8 +11,6 @@
     var MAX_BASE_CACHE = 8;
     var MAX_TRANS_CACHE = 16;
     var MAX_CONCURRENT_TX = 4;
-    var MAX_RAW_CHARS_PER_CHUNK = 3200;
-    var MAX_LINES_PER_CHUNK = 120;
     var NATIVE_BLOCK_TTL_MS = 10 * 60 * 1000;
 
     var nativeBlockedUntil = 0;
@@ -35,20 +33,38 @@
 
     // Cache key of one caption track: the video alone is not enough. The same video has several tracks (languages,
     // manual vs auto-generated) and formats, and a translation made from one used to be served for another.
-    function trackKey(url) {
-        return getParam(url, "v") + "|" + getParam(url, "lang") + "|" + getParam(url, "kind") + "|" + (getParam(url, "fmt") || "json3");
+    function trackKeyOf(vid, lang, kind, fmt) { // fmt: already "json3" when the url has none
+        return vid + "|" + lang + "|" + kind + "|" + fmt;
     }
 
+    // Value of the first "?name=" or "&name=" in the url, up to "&" or "#", with "+" read as a space. Walks the
+    // url with indexOf instead of building a RegExp for every parameter of every request.
     function getParam(url, name) {
         if (!url) return "";
-        var re = new RegExp("[?&]" + name + "=([^&#]*)");
-        var m = re.exec(url);
-        return m ? decodeURIComponent(m[1].replace(/\+/g, " ")) : "";
+        var key = name + "=";
+        var at = url.indexOf(key);
+        while (at !== -1) {
+            var before = at > 0 ? url.charCodeAt(at - 1) : 0;
+            if (before === 63 || before === 38) { // "?" or "&"
+                var from = at + key.length, end = from, len = url.length;
+                while (end < len) {
+                    var c = url.charCodeAt(end);
+                    if (c === 38 || c === 35) break; // "&" or "#"
+                    end++;
+                }
+                var raw = url.slice(from, end);
+                if (raw.indexOf("+") !== -1) raw = raw.replace(/\+/g, " ");
+                return raw.indexOf("%") !== -1 ? decodeURIComponent(raw) : raw;
+            }
+            at = url.indexOf(key, at + 1);
+        }
+        return "";
     }
 
+    var TLANG_RE = /([?&])tlang=[^&#]*(&?)/g;
     function stripParam(url, name) {
         if (!url) return "";
-        var re = new RegExp("([?&])" + name + "=[^&#]*(&?)", "g");
+        var re = name === "tlang" ? TLANG_RE : new RegExp("([?&])" + name + "=[^&#]*(&?)", "g");
         return url.replace(re, function (_, sep, trailing) {
             if (sep === "?" && trailing === "&") return "?";
             if (sep === "&" && trailing === "&") return "&";
@@ -90,7 +106,9 @@
     }
 
     function decodeXmlEntities(s) {
-        return String(s || "")
+        s = String(s || "");
+        if (s.indexOf("&") === -1) return s; // every entity starts with "&"
+        return s
             .replace(/&amp;/g, "&")
             .replace(/&lt;/g, "<")
             .replace(/&gt;/g, ">")
@@ -101,8 +119,11 @@
             });
     }
 
+    var XML_SPECIAL_RE = /[&<>"']/;
     function encodeXmlEntities(s) {
-        return String(s || "")
+        s = String(s || "");
+        if (!XML_SPECIAL_RE.test(s)) return s;
+        return s
             .replace(/&/g, "&amp;")
             .replace(/</g, "&lt;")
             .replace(/>/g, "&gt;")
@@ -132,18 +153,36 @@
         return "";
     }
 
+    // Whitespace that the collapse below would change: any whitespace other than a single space, or two in a row.
+    var NEEDS_COLLAPSE_RE = /[^\S ]| {2}/;
+
+    // Text with its line breaks and runs of whitespace made single spaces, trimmed.
+    function flatten(text) {
+        text = String(text || "");
+        if (NEEDS_COLLAPSE_RE.test(text)) text = text.replace(/\s+/g, " ");
+        return text.trim();
+    }
+
     function distributeProportionally(fullText, origLines) {
         var count = origLines.length;
         if (count <= 1) return [fullText.trim()];
-        var flat = fullText.replace(/\r?\n/g, " ").replace(/\s+/g, " ").trim();
+        var flat = flatten(fullText);
         if (!flat) return origLines.slice();
         var totalOrig = 0;
         for (var i = 0; i < count; i++) totalOrig += Math.max(1, origLines[i].length);
 
-        var hasSpaces = flat.indexOf(" ") !== -1;
-        var tokens = hasSpaces ? flat.split(" ") : flat.split("");
-        var sep = hasSpaces ? " " : "";
-        var totalTokens = tokens.length;
+        // The tokens are the words (or, without spaces, the characters); a piece of them joined back is the same
+        // piece of the flat text, so pieces are cut out of it by position and no token array is built.
+        var firstSpace = flat.indexOf(" ");
+        var hasSpaces = firstSpace !== -1;
+        var starts = null, totalTokens;
+        if (hasSpaces) {
+            starts = [0];
+            for (var at = firstSpace; at !== -1; at = flat.indexOf(" ", at + 1)) starts.push(at + 1);
+            totalTokens = starts.length;
+        } else {
+            totalTokens = flat.length;
+        }
         var out = [];
         var cursor = 0;
         var accumOrig = 0;
@@ -152,20 +191,38 @@
             var targetEnd = j === count - 1 ? totalTokens : Math.round((accumOrig / totalOrig) * totalTokens);
             if (targetEnd < cursor) targetEnd = cursor;
             if (targetEnd > totalTokens) targetEnd = totalTokens;
-            var slice = tokens.slice(cursor, targetEnd).join(sep).trim();
+            var slice = "";
+            if (targetEnd > cursor) {
+                slice = hasSpaces
+                    ? flat.slice(starts[cursor], targetEnd < totalTokens ? starts[targetEnd] - 1 : flat.length)
+                    : flat.slice(cursor, targetEnd);
+            }
             out.push(slice || (j > 0 ? out[j - 1] : flat));
             cursor = targetEnd;
         }
         return out;
     }
 
+    // Does the line end in a sentence mark, with closing quotes or brackets allowed after it
+    // (the old /[.!?؟。！？]["'”’)\]]*$/)?
+    function endsSentence(line) {
+        var i = line.length - 1;
+        while (i >= 0) {
+            var c = line.charAt(i);
+            if (c === "\"" || c === "'" || c === "\u201d" || c === "\u2019" || c === ")" || c === "]") i--;
+            else break;
+        }
+        if (i < 0) return false;
+        var m = line.charAt(i);
+        return m === "." || m === "!" || m === "?" || m === "\u061f" || m === "\u3002" || m === "\uff01" || m === "\uff1f";
+    }
+
     function buildSentenceGroups(cues) {
         var groups = [];
         var cur = null;
-        var endPunct = /[.!?؟。！？]["'”’)\]]*$/;
         for (var i = 0; i < cues.length; i++) {
             var cue = cues[i];
-            var txt = String(cue.text || "").replace(/\r?\n/g, " ").replace(/\s+/g, " ").trim() || " ";
+            var txt = flatten(cue.text) || " ";
             var startMs = typeof cue.startMs === "number" ? cue.startMs : -1;
             var endMs = typeof cue.endMs === "number" ? cue.endMs : -1;
 
@@ -174,7 +231,7 @@
                 startNew = true;
             } else if (cur.lines.length >= 6 || cur.charLen + txt.length > 180) {
                 startNew = true;
-            } else if (endPunct.test(cur.lines[cur.lines.length - 1])) {
+            } else if (cur.ended) {
                 startNew = true;
             } else if (startMs >= 0 && cur.lastEndMs >= 0 && (startMs - cur.lastEndMs) >= 900) {
                 startNew = true;
@@ -185,11 +242,12 @@
                     cur.sentence = cur.lines.join(" ");
                     groups.push(cur);
                 }
-                cur = { indices: [i], lines: [txt], charLen: txt.length, lastEndMs: endMs, sentence: "" };
+                cur = { indices: [i], lines: [txt], charLen: txt.length, lastEndMs: endMs, sentence: "", ended: endsSentence(txt) };
             } else {
                 cur.indices.push(i);
                 cur.lines.push(txt);
                 cur.charLen += txt.length + 1;
+                cur.ended = endsSentence(txt);
                 if (endMs >= 0) cur.lastEndMs = endMs;
             }
         }
@@ -212,7 +270,8 @@
 
         var results = [];
         for (var i = 0; i < cues.length; i++) {
-            results.push(String(cues[i].text || "").replace(/\r?\n/g, " ").trim() || " ");
+            var rawText = String(cues[i].text || "");
+            results.push((rawText.indexOf("\n") === -1 ? rawText : rawText.replace(/\r?\n/g, " ")).trim() || " ");
         }
 
         // Partition sentence groups into POST chunks (<= 3000 raw chars, <= 35 sentences)
@@ -256,7 +315,12 @@
             var onResp = function (status, body) {
                 var full = status === 200 ? extractTranslatedText(body) : "";
                 if (full) {
-                    var outSentences = full.split("\n").map(function (l) { return l.trim(); }).filter(function (l) { return l.length > 0; });
+                    var outSentences = [];
+                    var outLines = full.split("\n");
+                    for (var ol = 0; ol < outLines.length; ol++) {
+                        var outLine = outLines[ol].trim();
+                        if (outLine.length > 0) outSentences.push(outLine);
+                    }
                     if (outSentences.length === chunkGroups.length) {
                         for (var m = 0; m < chunkGroups.length; m++) {
                             applyGroupTranslation(chunkGroups[m], outSentences[m]);
@@ -323,7 +387,7 @@
                                 joined += ev.segs[s].utf8;
                             }
                         }
-                        var norm = joined.replace(/\r/g, "").replace(/\n+/g, " ").trim();
+                        var norm = (joined.indexOf("\n") === -1 && joined.indexOf("\r") === -1 ? joined : joined.replace(/\r/g, "").replace(/\n+/g, " ")).trim();
                         if (!norm) continue;
                         var stMs = typeof ev.tStartMs === "number" ? ev.tStartMs : -1;
                         var drMs = typeof ev.dDurationMs === "number" ? ev.dDurationMs : 2500;
@@ -355,7 +419,7 @@
             while ((m = reText.exec(trimmed)) !== null) {
                 parts.push(trimmed.slice(lastIdx, m.index));
                 var openTag = m[1];
-                var inner = decodeXmlEntities(m[2].replace(/<[^>]+>/g, "")).trim();
+                var inner = decodeXmlEntities(m[2].indexOf("<") === -1 ? m[2] : m[2].replace(/<[^>]+>/g, "")).trim();
                 var closeTag = m[3];
                 if (inner) {
                     parts.push({ open: openTag, close: closeTag, textIdx: xmlCues.length });
@@ -415,10 +479,12 @@
 
     function resolveTranslatedTimedtext(url, done) {
         var vid = getParam(url, "v");
-        var srcLang = getParam(url, "lang") || "auto";
+        var rawLang = getParam(url, "lang");
+        var srcLang = rawLang || "auto";
         var tlang = getParam(url, "tlang");
         var fmt = getParam(url, "fmt") || "json3";
-        var cacheKey = trackKey(url) + "|" + tlang;
+        var track = trackKeyOf(vid, rawLang, getParam(url, "kind"), fmt);
+        var cacheKey = track + "|" + tlang;
 
         if (vid && tlang && Object.prototype.hasOwnProperty.call(transCache, cacheKey)) {
             var cachedBody = transCache[cacheKey];
@@ -450,14 +516,14 @@
                 });
             }
 
-            var cachedBase = vid && baseCache[trackKey(url)];
+            var cachedBase = vid && baseCache[track];
             if (cachedBase && cachedBase.raw) {
                 runTranslate(cachedBase.raw);
             } else {
                 var baseUrl = stripParam(url, "tlang");
                 fetchRawInternal(baseUrl, function (bStatus, bBody) {
                     if (bStatus === 200 && isValidTimedtext(bBody)) {
-                        if (vid) putBounded(baseCache, baseOrder, MAX_BASE_CACHE, trackKey(url), { raw: bBody, fmt: fmt });
+                        if (vid) putBounded(baseCache, baseOrder, MAX_BASE_CACHE, track, { raw: bBody, fmt: fmt });
                         youtv.report("captions-tx: fetched base on-demand vid=" + vid + " len=" + bBody.length);
                         runTranslate(bBody);
                     } else {
@@ -572,7 +638,7 @@
                                 var vid = getParam(url, "v");
                                 var fmt = getParam(url, "fmt") || "json3";
                                 if (vid) {
-                                    putBounded(baseCache, baseOrder, MAX_BASE_CACHE, trackKey(url), { raw: self.responseText, fmt: fmt });
+                                    putBounded(baseCache, baseOrder, MAX_BASE_CACHE, trackKeyOf(vid, getParam(url, "lang"), getParam(url, "kind"), fmt), { raw: self.responseText, fmt: fmt });
                                     youtv.report("captions-tx: cached base vid=" + vid + " fmt=" + fmt + " len=" + self.responseText.length);
                                 }
                             }
@@ -609,7 +675,7 @@
                                         var vid = getParam(url, "v");
                                         var fmt = getParam(url, "fmt") || "json3";
                                         if (vid) {
-                                            putBounded(baseCache, baseOrder, MAX_BASE_CACHE, trackKey(url), { raw: txt, fmt: fmt });
+                                            putBounded(baseCache, baseOrder, MAX_BASE_CACHE, trackKeyOf(vid, getParam(url, "lang"), getParam(url, "kind"), fmt), { raw: txt, fmt: fmt });
                                             youtv.report("captions-tx: cached base (fetch) vid=" + vid + " fmt=" + fmt + " len=" + txt.length);
                                         }
                                     }

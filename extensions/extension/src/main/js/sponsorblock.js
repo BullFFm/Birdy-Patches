@@ -474,14 +474,7 @@
     var BAR_MISS_MS = 1000;
     var cachedBar = null, barCheckedAt = 0, nextBarSearchAt = 0;
     function currentBar(now) {
-        if (cachedBar && cachedBar.isConnected !== false && now - barCheckedAt < BAR_RECHECK_MS) {
-            try {
-                var cr = cachedBar.getBoundingClientRect ? cachedBar.getBoundingClientRect() : null;
-                if (cr && cr.height > 0 && cr.height <= MAX_BAR_HEIGHT) return cachedBar;
-            } catch (e) {
-                return cachedBar;
-            }
-        }
+        if (cachedBar && cachedBar.isConnected !== false && now - barCheckedAt < BAR_RECHECK_MS) return cachedBar;
         if (!cachedBar && now < nextBarSearchAt) return null;
         cachedBar = findProgressBar();
         barCheckedAt = now;
@@ -494,17 +487,45 @@
     // it covered the whole carousel as one green square instead of lying on the bar.
     var MAX_BAR_HEIGHT = 40;
 
+    // The thin track found last time: the app grows the bar and opens the carousel above it, it does not replace it.
+    var lastThinBar = null;
+    function isThinTrack(el, width) {
+        if (!el || typeof el.getBoundingClientRect !== "function") return false;
+        var r = el.getBoundingClientRect();
+        return !!r && r.width >= width * 0.85 && r.height >= 2 && r.height <= MAX_BAR_HEIGHT;
+    }
+    // The track inside the tall player bar (previews open): the one found before while the bar was thin; else the
+    // lowest thin element that has no text in it (the carousel's hint line is thin and wide as well, and lies above).
+    function trackInTallBar(multi, mRect) {
+        if (lastThinBar && lastThinBar.isConnected !== false && typeof multi.contains === "function" &&
+            multi.contains(lastThinBar) && isThinTrack(lastThinBar, mRect.width)) return lastThinBar;
+        if (typeof multi.querySelectorAll !== "function") return null;
+        var inside = multi.querySelectorAll("*"), best = null, bestBottom = -1;
+        for (var q = 0; q < inside.length; q++) {
+            var qe = inside[q];
+            if (!isThinTrack(qe, mRect.width) || /\S/.test(qe.textContent || "")) continue;
+            var bottom = qe.getBoundingClientRect().bottom;
+            if (bottom >= bestBottom - 0.5) { best = qe; bestBottom = bottom; }
+        }
+        return best;
+    }
+
     function findProgressBar() {
+        var found = findProgressBarNow();
+        if (found && typeof found.getBoundingClientRect === "function") {
+            var fr = found.getBoundingClientRect();
+            if (fr && fr.height >= 2 && fr.height <= MAX_BAR_HEIGHT) lastThinBar = found;
+        }
+        return found;
+    }
+
+    function findProgressBarNow() {
         if (!document || typeof document.querySelector !== "function") return null;
         // 1. Prefer the inner visual bar track (avoids outer wrapper padding offset)
-        // Skip anything taller than MAX_BAR_HEIGHT (when the carousel is open, these wrappers expand).
         var inner = document.querySelector(".ytlr-multi-markers-player-bar-renderer-bar") ||
                     document.querySelector(".progress-bar-line") ||
                     document.querySelector(".ytp-progress-bar");
-        if (inner && inner.tagName !== "VIDEO" && typeof inner.getBoundingClientRect === "function") {
-            var ir = inner.getBoundingClientRect();
-            if (ir && ir.width > 10 && ir.height >= 2 && ir.height <= MAX_BAR_HEIGHT) return inner;
-        }
+        if (inner && inner.tagName !== "VIDEO" && typeof inner.querySelector === "function") return inner;
 
         var multi = document.querySelector("ytlr-multi-markers-player-bar-renderer") ||
                     document.querySelector("[idomkey='multi-markers-player-bar']") ||
@@ -513,39 +534,22 @@
         if (multi && multi.tagName !== "VIDEO" && typeof multi.getBoundingClientRect === "function") {
             var mRect = multi.getBoundingClientRect();
             if (multi.children && mRect && mRect.width > 0) {
-                for (var m = 0; m < multi.children.length; m++) {
-                    var mc = multi.children[m];
-                    if (!mc || typeof mc.getBoundingClientRect !== "function") continue;
-                    var mcRect = mc.getBoundingClientRect();
-                    if (mcRect && mcRect.width >= mRect.width * 0.85 && mcRect.height >= 2 && mcRect.height <= MAX_BAR_HEIGHT) {
-                        return mc;
-                    }
-                }
-                // A tall container (carousel open): pick the lowest thin track inside it
-                // (avoids the hint/header row above the chapter thumbnails).
-                if (mRect.height > MAX_BAR_HEIGHT && typeof multi.querySelectorAll === "function") {
-                    var inside = multi.querySelectorAll("*");
-                    var bestTrack = null;
-                    var bestBottom = -1;
-                    var bestHeight = Infinity;
-                    for (var q = 0; q < inside.length; q++) {
-                        var qe = inside[q];
-                        if (!qe || typeof qe.getBoundingClientRect !== "function") continue;
-                        var qt = (qe.textContent || "").trim();
-                        if (qt && qt.length > 0) continue; // skip text/hint rows like "Чтобы посмотреть эпизоды..."
-                        var qr = qe.getBoundingClientRect();
-                        if (qr && qr.width >= mRect.width * 0.85 && qr.height >= 2 && qr.height <= MAX_BAR_HEIGHT) {
-                            if (qr.bottom > bestBottom + 1 || (Math.abs(qr.bottom - bestBottom) <= 1 && qr.height < bestHeight)) {
-                                bestTrack = qe;
-                                bestBottom = qr.bottom;
-                                bestHeight = qr.height;
-                            }
+                if (mRect.height > MAX_BAR_HEIGHT) {
+                    // Tall (the carousel is open): the track is somewhere inside it.
+                    var inTall = trackInTallBar(multi, mRect);
+                    if (inTall) return inTall;
+                } else {
+                    for (var m = 0; m < multi.children.length; m++) {
+                        var mc = multi.children[m];
+                        if (!mc || typeof mc.getBoundingClientRect !== "function") continue;
+                        var mcRect = mc.getBoundingClientRect();
+                        if (mcRect && mcRect.width >= mRect.width * 0.85 && mcRect.height >= 2 && mcRect.height <= MAX_BAR_HEIGHT) {
+                            return mc;
                         }
                     }
-                    return bestTrack;
                 }
             }
-            if (multi.getBoundingClientRect && multi.getBoundingClientRect().height <= MAX_BAR_HEIGHT) return multi;
+            if (!multi.getBoundingClientRect || multi.getBoundingClientRect().height <= MAX_BAR_HEIGHT) return multi;
         }
 
         // 2. Look inside ytlr-progress-bar for the middle child (between current time and duration labels)
@@ -578,21 +582,9 @@
         return null;
     }
 
-    var markedBarEl = null;
-    function setMarkedBarAttr(bar) {
-        if (markedBarEl && markedBarEl !== bar && markedBarEl.removeAttribute) {
-            try { markedBarEl.removeAttribute("data-birdy-sb-bar"); } catch (e) {}
-        }
-        markedBarEl = bar || null;
-        if (markedBarEl && markedBarEl.setAttribute) {
-            try { markedBarEl.setAttribute("data-birdy-sb-bar", "1"); } catch (e) {}
-        }
-    }
-
     function clearSeekbarMarkers() {
         lastMarkersKey = "";
         drawnVersion = -1;
-        setMarkedBarAttr(null);
         if (!gradientSet) return;
         gradientSet = false;
         try {
@@ -728,19 +720,11 @@
     var ruleBar = null, ruleCheckedAt = 0;
     function ensureBarRule(bar, now) {
         if (!sbBarSheet || !bar) return;
-        var rect = null;
-        try { rect = bar.getBoundingClientRect ? bar.getBoundingClientRect() : null; } catch (eR) {}
-        if (!rect || rect.width < 50 || rect.height < 2 || rect.height > MAX_BAR_HEIGHT) {
-            clearSeekbarMarkers();
-            return;
-        }
-        setMarkedBarAttr(bar);
-        var barChanged = bar !== ruleBar;
-        if (!barChanged && now - ruleCheckedAt < BAR_RECHECK_MS) return;
+        if (bar === ruleBar && now - ruleCheckedAt < BAR_RECHECK_MS) return;
         ruleBar = bar;
         ruleCheckedAt = now;
-        var sel = "[data-birdy-sb-bar='1']";
-        if (!barChanged && sel === lastBarSelector) return;
+        var sel = getNativeBarSelector(bar);
+        if (!sel || sel === lastBarSelector) return;
         var pseudo = "::after";
         try {
             if (window.getComputedStyle) {
@@ -751,14 +735,18 @@
             }
         } catch (e) {}
         try {
+            // The strip is laid out against the bar, so a static bar is made positioned; one the app positions itself
+            // (absolute, as the track can be) keeps its own position: relative would move it out of its place.
+            var barPos = "static";
+            try { barPos = (window.getComputedStyle && window.getComputedStyle(bar).position) || "static"; } catch (eP) {}
             sbBarSheet.replaceSync(
-                sel + " { position: relative !important; }\n" +
+                (barPos === "static" ? sel + " { position: relative !important; }\n" : "") +
                 sel + pseudo + " { content: '' !important; position: absolute !important; left: 0 !important; right: 0 !important;" +
-                " top: 50% !important; height: 6px !important;" +
+                " top: calc(50% + 2.5px) !important; height: 6px !important;" +
                 " -webkit-transform: translateY(-50%) !important; transform: translateY(-50%) !important;" +
                 " background-image: var(--birdy-sb-gradient, none) !important; background-size: 100% 100% !important; background-repeat: no-repeat !important;" +
                 " pointer-events: none !important; border-radius: 9999px !important; z-index: 1 !important; }\n" +
-                "html.birdy-sb-bar-focused " + sel + pseudo + " { top: 50% !important; bottom: auto !important; height: 10px !important; margin-top: 0 !important; -webkit-transform: translateY(-50%) !important; transform: translateY(-50%) !important; }\n" +
+                "html.birdy-sb-bar-focused " + sel + pseudo + " { top: 50% !important; height: 100% !important; }\n" +
                 "ytlr-progress-bar [idomkey*='playhead'], ytlr-progress-bar [idomkey*='scrubber'], ytlr-progress-bar [idomkey*='thumb']," +
                 " ytlr-progress-bar [class*='playhead'], ytlr-progress-bar [class*='scrubber'], ytlr-progress-bar [class*='thumb'] { z-index: 10 !important; }"
             );
