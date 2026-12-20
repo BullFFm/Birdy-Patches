@@ -407,3 +407,91 @@ test('the mode of a category is read once per tick, however many of its segments
     assert.ok(worst(o) >= 60, 'old: three skipped sponsor segments read the mode three times per tick: ' + worst(o));
     assert.ok(worst(n) <= 25, 'new: ' + worst(n));
 });
+
+// The bar grows when it is focused or scrubbed (a carousel of previews opens above it). The strip must lie on the
+// track and never on the player bar that contains the carousel (it showed as one green square over the previews).
+test('findProgressBar: a grown track is still the track, a tall container with a carousel never is', () => {
+    const src = require('node:fs').readFileSync('extensions/extension/src/main/js/sponsorblock.js', 'utf8');
+    const a = src.indexOf('var MAX_BAR_HEIGHT'), b = src.indexOf('function clearSeekbarMarkers');
+    assert.ok(a > 0 && b > a);
+    const el = (name, w, h, kids, top, text) => { const e = { tagName: 'DIV', name, children: kids || [], className: '', textContent: text || '', getBoundingClientRect: () => ({ width: w, height: h, top: top || 0, bottom: (top || 0) + h }), querySelector: () => null, querySelectorAll: () => [] };
+        e.querySelectorAll = () => { const out = []; const walk = n => n.children.forEach(c => { out.push(c); walk(c); }); walk(e); return out; }; return e; };
+    const find = (map, all) => {
+        const doc = { querySelector: sel => map[sel] || null, querySelectorAll: sel => (all && all[sel]) || [] };
+        const ctx = require('node:vm').createContext({ document: doc });
+        require('node:vm').runInContext(src.slice(a, b) + ';this.f=findProgressBar;this.s=function(v){lastThinBar=v;};', ctx);
+        find.ctx = ctx;
+        return ctx.f();
+    };
+    const MULTI = 'ytlr-multi-markers-player-bar-renderer';
+    const inner = el('inner', 800, 8);
+    assert.equal(find({ '.ytlr-multi-markers-player-bar-renderer-bar': inner }), inner);
+    for (const [h, ok] of [[8, true], [14, true], [20, true], [40, true], [41, false]]) {
+        const track = el('track', 800, h), multi = el('multi', 800, h + 4, [track]);
+        const got = find({ [MULTI]: multi });
+        assert.equal(got, ok ? track : multi.getBoundingClientRect().height <= 40 ? multi : null, 'child height ' + h);
+    }
+    // carousel open: the container is tall, the track is nested inside it
+    const nested = el('nested', 800, 20), wrap = el('wrap', 800, 100, [el('hdr', 200, 20), el('hairline', 800, 1), nested]);
+    const carousel = el('carousel', 800, 120), tallMulti = el('tall', 800, 140, [carousel, wrap]);
+    const got = find({ [MULTI]: tallMulti });
+    assert.equal(got, nested, 'the wide track of normal thickness inside the tall container');
+    assert.notEqual(got, tallMulti);
+    // the thin line of text above the carousel ("press up for episodes") is not the track, the lowest one is
+    const hint = el('hint', 800, 24, [], 10, 'Press up for episodes'), lineBlank = el('blank', 800, 12, [], 40);
+    const trk = el('trk', 800, 20, [], 300), row = el('row', 800, 24, [trk], 296);
+    const tall3 = el('tall3', 800, 330, [el('inner', 800, 330, [hint, lineBlank, el('car', 800, 120, [], 60), row, el('hairline2', 800, 1, [], 330), el('narrow', 300, 20, [], 340)], 0)]);
+    assert.equal(find({ [MULTI]: tall3 }), trk, 'no text, lowest, the innermost of equal bottoms');
+    // the track found while it was thin is kept while the carousel is open
+    const thinTrk = el('thinTrk', 800, 8, [], 310);
+    find({ [MULTI]: el('thinMulti', 800, 8, [thinTrk]) });
+    const ctx0 = find.ctx;
+    const tall4 = el('tall4', 800, 330, [hint, trk]);
+    tall4.contains = n => n === thinTrk;
+    const doc4 = { querySelector: sel => (sel === MULTI ? tall4 : null), querySelectorAll: () => [] };
+    ctx0.document = doc4;
+    assert.equal(require('node:vm').runInContext('findProgressBar()', ctx0), thinTrk, 'the remembered track');
+    // tall with nothing thin and wide inside: not the container
+    const tall2 = el('tall2', 800, 140, [el('c', 800, 120)]);
+    assert.equal(find({ [MULTI]: tall2 }), null, 'no square over the carousel');
+    // a thin container without a child is the bar itself, as before
+    const thin = el('thin', 800, 12, []);
+    assert.equal(find({ [MULTI]: thin }), thin);
+    // the idomkey fallback accepts a grown track too
+    const g = el('g', 800, 20), big = el('big', 800, 90);
+    assert.equal(find({}, { "[idomkey='progress-bar']": [g, big] }), g);
+});
+
+test('syncBarFocusState: the focus is on the bar by DOM focus or by the focused marker the app puts on it', () => {
+    const src = require('node:fs').readFileSync('extensions/extension/src/main/js/sponsorblock.js', 'utf8');
+    const a = src.indexOf('function syncBarFocusState'), b = src.indexOf('    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {\n        var onBarFocus');
+    assert.ok(a > 0 && b > a);
+    const run = (active, marked) => {
+        const cls = { on: null };
+        const doc = { activeElement: active, documentElement: { classList: { toggle: (n, v) => { assert.equal(n, 'birdy-sb-bar-focused'); cls.on = v; } } },
+            querySelector: sel => { assert.equal(sel, 'ytlr-progress-bar[focused], ytlr-progress-bar.focused, ytlr-multi-markers-player-bar-renderer[focused], ytlr-multi-markers-player-bar-renderer.focused'); return marked ? {} : null; } };
+        const ctx = require('node:vm').createContext({ document: doc });
+        require('node:vm').runInContext(src.slice(a, b) + ';this.f=syncBarFocusState;', ctx);
+        ctx.f();
+        return cls.on;
+    };
+    const inside = { tagName: 'DIV', closest: () => ({}) }, outside = { tagName: 'BUTTON', closest: () => null };
+    assert.equal(run({ tagName: 'YTLR-PROGRESS-BAR' }, false), true, 'DOM focus on the bar');
+    assert.equal(run(inside, false), true, 'DOM focus inside it');
+    assert.equal(run(outside, false), false, 'a button of the controls');
+    assert.equal(run(outside, true), true, 'the app marks the bar focused');
+    assert.equal(run(null, true), true);
+    assert.equal(run(null, false), false);
+});
+
+test('a bar the app positions itself keeps its position, only a static one is made relative', () => {
+    const src = require('node:fs').readFileSync('extensions/extension/src/main/js/sponsorblock.js', 'utf8');
+    const a = src.indexOf('function ensureBarRule'), b = src.indexOf('function buildGradient');
+    const body = src.slice(a, b);
+    assert.ok(/barPos = \(window\.getComputedStyle && window\.getComputedStyle\(bar\)\.position\) \|\| "static"/.test(body), 'the position of the bar is read');
+    assert.ok(/\(barPos === "static" \? sel \+ " \{ position: relative !important; \}\\n" : ""\)/.test(body), 'relative only for a static bar');
+    // the tall container never takes the children loop (its first thin child can be the hint line)
+    const f = src.slice(src.indexOf('function findProgressBarNow'), src.indexOf('function clearSeekbarMarkers'));
+    assert.ok(f.indexOf('trackInTallBar(multi, mRect)') < f.indexOf('mc.getBoundingClientRect'), 'tall first');
+    assert.ok(/\/\\S\/\.test\(qe\.textContent/.test(src), 'text lines are skipped');
+});
