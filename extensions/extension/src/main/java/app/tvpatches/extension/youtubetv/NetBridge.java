@@ -9,8 +9,13 @@ import android.util.Log;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -36,10 +41,13 @@ final class NetBridge {
             "dearrow-thumb.ajay.app",           // DeArrow thumbnails (returned as data: URI for CSP)
             "returnyoutubedislikeapi.com",      // Return YouTube Dislike
             "translate.googleapis.com",         // Caption auto-translation fallback
+            "raw.githubusercontent.com",        // AiSList community AI-channel filter lists
     };
     private static final int MAX_BODY = 512 * 1024;
     private static final Pattern DIGITS = Pattern.compile("[0-9]+");
     private static final Pattern LANGUAGE = Pattern.compile("[A-Za-z0-9_:-]{2,25}");
+    private static final int MAX_AISLIST_BODY = 4 * 1024 * 1024;
+    private static final long AISLIST_CACHE_TTL_MS = 24L * 60L * 60L * 1000L;
 
     private static final ExecutorService executor = Executors.newFixedThreadPool(4);
     private static final Handler main = new Handler(Looper.getMainLooper());
@@ -64,13 +72,21 @@ final class NetBridge {
             long startedAt = SystemClock.elapsedRealtime();
             int status = 0;
             String body = "";
+            boolean isAisList = url.startsWith("https://raw.githubusercontent.com/Override92/AiSList/");
             try {
+                if (isAisList) {
+                    String cached = readAisListCache(url);
+                    if (cached != null) {
+                        deliver(id, 200, cached);
+                        return;
+                    }
+                }
                 HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
                 if (c instanceof HttpsURLConnection) {
                     ((HttpsURLConnection) c).setSSLSocketFactory(GmsCoreSupportPatch.platformSocketFactory());
                 }
                 c.setConnectTimeout(10000);
-                c.setReadTimeout(15000);
+                c.setReadTimeout(20000);
                 c.setRequestProperty("User-Agent", "FaroTV");
                 try {
                     status = c.getResponseCode();
@@ -78,8 +94,11 @@ final class NetBridge {
                     InputStream in = status >= 400 ? c.getErrorStream() : c.getInputStream();
                     if (in == null) {
                         body = "";
+                    } else if (isAisList && status == 200) {
+                        body = readCompactAisList(in);
+                        writeAisListCache(url, body);
                     } else {
-                        byte[] raw = readBytes(in, c.getContentLength());
+                        byte[] raw = readBytes(in, c.getContentLength(), MAX_BODY);
                         if (raw == null) {
                             // Over MAX_BODY: a cut-off JSON text or image is worse than none.
                             if (status < 400) status = 0;
@@ -192,7 +211,7 @@ final class NetBridge {
             outStatus[0] = st;
             InputStream in = st >= 400 ? c.getErrorStream() : c.getInputStream();
             if (in == null) return "";
-            byte[] raw = readBytes(in, c.getContentLength());
+            byte[] raw = readBytes(in, c.getContentLength(), MAX_BODY);
             if (raw == null) {
                 outStatus[0] = 0;
                 return "";
@@ -210,26 +229,82 @@ final class NetBridge {
         try {
             URL parsed = new URL(url);
             if (!"https".equals(parsed.getProtocol())) return false;
-            for (String host : ALLOWED_HOSTS) {
-                if (host.equals(parsed.getHost())) return true;
+            String host = parsed.getHost();
+            if ("raw.githubusercontent.com".equals(host)) {
+                return url.startsWith("https://raw.githubusercontent.com/Override92/AiSList/");
+            }
+            for (String allowed : ALLOWED_HOSTS) {
+                if (allowed.equals(host)) return true;
             }
         } catch (Exception ignored) {
         }
         return false;
     }
 
-    /** The body, or null when it is longer than MAX_BODY. */
-    private static byte[] readBytes(InputStream in, int expectedLength) throws Exception {
+    private static File aisListCacheFile(String url) {
+        try {
+            Object app = Class.forName("android.app.ActivityThread")
+                    .getMethod("currentApplication")
+                    .invoke(null);
+            if (!(app instanceof android.content.Context)) return null;
+            String name = "aislist_" + Integer.toHexString(url.hashCode()) + ".txt";
+            return new File(((android.content.Context) app).getCacheDir(), name);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static String readAisListCache(String url) {
+        try {
+            File f = aisListCacheFile(url);
+            if (f == null || !f.isFile()) return null;
+            if (System.currentTimeMillis() - f.lastModified() > AISLIST_CACHE_TTL_MS) return null;
+            try (FileInputStream fis = new FileInputStream(f)) {
+                return new String(readBytes(fis, (int) Math.min(f.length(), MAX_AISLIST_BODY), MAX_AISLIST_BODY), "UTF-8");
+            }
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static void writeAisListCache(String url, String content) {
+        try {
+            if (content == null || content.isEmpty()) return;
+            File f = aisListCacheFile(url);
+            if (f == null) return;
+            try (FileOutputStream fos = new FileOutputStream(f)) {
+                fos.write(content.getBytes("UTF-8"));
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static String readCompactAisList(InputStream in) throws Exception {
+        StringBuilder sb = new StringBuilder(65536);
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(in, "UTF-8"), 16384)) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                String trimmed = line.trim();
+                if (trimmed.isEmpty() || trimmed.charAt(0) == '!') continue;
+                if (sb.length() > 0) sb.append('\n');
+                sb.append(trimmed);
+                if (sb.length() > MAX_AISLIST_BODY) break;
+            }
+        }
+        return sb.toString();
+    }
+
+    /** The body, or null when it is longer than maxBytes. */
+    private static byte[] readBytes(InputStream in, int expectedLength, int maxBytes) throws Exception {
         try (InputStream input = in) {
             // Sized from Content-Length when known: thumbnails run to hundreds of KB, and growing
             // the buffer from 32 bytes copied them over and over.
             ByteArrayOutputStream out = new ByteArrayOutputStream(
-                    expectedLength > 0 ? Math.min(expectedLength, MAX_BODY + 8192) : 8192);
+                    expectedLength > 0 ? Math.min(expectedLength, maxBytes + 8192) : 8192);
             byte[] buf = new byte[8192];
             int n;
             while ((n = input.read(buf)) != -1) {
                 out.write(buf, 0, n);
-                if (out.size() > MAX_BODY) return null;
+                if (out.size() > maxBytes) return null;
             }
             return out.toByteArray();
         }
