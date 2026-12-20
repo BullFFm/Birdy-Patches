@@ -190,7 +190,8 @@
         // Our own UI and catalog surfaces: never QR cards (shared by both scans).
         var QR_SKIP_COMMON = "#birdy-yt-settings-screen, #birdy-browse-overlay, #birdy-speed-drawer, #birdy-clock-overlay, " +
             "#birdy-quick-nav-bar, ytlr-pivot, ytlr-tile-renderer, ytlr-grid-renderer, ytlr-shelf-renderer, ytlr-guide-renderer";
-        var QR_SKIP_SHORTS = QR_SKIP_COMMON + ", ytlr-browse-page, ytlr-library-page";
+        var QR_SKIP_SHORTS = QR_SKIP_COMMON + ", ytlr-browse-page, ytlr-library-page, ytlr-browse-renderer, ytlr-reel-item-renderer, " +
+            "ytlr-shorts-lockup-view-model, ytlr-button, ytlr-button-renderer, ytlr-video-owner-renderer";
         var QR_SKIP_WATCH = QR_SKIP_COMMON + ", ytlr-video-owner-renderer, ytlr-transport-controls, ytlr-progress-bar, " +
             "ytlr-storyboard-frame, ytlr-endscreen-renderer, ytlr-autonav-renderer, ytlr-search-page";
 
@@ -211,6 +212,17 @@
             card.style.setProperty("display", "none", "important");
         }
 
+        // A fullscreen Short is on screen (never on browse, grid or library screens): a tall video that has data.
+        function shortVideoShown() {
+            var vids = document.querySelectorAll("video");
+            var minH = (window.innerHeight || 1080) * 0.65;
+            for (var vi = 0; vi < vids.length; vi++) {
+                var vr = vids[vi].getBoundingClientRect ? vids[vi].getBoundingClientRect() : null;
+                if (vr && vr.height >= minH && vids[vi].readyState >= 2) return true;
+            }
+            return false;
+        }
+
         function hideShortsLeftQrCards() {
             try {
                 // Only called once the caller has established that a Short is playing.
@@ -223,10 +235,11 @@
                 // list (any img, svg, background-image) also matched the cover of a Library or
                 // shelf card in the left third of the screen and hid it for good.
                 var candidates = document.querySelectorAll(
-                    "ytlr-qr-code-renderer, [class*='qr'], [idomkey*='qr'], " +
+                    "ytlr-qr-code-renderer, [class*='qr'], [idomkey*='qr'], [class*='shopping'], [class*='pause-ad'], [class*='companion-ad'], " +
                     "ytlr-reel-player-overlay-renderer yt-img-shadow, ytlr-shorts-player-overlay-renderer yt-img-shadow, " +
                     "ytlr-reel-player-overlay-renderer img, ytlr-shorts-player-overlay-renderer img"
                 );
+                if (!candidates.length || !shortVideoShown()) return;
                 for (var i = 0; i < candidates.length; i++) {
                     var el = candidates[i];
                     if (!el || el._birdyQrHidden) continue;
@@ -236,7 +249,30 @@
                     if (!r || r.width < 80 || r.height < 80 || r.right > maxLeftRight || r.left < -10) continue;
                     if (r.width > maxCardW || r.height > maxCardH) continue;
                     if (el.closest && el.closest(QR_SKIP_SHORTS)) continue;
-                    hideQrCard(el, maxCardW, maxCardH, maxLeftRight + 30, 8);
+                    
+                    var tag = el.tagName ? String(el.tagName).toLowerCase() : "";
+                    var cls = typeof el.className === "string" ? el.className : "";
+                    var idom = el.getAttribute ? (el.getAttribute("idomkey") || "") : "";
+                    var src = (el.getAttribute ? (el.getAttribute("src") || "") : "") + " " +
+                        (el.style && el.style.backgroundImage ? el.style.backgroundImage : "");
+                    var explicitQr = tag.indexOf("qr") !== -1 || QR_URL_RE.test(cls + " " + idom + " " + src);
+
+                    // Anything else must look like a QR card: a square, on a white box or with a scan caption.
+                    if (!explicitQr) {
+                        var isSquare = Math.abs(r.width - r.height) <= 28 && r.width >= 90 && r.width <= 380;
+                        if (!isSquare) continue;
+                        var cs = window.getComputedStyle ? window.getComputedStyle(el) : null;
+                        var bg = cs ? String(cs.backgroundColor || "") : "";
+                        var parentBg = "";
+                        if (el.parentElement && window.getComputedStyle) {
+                            parentBg = String(window.getComputedStyle(el.parentElement).backgroundColor || "");
+                        }
+                        var isWhiteBox = bg.indexOf("255, 255, 255") !== -1 || parentBg.indexOf("255, 255, 255") !== -1;
+                        var parentTxt = el.parentElement ? String(el.parentElement.textContent || "").trim() : "";
+                        if (!isWhiteBox && !(parentTxt.length <= 80 && QR_TEXT_RE.test(parentTxt))) continue;
+                    }
+
+                    hideQrCard(el, maxCardW, maxCardH, maxLeftRight + 30, 6);
                 }
             } catch (e) {}
         }
