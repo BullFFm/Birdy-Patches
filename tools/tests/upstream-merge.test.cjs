@@ -41,7 +41,7 @@ test('quality: after a pick the speed is re-asserted without force (force drops 
     assert.ok(cur.indexOf('anyByTag(SHORTS_TAGS)') < cur.indexOf('isVisibleNode(shortsEl)'));
     assert.ok(/enforceNoHoverAutoplay\(\);\s*var player = sharedPlayer\(shared\);/.test(s));
     const chk = between(s, 'function checkSpeedMenuState', 'var lastAutoTranslateOpenAt');
-    assert.ok(chk.indexOf('VIDEO_CUSTOM_SPEED_KEY, true)) return;') < chk.indexOf('updateSettingsMenuSubtitle();'));
+    assert.ok(chk.indexOf('VIDEO_CUSTOM_SPEED_KEY, true)) return;') < chk.indexOf('updateSettingsMenuSubtitle(undefined, isShort);'));
 });
 
 test('ads: the Shorts QR scan keeps our narrow candidates and the author\'s checks', () => {

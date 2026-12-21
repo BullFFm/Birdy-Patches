@@ -369,7 +369,7 @@ test('the value on the row is rewritten whatever sign it has, and "Обычна�
 test('with the extended speed picker off the row is left to the app', () => {
     const chk = src.slice(src.indexOf('function checkSpeedMenuState'), src.indexOf('var lastAutoTranslateOpenAt'));
     const off = chk.indexOf('VIDEO_CUSTOM_SPEED_KEY, true)) return;');
-    const upd = chk.indexOf('updateSettingsMenuSubtitle();');
+    const upd = chk.indexOf('updateSettingsMenuSubtitle(undefined, isShort);');
     assert.ok(off > 0 && upd > off, 'the row is rewritten only after the "picker off" return');
     assert.equal((chk.match(/updateSettingsMenuSubtitle\(/g) || []).length, 1);
 });

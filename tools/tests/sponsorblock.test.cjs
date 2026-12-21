@@ -495,3 +495,56 @@ test('a bar the app positions itself keeps its position, only a static one is ma
     assert.ok(f.indexOf('trackInTallBar(multi, mRect)') < f.indexOf('mc.getBoundingClientRect'), 'tall first');
     assert.ok(/\/\\S\/\.test\(qe\.textContent/.test(src), 'text lines are skipped');
 });
+
+test('findProgressBar: the hint line of the carousel is never the track, whichever lookup finds it', () => {
+    const fs = require('node:fs'), vm = require('node:vm');
+    const src = fs.readFileSync('extensions/extension/src/main/js/sponsorblock.js', 'utf8');
+    const a = src.indexOf('var MAX_BAR_HEIGHT'), b = src.indexOf('function clearSeekbarMarkers');
+    const el = (name, w, h, kids, text, extra) => Object.assign({ tagName: 'DIV', name, children: kids || [], className: '', textContent: text || '', isConnected: true,
+        getBoundingClientRect: () => ({ width: w, height: h, top: 0, bottom: h }), querySelector: () => null, querySelectorAll: () => [] }, extra || {});
+    const run = (map, all, remembered) => {
+        const ctx = vm.createContext({ document: { querySelector: s => map[s] || null, querySelectorAll: s => (all && all[s]) || [] } });
+        vm.runInContext(src.slice(a, b) + ';this.f=findProgressBar;this.s=function(v){lastThinBar=v;};', ctx);
+        if (remembered) ctx.s(remembered);
+        return ctx.f();
+    };
+    const PB = 'ytlr-progress-bar, .ytlr-progress-bar';
+    const pbOf = kids => el('pb', 1000, 300, kids);
+    const hint = el('hint', 1000, 33, [], 'Чтобы посмотреть эпизоды, нажмите кнопку Вверх');
+    const closed = el('carousel', 1000, 0), open = el('carousel', 1000, 150);
+    const track = el('track', 1000, 8), row = el('row', 1000, 24, [track], '', { querySelector: () => track });
+    const time = el('time', 60, 20, [], '3:29');
+    // the lookup through the children of the progress bar: not the line with words, not a hidden or a tall block
+    for (const car of [closed, open]) {
+        assert.equal(run({ [PB]: pbOf([hint, car, row]) }), track, 'hint and carousel skipped, the track of the bar row taken');
+    }
+    assert.equal(run({ [PB]: pbOf([time, hint, closed, row]) }), track, 'the time label (a colon) is skipped as before');
+    assert.equal(run({ [PB]: pbOf([hint, open]) }), null, 'only a hint and a carousel: no bar, nothing is drawn');
+    // the idomkey fallback and the children of the bar container skip a line with words too
+    const g = el('g', 1000, 20);
+    assert.equal(run({}, { "[idomkey='progress-bar']": [g, hint] }), g);
+    assert.equal(run({}, { "[idomkey='progress-bar']": [hint, g] }), g);
+    const MULTI = 'ytlr-multi-markers-player-bar-renderer';
+    const multi = el('multi', 1000, 36, [hint, row]);
+    assert.equal(run({ [MULTI]: multi }), row, 'not the hint line among the children of a bar container');
+    // the thin track seen before is used when the lookup finds a line of words or a block of the wrong size
+    const seen = el('seen', 1000, 8);
+    assert.equal(run({ [PB]: pbOf([hint]) , [MULTI]: el('m2', 1000, 60, [hint]) }, null, seen), seen);
+    assert.equal(run({ '.ytlr-multi-markers-player-bar-renderer-bar': hint }, null, seen), seen, 'even the first lookup can give the hint');
+    const m3 = el('m3', 1000, 12, []);
+    assert.equal(run({ [MULTI]: m3 }, null, seen), m3, 'a thin good find wins over the remembered one');
+    // digits, colons and dots (a time in the track's markup) are not words
+    const timed = el('timed', 1000, 8, [], ' 1:02:03 / 3:29.5 - 4,5 ');
+    assert.equal(run({ '.ytlr-multi-markers-player-bar-renderer-bar': timed }, null, seen), timed);
+    // a remembered track that is gone, hidden, or has words in it is not used
+    const gone = el('gone', 1000, 8, [], '', { isConnected: false });
+    assert.equal(run({ '.ytlr-multi-markers-player-bar-renderer-bar': hint }, null, gone), hint);
+    const hidden = el('hid', 1000, 0);
+    assert.equal(run({ '.ytlr-multi-markers-player-bar-renderer-bar': hint }, null, hidden), hint);
+    // a good find is remembered for later
+    const ctx = vm.createContext({ document: { querySelector: s => (s === '.ytlr-multi-markers-player-bar-renderer-bar' ? track : null), querySelectorAll: () => [] } });
+    vm.runInContext(src.slice(a, b) + ';this.f=findProgressBar;this.l=function(){return lastThinBar;};', ctx);
+    assert.equal(ctx.f(), track); assert.equal(ctx.l(), track);
+    ctx.document = { querySelector: s => (s === '.ytlr-multi-markers-player-bar-renderer-bar' ? hint : null), querySelectorAll: () => [] };
+    assert.equal(ctx.f(), track, 'the hint found later does not replace it'); assert.equal(ctx.l(), track);
+});
