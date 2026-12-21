@@ -22,7 +22,6 @@
     var SHORTS_SPEED_KEY = "YOUTV_SHORTS_SPEED";
     var VIDEO_CUSTOM_SPEED_KEY = "YOUTV_VIDEO_CUSTOM_SPEED";
     var SHORTS_CUSTOM_SPEED_KEY = "YOUTV_SHORTS_CUSTOM_SPEED";
-    var VIDEO_PIP_KEY = "YOUTV_VIDEO_PIP";
     var VIDEO_DISABLE_HDR_KEY = "YOUTV_VIDEO_DISABLE_HDR";
     var VIDEO_CODEC_KEY = "YOUTV_VIDEO_CODEC";
 
@@ -99,11 +98,12 @@
         { code: "cy", name: "Welsh" }
     ];
 
+    var VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
     var shortsVideoIds = new Set();
     var MAX_SHORTS_IDS = 200;
 
     function rememberShortId(id) {
-        if (!id || typeof id !== "string" || !/^[A-Za-z0-9_-]{11}$/.test(id)) return;
+        if (!id || typeof id !== "string" || !VIDEO_ID_RE.test(id)) return;
         if (!shortsVideoIds.has(id) && shortsVideoIds.size >= MAX_SHORTS_IDS) {
             shortsVideoIds.delete(shortsVideoIds.values().next().value);
         }
@@ -162,13 +162,6 @@
         if (typeof parsed === "boolean") return parsed;
         if (parsed && typeof parsed.data === "boolean") return parsed.data;
         return !!def;
-    }
-
-    function getOptionalBoolSetting(key) {
-        var parsed = getDecodedSetting(key);
-        if (typeof parsed === "boolean") return parsed;
-        if (parsed && typeof parsed.data === "boolean") return parsed.data;
-        return null;
     }
 
     function stripInlineAutoplay(node, depth) {
@@ -452,6 +445,8 @@
         }
     }
 
+    var VIDEO_RENDERER_KEYS = ["gridVideoRenderer", "videoRenderer", "compactVideoRenderer", "playlistVideoRenderer"];
+
     function collectTitleTargets(node, depth, inShortsContext, out) {
         if (!node || typeof node !== "object" || depth > 22) return out;
         if (Array.isArray(node)) {
@@ -465,7 +460,7 @@
             !!node.reelPlayerOverlayRenderer ||
             !!node.shortsLockupViewModel;
 
-        if (node.tileRenderer && typeof node.tileRenderer.contentId === "string" && /^[A-Za-z0-9_-]{11}$/.test(node.tileRenderer.contentId)) {
+        if (node.tileRenderer && typeof node.tileRenderer.contentId === "string" && VIDEO_ID_RE.test(node.tileRenderer.contentId)) {
             var meta = node.tileRenderer.metadata && node.tileRenderer.metadata.tileMetadataRenderer;
             var isShortTile = nextShorts || !!(node.tileRenderer.onSelectCommand && node.tileRenderer.onSelectCommand.reelWatchEndpoint);
             if (meta && meta.title) {
@@ -473,15 +468,14 @@
             }
         }
 
-        var keys = ["gridVideoRenderer", "videoRenderer", "compactVideoRenderer", "playlistVideoRenderer"];
-        for (var k = 0; k < keys.length; k++) {
-            var vr = node[keys[k]];
-            if (vr && typeof vr.videoId === "string" && /^[A-Za-z0-9_-]{11}$/.test(vr.videoId) && vr.title) {
+        for (var k = 0; k < VIDEO_RENDERER_KEYS.length; k++) {
+            var vr = node[VIDEO_RENDERER_KEYS[k]];
+            if (vr && typeof vr.videoId === "string" && VIDEO_ID_RE.test(vr.videoId) && vr.title) {
                 out.push({ videoId: vr.videoId, titleObj: vr.title, isShort: nextShorts });
             }
         }
 
-        if (node.videoDetails && typeof node.videoDetails.videoId === "string" && /^[A-Za-z0-9_-]{11}$/.test(node.videoDetails.videoId)) {
+        if (node.videoDetails && typeof node.videoDetails.videoId === "string" && VIDEO_ID_RE.test(node.videoDetails.videoId)) {
             out.push({
                 videoId: node.videoDetails.videoId,
                 videoDetails: node.videoDetails,
@@ -1192,7 +1186,7 @@
         if (/watch|shorts/i.test(hash)) return;
         if (typeof window.birdyIsShortsPlayerActive === "function" && window.birdyIsShortsPlayerActive()) return;
         var vh = window.innerHeight || 1080;
-        var vids = document.querySelectorAll("video");
+        var vids = document.getElementsByTagName("video");
         for (var i = 0; i < vids.length; i++) {
             var v = vids[i];
             if (!v || v.paused) continue;
@@ -1383,6 +1377,9 @@
     // The rates the native dialog lists. Whatever the language of its title, a dialog with several of these
     // as separate entries is the speed dialog (the quality dialog has "1080p", captions have languages).
     var SPEED_OPTION_RE = new RegExp("^(0[.,]25|0[.,]5|0[.,]75|1[.,]25|1[.,]5|1[.,]75|2)" + SPEED_TIMES + "?$");
+
+    // The app's own dialogs (never our drawer).
+    var NATIVE_DIALOG_SELECTOR = "ytlr-dialog-renderer, [role='dialog']:not([data-birdy-drawer]), .ytlr-dialog-renderer";
 
     function isSpeedMenuItem(el) {
         if (!el || isSettingsHubActive()) return false;
@@ -1614,7 +1611,7 @@
         if (!drawer && !backdrop) return;
 
         // Restore visibility of any native dialogs
-        var nativeDialogs = document.querySelectorAll("ytlr-dialog-renderer, [role='dialog']:not([data-birdy-drawer]), .ytlr-dialog-renderer");
+        var nativeDialogs = document.querySelectorAll(NATIVE_DIALOG_SELECTOR);
         for (var nd = 0; nd < nativeDialogs.length; nd++) {
             if (nativeDialogs[nd] !== drawer) {
                 nativeDialogs[nd].style.removeProperty("opacity");
@@ -1642,12 +1639,19 @@
     }
 
     var SPEED_SUBTITLE_RE = new RegExp("^[\u2022\u00b7\\s]*(Normal|Normale|\u0639\u0627\u062f\u064a|\u041e\u0431\u044b\u0447\u043d\u0430\u044f|\u041e\u0431\u044b\u0447\u043d\u044b\u0439|\\d+([.,]\\d+)?\\s*" + SPEED_TIMES + ")$", "i");
-    function updateSettingsMenuSubtitle(rate) {
+    // `rate` is the rate to show; without it the current one is worked out (isShort tells which default applies,
+    // the caller usually knows it; asked for when missing).
+    function updateSettingsMenuSubtitle(rate, isShort) {
         if (typeof document === "undefined") return;
-        var player = findPlayer();
-        var isShort = isCurrentShort(player);
-        var defaultRate = parseFloat(getStringSetting(isShort ? SHORTS_SPEED_KEY : VIDEO_SPEED_KEY, "1")) || 1;
-        var r = (rate !== undefined && rate !== null) ? rate : (currentVideoOverrideRate !== null ? currentVideoOverrideRate : defaultRate);
+        var r = rate;
+        if (r === undefined || r === null) {
+            if (currentVideoOverrideRate !== null) {
+                r = currentVideoOverrideRate;
+            } else {
+                if (isShort === undefined) isShort = isCurrentShort(findPlayer());
+                r = parseFloat(getStringSetting(isShort ? SHORTS_SPEED_KEY : VIDEO_SPEED_KEY, "1")) || 1;
+            }
+        }
         var label = (Math.abs(r - 1) < 0.01 ? speedNormalLabel() : (r + "x"));
         var items = document.querySelectorAll("ytlr-button, ytlr-button-renderer, ytlr-menu-item-renderer, [role='menuitem'], [role='button']");
         for (var i = 0; i < items.length; i++) {
@@ -1689,7 +1693,7 @@
         if (!getBoolSetting(isShort ? SHORTS_CUSTOM_SPEED_KEY : VIDEO_CUSTOM_SPEED_KEY, true)) return;
 
         // Hide any default YouTube TV speed dialog or settings panel underneath (NEVER hide our own drawer)
-        var nativeDialogs = document.querySelectorAll("ytlr-dialog-renderer, [role='dialog']:not([data-birdy-drawer]), .ytlr-dialog-renderer");
+        var nativeDialogs = document.querySelectorAll(NATIVE_DIALOG_SELECTOR);
         for (var nd = 0; nd < nativeDialogs.length; nd++) {
             if (nativeDialogs[nd].id === "birdy-custom-speed-drawer" || nativeDialogs[nd].classList.contains("birdy-speed-drawer")) continue;
             nativeDialogs[nd].style.setProperty("opacity", "0", "important");
@@ -1936,7 +1940,7 @@
         // With the extended speed picker off the row belongs to the app: it shows the rate picked in its own
         // dialog, and writing our default ("Normal") over it left it stuck there.
         if (!getBoolSetting(isShort ? SHORTS_CUSTOM_SPEED_KEY : VIDEO_CUSTOM_SPEED_KEY, true)) return;
-        updateSettingsMenuSubtitle();
+        updateSettingsMenuSubtitle(undefined, isShort);
 
         // A rate was just picked and the native dialog (kept by reference: a hidden one has no readable
         // heading) is still on screen, showing the app's own lower rate: hide it and press Back again, with
@@ -1965,7 +1969,7 @@
         var head = findSpeedHeading();
         if (head) {
             // Hide the default speed dialog completely (NEVER our own drawer)
-            var nativeDialog = head.closest("ytlr-dialog-renderer, [role='dialog']:not([data-birdy-drawer]), .ytlr-dialog-renderer") || head.parentElement;
+            var nativeDialog = head.closest(NATIVE_DIALOG_SELECTOR) || head.parentElement;
             if (nativeDialog && nativeDialog.id !== "birdy-custom-speed-drawer" && !nativeDialog.classList.contains("birdy-speed-drawer")) {
                 nativeDialog.style.setProperty("display", "none", "important");
                 speedNativeDialog = nativeDialog;
@@ -1978,16 +1982,20 @@
     var lastAutoTranslateOpenAt = 0;
     var AUTO_TRANSLATE_MENU_RE = /auto[\s-]*translat|traducci[oó]n\s+autom|traduire\s+autom|ترجمة\s+تلقائي/i;
 
-    function isAutoTranslateDialogOpen() {
-        if (Date.now() - lastAutoTranslateOpenAt < 60000) return true;
+    // Is the title of an open dialog or panel one of these (the menus have no stable class to look for).
+    function dialogTitleMatches(re) {
         try {
             var headings = document.querySelectorAll("ytlr-overlay-panel [idomkey='title'], ytlr-dialog-renderer [idomkey='title'], [role='dialog'] h1, [role='dialog'] h2");
             for (var i = 0; i < headings.length; i++) {
                 var txt = (headings[i].textContent || "").trim();
-                if (txt && AUTO_TRANSLATE_MENU_RE.test(txt)) return true;
+                if (txt && re.test(txt)) return true;
             }
         } catch (e) {}
         return false;
+    }
+
+    function isAutoTranslateDialogOpen() {
+        return Date.now() - lastAutoTranslateOpenAt < 60000 || dialogTitleMatches(AUTO_TRANSLATE_MENU_RE);
     }
 
     function findTranslationLangByText(text) {
@@ -2087,15 +2095,7 @@
     var QUALITY_MENU_RE = /^(Quality|Calidad|Qualit[eé]|الجودة|\u041a\u0430\u0447\u0435\u0441\u0442\u0432\u043e)/i;
 
     function isQualityDialogOpen() {
-        if (Date.now() - lastQualityMenuOpenAt < 60000) return true;
-        try {
-            var headings = document.querySelectorAll("ytlr-overlay-panel [idomkey='title'], ytlr-dialog-renderer [idomkey='title'], [role='dialog'] h1, [role='dialog'] h2");
-            for (var i = 0; i < headings.length; i++) {
-                var txt = (headings[i].textContent || "").trim();
-                if (txt && QUALITY_MENU_RE.test(txt)) return true;
-            }
-        } catch (e) {}
-        return false;
+        return Date.now() - lastQualityMenuOpenAt < 60000 || dialogTitleMatches(QUALITY_MENU_RE);
     }
 
     function parseQualityOptionText(text) {

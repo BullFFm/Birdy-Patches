@@ -114,60 +114,66 @@
         return null;
     }
 
-    function extractChannelInfo(tile) {
-        var ids = [];
-        var handles = [];
-        function scan(node, depth) {
-            if (!node || typeof node !== "object" || depth > 16) return;
-            if (Array.isArray(node)) {
-                for (var i = 0; i < node.length; i++) scan(node[i], depth + 1);
-                return;
-            }
-            if (node.browseEndpoint && typeof node.browseEndpoint === "object") {
-                var bid = node.browseEndpoint.browseId;
-                if (typeof bid === "string" && bid.indexOf("UC") === 0 && bid.length >= 20) {
-                    ids.push(bid);
-                }
-                var cbu = node.browseEndpoint.canonicalBaseUrl;
-                if (typeof cbu === "string" && cbu.indexOf("/@") === 0) {
-                    handles.push(cbu.slice(1).toLowerCase());
-                }
-            }
-            if (typeof node.channelId === "string" && node.channelId.indexOf("UC") === 0 && node.channelId.length >= 20) {
-                ids.push(node.channelId);
-            }
-            if (typeof node.externalChannelId === "string" && node.externalChannelId.indexOf("UC") === 0 && node.externalChannelId.length >= 20) {
-                ids.push(node.externalChannelId);
-            }
-            for (var k in node) {
-                if (!Object.prototype.hasOwnProperty.call(node, k)) continue;
-                if (k === "thumbnail" || k === "thumbnails" || k === "trackingParams" || k === "loggingDirectives") continue;
-                var v = node[k];
-                if (v && typeof v === "object") scan(v, depth + 1);
-            }
-        }
-        scan(tile, 0);
-        return { ids: ids, handles: handles };
-    }
-
-    function matchTileStatus(item) {
-        if (!item || typeof item !== "object") return null;
-        var tile = item.tileRenderer || item.gridVideoRenderer || item.videoRenderer ||
-            item.compactVideoRenderer || item.lockupViewModel || item.reelItemRenderer;
-        if (!tile || typeof tile !== "object") return null;
-        var info = extractChannelInfo(tile);
-        for (var i = 0; i < info.ids.length; i++) {
-            if (blockIds.has(info.ids[i])) return "block";
-        }
-        if (cachedWarnlist) {
-            for (var j = 0; j < info.ids.length; j++) {
-                if (warnIds.has(info.ids[j])) return "warn";
-            }
-            for (var h = 0; h < info.handles.length; h++) {
-                if (warnHandles.has(info.handles[h])) return "warn";
-            }
+    var TILE_KEYS = ["tileRenderer", "gridVideoRenderer", "videoRenderer", "compactVideoRenderer", "lockupViewModel", "reelItemRenderer"];
+    function tileOf(item) {
+        for (var i = 0; i < TILE_KEYS.length; i++) {
+            var tile = item[TILE_KEYS[i]];
+            if (tile) return tile;
         }
         return null;
+    }
+
+    // State of the scan of one card, at module level so that no closure or result object is made per card:
+    // 0 nothing found, 1 a warnlist channel, 2 a blocklist channel (the scan stops there).
+    var found = 0, scanBlock = false, scanWarn = false;
+
+    function checkId(id) {
+        if (scanBlock && blockIds.has(id)) { found = 2; return; }
+        if (scanWarn && found === 0 && warnIds.has(id)) found = 1;
+    }
+
+    // The channel ids (and, for the warnlist, the @handles) a card links to. The blocklist holds only valid
+    // ids, so membership alone says it; a block ends the scan, a warn waits for a possible block.
+    function scanCard(node, depth) {
+        if (!node || typeof node !== "object" || depth > 16) return;
+        if (Array.isArray(node)) {
+            for (var i = 0; i < node.length; i++) {
+                scanCard(node[i], depth + 1);
+                if (found === 2) return;
+            }
+            return;
+        }
+        var be = node.browseEndpoint;
+        if (be && typeof be === "object") {
+            if (typeof be.browseId === "string") checkId(be.browseId);
+            var cbu = be.canonicalBaseUrl;
+            if (scanWarn && found === 0 && typeof cbu === "string" && cbu.indexOf("/@") === 0 && warnHandles.has(cbu.slice(1).toLowerCase())) found = 1;
+        }
+        if (typeof node.channelId === "string") checkId(node.channelId);
+        if (typeof node.externalChannelId === "string") checkId(node.externalChannelId);
+        if (found === 2) return;
+        for (var k in node) {
+            if (!Object.prototype.hasOwnProperty.call(node, k)) continue;
+            if (k === "thumbnail" || k === "thumbnails" || k === "trackingParams" || k === "loggingDirectives") continue;
+            var v = node[k];
+            if (v && typeof v === "object") {
+                scanCard(v, depth + 1);
+                if (found === 2) return;
+            }
+        }
+    }
+
+    // "block", "warn" or null for one list item.
+    function matchTileStatus(item) {
+        if (!item || typeof item !== "object") return null;
+        var tile = tileOf(item);
+        if (!tile || typeof tile !== "object") return null;
+        found = 0;
+        scanBlock = blockIds.size > 0;
+        scanWarn = cachedWarnlist && (warnIds.size > 0 || warnHandles.size > 0);
+        if (!scanBlock && !scanWarn) return null;
+        scanCard(tile, 0);
+        return found === 2 ? "block" : (found === 1 ? "warn" : null);
     }
 
     function prefixTextObj(obj, tag) {
@@ -188,8 +194,7 @@
     }
 
     function applyWarningBadge(item) {
-        var tile = item.tileRenderer || item.gridVideoRenderer || item.videoRenderer ||
-            item.compactVideoRenderer || item.lockupViewModel || item.reelItemRenderer;
+        var tile = tileOf(item);
         if (!tile) return;
         var tag = "\u26A0 [AI] ";
         if (tile.metadata) {
@@ -257,14 +262,17 @@
         } catch (e) {}
     }
 
-    function onApiResponse(response, settings, text) {
+    function listsHaveEntries() {
+        return blockIds.size > 0 || warnIds.size > 0 || warnHandles.size > 0;
+    }
+
+    // The player response: watching an AI channel always shows a clear warning.
+    function beforeTree(response) {
         refreshPrefs(false);
         if (cachedMode === "off") return;
         ensureListsLoaded();
-        if (blockIds.size === 0 && warnIds.size === 0 && warnHandles.size === 0) return;
+        if (!listsHaveEntries()) return;
         if (!response || typeof response !== "object") return;
-
-        // Check /player responses directly so watching an AI channel always shows a clear warning
         if (response.videoDetails && typeof response.videoDetails === "object") {
             var vd = response.videoDetails;
             var pStatus = matchChannelId(vd.channelId);
@@ -284,49 +292,26 @@
                 }
             }
         }
+    }
 
-        if (text && typeof text === "string" && text.indexOf("UC") === -1 && text.indexOf("/@") === -1) return;
-
-        var hidden = 0;
-        var warned = 0;
-
-        function walk(node, depth) {
-            if (!node || typeof node !== "object" || depth > 26) return;
-            if (Array.isArray(node)) {
-                var write = 0;
-                for (var read = 0; read < node.length; read++) {
-                    var it = node[read];
-                    var status = matchTileStatus(it);
-                    if (status === "block" && cachedMode === "hide") {
-                        hidden++;
-                        continue;
-                    }
-                    if (status === "warn" && cachedMode === "hide" && cachedWarnlist) {
-                        hidden++;
-                        continue;
-                    }
-                    if (status === "block" || status === "warn") {
-                        applyWarningBadge(it);
-                        warned++;
-                    }
-                    if (it && typeof it === "object") walk(it, depth + 1);
-                    if (write !== read) node[write] = it;
-                    write++;
-                }
-                if (write !== node.length) node.length = write;
-                return;
-            }
-            for (var k in node) {
-                if (!Object.prototype.hasOwnProperty.call(node, k)) continue;
-                var child = node[k];
-                if (child && typeof child === "object") walk(child, depth + 1);
-            }
+    // The cards are filtered in the shared pass over the response (no walk of its own). A card of a listed
+    // channel is removed in "hide" mode and gets the [AI] mark in "warn" mode.
+    var warnedNow = 0, warnedReportDue = false;
+    function filterItem(item) {
+        var status = matchTileStatus(item);
+        if (!status) return false;
+        if (cachedMode === "hide") return true;
+        applyWarningBadge(item);
+        warnedNow++;
+        if (!warnedReportDue && typeof setTimeout === "function") {
+            warnedReportDue = true;
+            setTimeout(function () {
+                youtv.report("aislist: warned=" + warnedNow);
+                warnedNow = 0;
+                warnedReportDue = false;
+            }, 0);
         }
-
-        walk(response, 0);
-        if (hidden > 0 || warned > 0) {
-            youtv.report("aislist: hid=" + hidden + " warned=" + warned);
-        }
+        return false;
     }
 
     youtv.feature({
@@ -334,7 +319,16 @@
         nameKey: "aislist.title",
         summaryKey: "aislist.summary",
         defaultEnabled: true,
-        onResponse: onApiResponse
+        beforeTree: beforeTree,
+        treeFilter: {
+            // Responses that name no channel (no "UC" id, no "/@" handle) hold nothing to match.
+            markers: /UC|\/@/,
+            eligible: function (response) {
+                return cachedMode !== "off" && listsHaveEntries() && !!response && typeof response === "object";
+            },
+            item: filterItem,
+            report: function (removed) { youtv.report("aislist: hid=" + removed); }
+        }
     });
 
     window.birdySyncAisList = function () {

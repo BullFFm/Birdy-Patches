@@ -498,6 +498,12 @@
         var r = el.getBoundingClientRect();
         return !!r && r.width >= width * 0.85 && r.height >= 2 && r.height <= MAX_BAR_HEIGHT;
     }
+    // Not of a track's thickness: hidden (the carousel while closed), or a container (the carousel open).
+    function tallElement(el) {
+        if (!el || typeof el.getBoundingClientRect !== "function") return false;
+        var r = el.getBoundingClientRect();
+        return !!r && (r.height < 2 || r.height > MAX_BAR_HEIGHT);
+    }
     // The track inside the tall player bar (previews open): the one found before while the bar was thin; else the
     // lowest thin element that has no text in it (the carousel's hint line is thin and wide as well, and lies above).
     function trackInTallBar(multi, mRect) {
@@ -514,12 +520,23 @@
         return best;
     }
 
+    // A track has no words in it (the time labels are digits and colons). The carousel's hint line "press up for
+    // episodes" is a thin, wide element with words, and the strip lay on it when the lookup took it for the track.
+    var WORD_RE = /[^\s\d:.,\/\-]/;
+    function hasWords(el) { return !!el && WORD_RE.test(el.textContent || ""); }
+    function thinNow(el) {
+        if (!el || typeof el.getBoundingClientRect !== "function") return false;
+        var r = el.getBoundingClientRect();
+        return !!r && r.width > 10 && r.height >= 2 && r.height <= MAX_BAR_HEIGHT;
+    }
     function findProgressBar() {
         var found = findProgressBarNow();
-        if (found && typeof found.getBoundingClientRect === "function") {
-            var fr = found.getBoundingClientRect();
-            if (fr && fr.height >= 2 && fr.height <= MAX_BAR_HEIGHT) lastThinBar = found;
-        }
+        var ok = thinNow(found) && !hasWords(found);
+        if (ok) { lastThinBar = found; return found; }
+        // What was found is not a track (a line of text, a container, something hidden): the thin track seen before
+        // is still on the page while the carousel is open, the app does not replace it.
+        if (found !== lastThinBar && lastThinBar && lastThinBar.isConnected !== false && thinNow(lastThinBar) &&
+            !hasWords(lastThinBar)) return lastThinBar;
         return found;
     }
 
@@ -546,6 +563,7 @@
                     for (var m = 0; m < multi.children.length; m++) {
                         var mc = multi.children[m];
                         if (!mc || typeof mc.getBoundingClientRect !== "function") continue;
+                        if (hasWords(mc)) continue;
                         var mcRect = mc.getBoundingClientRect();
                         if (mcRect && mcRect.width >= mRect.width * 0.85 && mcRect.height >= 2 && mcRect.height <= MAX_BAR_HEIGHT) {
                             return mc;
@@ -563,9 +581,9 @@
                 var child = pb.children[i];
                 if (child.className && String(child.className).indexOf("birdy-sb") !== -1) continue;
                 var text = (child.textContent || "").trim();
-                if (text.indexOf(":") === -1) {
+                if (text.indexOf(":") === -1 && !hasWords(child)) {
                     var track = child.querySelector ? (child.querySelector("[idomkey='progress-bar'], [idomkey='slider'], [class*='bar'], [class*='marker']") || child) : child;
-                    if (track && track.tagName !== "VIDEO") return track;
+                    if (track && track.tagName !== "VIDEO" && !tallElement(track)) return track;
                 }
             }
         }
@@ -576,7 +594,7 @@
             var best = null;
             for (var p = allPb.length - 1; p >= 0; p--) {
                 var cand = allPb[p];
-                if (!cand || cand.tagName === "VIDEO") continue;
+                if (!cand || cand.tagName === "VIDEO" || hasWords(cand)) continue;
                 var cr = typeof cand.getBoundingClientRect === "function" ? cand.getBoundingClientRect() : null;
                 if (cr && cr.width > 10 && cr.height >= 2 && cr.height <= MAX_BAR_HEIGHT) return cand;
                 if (!best) best = cand;

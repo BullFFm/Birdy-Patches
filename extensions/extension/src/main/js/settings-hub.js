@@ -608,6 +608,8 @@
     var focusContentIndex = 0;
     var focusPillIndex = 0;
     var pendingRestart = false;
+    // The theme to give back when the custom color picker is left without applying.
+    var themeBeforeCustomPick = null;
 
     var TABS = [
         { key: "ads", labelKey: "hub.tab.ads", icon: ICONS.ads },
@@ -814,17 +816,12 @@
                 t("sponsor.prompt_timeout.summary"),
                 sponsorPromptTimeoutOptionsList(),
                 getString("YOUTV_SPONSORBLOCK_PROMPT_TIMEOUT", "always"),
-                function (val) {
-                    setString("YOUTV_SPONSORBLOCK_PROMPT_TIMEOUT", val);
-                }
+                stringSetter("YOUTV_SPONSORBLOCK_PROMPT_TIMEOUT")
             );
             setRowDisabled(sbTimeoutRow, !sbEnabled);
             sbChildRows.push(sbTimeoutRow);
             appendRow(frag, sbTimeoutRow);
-            var sbSubHead = document.createElement("div");
-            sbSubHead.className = "birdy-yt-subsec";
-            sbSubHead.textContent = t("hub.tab.seekbar");
-            frag.appendChild(sbSubHead);
+            appendSubsec(frag, t("hub.tab.seekbar"));
 
             seekbarMasterRow = createToggleRow(
                 t("feature.sponsorblock_colors.name"),
@@ -890,7 +887,7 @@
                 function (val) {
                     setString("YOUTV_AISLIST_MODE", val);
                     if (aisWarnRow) setRowDisabled(aisWarnRow, val === "off");
-                    if (typeof window.birdySyncAisList === "function") window.birdySyncAisList();
+                    callWin("birdySyncAisList");
                 },
                 t("aislist.summary")
             ));
@@ -901,21 +898,13 @@
                 false,
                 false,
                 null,
-                function () {
-                    if (typeof window.birdySyncAisList === "function") window.birdySyncAisList();
-                }
+                notifier("birdySyncAisList")
             );
             setRowDisabled(aisWarnRow, aisMode === "off");
             appendRow(frag, aisWarnRow);
         } else if (activeTabKey === "player") {
             var playerEnabled = getBool("YOUTV_PLAYER", true);
             var playerChildRows = [];
-            function appendSubsec(label) {
-                var sec = document.createElement("div");
-                sec.className = "birdy-yt-subsec";
-                sec.textContent = label;
-                frag.appendChild(sec);
-            }
             function appendPlayerGroup(list) {
                 for (var idx = 0; idx < list.length; idx++) {
                     var btn = list[idx];
@@ -942,35 +931,27 @@
                     for (var p = 0; p < playerChildRows.length; p++) setRowDisabled(playerChildRows[p], !val);
                 }
             ));
-            appendSubsec(t("hub.sec.extra_buttons"));
+            appendSubsec(frag, t("hub.sec.extra_buttons"));
             appendPlayerGroup(PLAYER_EXTRA_BUTTONS);
-            appendSubsec(t("hub.sec.overlays"));
+            appendSubsec(frag, t("hub.sec.overlays"));
             appendPlayerGroup(PLAYER_OVERLAY_TOGGLES);
-            appendSubsec(t("hub.sec.hide_buttons"));
+            appendSubsec(frag, t("hub.sec.hide_buttons"));
             appendPlayerGroup(PLAYER_HIDE_BUTTONS);
         } else if (activeTabKey === "video") {
-            var vSec1 = document.createElement("div");
-            vSec1.className = "birdy-yt-subsec";
-            vSec1.textContent = t("hub.sec.playback");
-            frag.appendChild(vSec1);
+            appendSubsec(frag, t("hub.sec.playback"));
             appendRow(frag, createDropdownRow(
                 t("video.quality.title"),
                 t("video.quality.summary"),
                 qualityOptionsList(),
                 getString("YOUTV_QUALITY_VIDEO", "auto"),
-                function (id) {
-                    setString("YOUTV_QUALITY_VIDEO", id);
-                    if (typeof window.birdyApplyQuality === "function") window.birdyApplyQuality();
-                }
+                stringSetter("YOUTV_QUALITY_VIDEO", "birdyApplyQuality")
             ));
             appendRow(frag, createDropdownRow(
                 t("video.codec.title"),
                 t("video.codec.summary"),
                 codecOptionsList(),
                 getString("YOUTV_VIDEO_CODEC", "auto"),
-                function (id) {
-                    setString("YOUTV_VIDEO_CODEC", id);
-                }
+                stringSetter("YOUTV_VIDEO_CODEC")
             ));
             appendRow(frag, createToggleRow(
                 t("video.disable_hdr.title"),
@@ -983,10 +964,7 @@
                 t("video.speed.summary"),
                 SPEED_OPTIONS,
                 getString("YOUTV_VIDEO_SPEED", "1"),
-                function (id) {
-                    setString("YOUTV_VIDEO_SPEED", id);
-                    if (typeof window.birdyApplyQuality === "function") window.birdyApplyQuality();
-                }
+                stringSetter("YOUTV_VIDEO_SPEED", "birdyApplyQuality")
             ));
             appendRow(frag, createToggleRow(
                 t("video.custom_speed.title"),
@@ -999,14 +977,9 @@
                 t("video.seek_step.summary"),
                 seekStepOptionsList(),
                 getString("YOUTV_VIDEO_SEEK_STEP", "default"),
-                function (id) {
-                    setString("YOUTV_VIDEO_SEEK_STEP", id);
-                }
+                stringSetter("YOUTV_VIDEO_SEEK_STEP")
             ));
-            var vSec2 = document.createElement("div");
-            vSec2.className = "birdy-yt-subsec";
-            vSec2.textContent = t("hub.sec.audio_captions");
-            frag.appendChild(vSec2);
+            appendSubsec(frag, t("hub.sec.audio_captions"));
             appendRow(frag, createToggleRow(
                 t("video.original_audio.title"),
                 t("video.original_audio.summary"),
@@ -1014,9 +987,7 @@
                 false,
                 false,
                 null,
-                function () {
-                    if (typeof window.birdyApplyQuality === "function") window.birdyApplyQuality();
-                }
+                notifier("birdyApplyQuality")
             ));
             appendRow(frag, createToggleRow(
                 t("video.original_title.title"),
@@ -1031,19 +1002,14 @@
                 false,
                 false,
                 null,
-                function () {
-                    if (typeof window.birdyApplyQuality === "function") window.birdyApplyQuality();
-                }
+                notifier("birdyApplyQuality")
             ));
             appendRow(frag, createDropdownRow(
                 t("captions.default.title"),
                 t("captions.default.summary"),
                 captionOptionsList(),
                 getString("YOUTV_VIDEO_CAPTION_LANG", "auto"),
-                function (id) {
-                    setString("YOUTV_VIDEO_CAPTION_LANG", id);
-                    if (typeof window.birdyApplyQuality === "function") window.birdyApplyQuality();
-                }
+                stringSetter("YOUTV_VIDEO_CAPTION_LANG", "birdyApplyQuality")
             ));
             appendRow(frag, createToggleRow(
                 t("captions.more_translate.title"),
@@ -1057,10 +1023,7 @@
                 "YOUTV_CAPTIONS_GROUP_CHUNKS",
                 false
             ));
-            var vSec3 = document.createElement("div");
-            vSec3.className = "birdy-yt-subsec";
-            vSec3.textContent = t("hub.tab.ryd");
-            frag.appendChild(vSec3);
+            appendSubsec(frag, t("hub.tab.ryd"));
             appendRow(frag, createToggleRow(
                 t("feature.ryd.name"),
                 t("feature.ryd.summary"),
@@ -1082,10 +1045,7 @@
                 false,
                 false
             ));
-            var sSec1 = document.createElement("div");
-            sSec1.className = "birdy-yt-subsec";
-            sSec1.textContent = t("hub.sec.playback");
-            frag.appendChild(sSec1);
+            appendSubsec(frag, t("hub.sec.playback"));
             appendRow(frag, createToggleRow(
                 t("shorts.autoscroll.title"),
                 t("shorts.autoscroll.summary"),
@@ -1093,29 +1053,21 @@
                 false,
                 false,
                 null,
-                function () {
-                    if (typeof window.birdySyncShortsAutoScroll === "function") window.birdySyncShortsAutoScroll();
-                }
+                notifier("birdySyncShortsAutoScroll")
             ));
             appendRow(frag, createDropdownRow(
                 t("shorts.quality.title"),
                 t("shorts.quality.summary"),
                 qualityOptionsList(),
                 getString("YOUTV_QUALITY_SHORTS", "auto"),
-                function (id) {
-                    setString("YOUTV_QUALITY_SHORTS", id);
-                    if (typeof window.birdyApplyQuality === "function") window.birdyApplyQuality();
-                }
+                stringSetter("YOUTV_QUALITY_SHORTS", "birdyApplyQuality")
             ));
             appendRow(frag, createDropdownRow(
                 t("video.speed.title"),
                 t("video.speed.summary"),
                 SPEED_OPTIONS,
                 getString("YOUTV_SHORTS_SPEED", "1"),
-                function (id) {
-                    setString("YOUTV_SHORTS_SPEED", id);
-                    if (typeof window.birdyApplyQuality === "function") window.birdyApplyQuality();
-                }
+                stringSetter("YOUTV_SHORTS_SPEED", "birdyApplyQuality")
             ));
             appendRow(frag, createToggleRow(
                 t("video.custom_speed.title"),
@@ -1123,10 +1075,7 @@
                 "YOUTV_SHORTS_CUSTOM_SPEED",
                 true
             ));
-            var sSec2 = document.createElement("div");
-            sSec2.className = "birdy-yt-subsec";
-            sSec2.textContent = t("hub.sec.audio_captions");
-            frag.appendChild(sSec2);
+            appendSubsec(frag, t("hub.sec.audio_captions"));
             appendRow(frag, createToggleRow(
                 t("video.original_audio.title"),
                 t("video.original_audio.summary"),
@@ -1134,9 +1083,7 @@
                 false,
                 false,
                 null,
-                function () {
-                    if (typeof window.birdyApplyQuality === "function") window.birdyApplyQuality();
-                }
+                notifier("birdyApplyQuality")
             ));
             appendRow(frag, createToggleRow(
                 t("shorts.original_title.title"),
@@ -1151,19 +1098,14 @@
                 false,
                 false,
                 null,
-                function () {
-                    if (typeof window.birdyApplyQuality === "function") window.birdyApplyQuality();
-                }
+                notifier("birdyApplyQuality")
             ));
             appendRow(frag, createDropdownRow(
                 t("captions.default.title"),
                 t("captions.default.summary"),
                 captionOptionsList(),
                 getString("YOUTV_SHORTS_CAPTION_LANG", "auto"),
-                function (id) {
-                    setString("YOUTV_SHORTS_CAPTION_LANG", id);
-                    if (typeof window.birdyApplyQuality === "function") window.birdyApplyQuality();
-                }
+                stringSetter("YOUTV_SHORTS_CAPTION_LANG", "birdyApplyQuality")
             ));
             appendRow(frag, createToggleRow(
                 t("captions.more_translate.title"),
@@ -1172,10 +1114,7 @@
                 false
             ));
         } else if (activeTabKey === "appearance") {
-            var aSecTheme = document.createElement("div");
-            aSecTheme.className = "birdy-yt-subsec";
-            aSecTheme.textContent = t("appearance.sec.theme");
-            frag.appendChild(aSecTheme);
+            appendSubsec(frag, t("appearance.sec.theme"));
 
             appendRow(frag, createDropdownRow(
                 t("appearance.theme.title"),
@@ -1185,7 +1124,7 @@
                 function (nextTheme) {
                     var previousTheme = getString("YOUTV_APPEARANCE_THEME", "default");
                     setString("YOUTV_APPEARANCE_THEME", nextTheme);
-                    if (typeof window.birdySyncTheme === "function") window.birdySyncTheme();
+                    callWin("birdySyncTheme");
                     if (nextTheme === "custom") {
                         // Back in the picker without applying must give the previous theme back instead of
                         // leaving "custom" with a colour nobody chose.
@@ -1206,10 +1145,7 @@
                 }
             ));
 
-            var aSecClock = document.createElement("div");
-            aSecClock.className = "birdy-yt-subsec";
-            aSecClock.textContent = t("appearance.sec.clock");
-            frag.appendChild(aSecClock);
+            appendSubsec(frag, t("appearance.sec.clock"));
 
             var clockEnabled = getBool("YOUTV_APPEARANCE_CLOCK", false);
             var clockEndEnabled = getBool("YOUTV_APPEARANCE_CLOCK_END", false);
@@ -1226,7 +1162,7 @@
                 function (val) {
                     setRowDisabled(clockAlwaysRow, !val);
                     setRowDisabled(clockFmtRow, !(val || getBool("YOUTV_APPEARANCE_CLOCK_END", false)));
-                    if (typeof window.birdySyncClock === "function") window.birdySyncClock();
+                    callWin("birdySyncClock");
                 }
             ));
             clockAlwaysRow = createToggleRow(
@@ -1236,9 +1172,7 @@
                 false,
                 false,
                 null,
-                function () {
-                    if (typeof window.birdySyncClock === "function") window.birdySyncClock();
-                }
+                notifier("birdySyncClock")
             );
             setRowDisabled(clockAlwaysRow, !clockEnabled);
             appendRow(frag, clockAlwaysRow);
@@ -1252,7 +1186,7 @@
                 function (val) {
                     setRowDisabled(clockEndAlwaysRow, !val);
                     setRowDisabled(clockFmtRow, !(val || getBool("YOUTV_APPEARANCE_CLOCK", false)));
-                    if (typeof window.birdySyncClock === "function") window.birdySyncClock();
+                    callWin("birdySyncClock");
                 }
             ));
             clockEndAlwaysRow = createToggleRow(
@@ -1262,9 +1196,7 @@
                 false,
                 false,
                 null,
-                function () {
-                    if (typeof window.birdySyncClock === "function") window.birdySyncClock();
-                }
+                notifier("birdySyncClock")
             );
             setRowDisabled(clockEndAlwaysRow, !clockEndEnabled);
             appendRow(frag, clockEndAlwaysRow);
@@ -1273,44 +1205,29 @@
                 t("appearance.clock_format.summary"),
                 clockFormatOptionsList(),
                 getString("YOUTV_APPEARANCE_CLOCK_FORMAT", "12h"),
-                function (newFmt) {
-                    setString("YOUTV_APPEARANCE_CLOCK_FORMAT", newFmt);
-                    if (typeof window.birdySyncClock === "function") window.birdySyncClock();
-                }
+                stringSetter("YOUTV_APPEARANCE_CLOCK_FORMAT", "birdySyncClock")
             );
             setRowDisabled(clockFmtRow, !(clockEnabled || clockEndEnabled));
             appendRow(frag, clockFmtRow);
 
-            var aSecCards = document.createElement("div");
-            aSecCards.className = "birdy-yt-subsec";
-            aSecCards.textContent = t("appearance.sec.cards");
-            frag.appendChild(aSecCards);
+            appendSubsec(frag, t("appearance.sec.cards"));
 
             appendRow(frag, createDropdownRow(
                 t("appearance.card_size.title"),
                 t("appearance.card_size.summary"),
                 cardSizeOptionsList(),
                 getString("YOUTV_APPEARANCE_CARD_SIZE", "100"),
-                function (val) {
-                    setString("YOUTV_APPEARANCE_CARD_SIZE", val);
-                    if (typeof window.birdySyncCardScale === "function") window.birdySyncCardScale();
-                }
+                stringSetter("YOUTV_APPEARANCE_CARD_SIZE", "birdySyncCardScale")
             ));
             appendRow(frag, createDropdownRow(
                 t("appearance.title_size.title"),
                 t("appearance.title_size.summary"),
                 titleSizeOptionsList(),
                 getString("YOUTV_APPEARANCE_TITLE_SIZE", "100"),
-                function (val) {
-                    setString("YOUTV_APPEARANCE_TITLE_SIZE", val);
-                    if (typeof window.birdySyncCardScale === "function") window.birdySyncCardScale();
-                }
+                stringSetter("YOUTV_APPEARANCE_TITLE_SIZE", "birdySyncCardScale")
             ));
 
-            var aSecFeed = document.createElement("div");
-            aSecFeed.className = "birdy-yt-subsec";
-            aSecFeed.textContent = t("hub.sec.feed_home");
-            frag.appendChild(aSecFeed);
+            appendSubsec(frag, t("hub.sec.feed_home"));
 
             var topicsEnabled = getBool("YOUTV_TOPICS", false);
             var topicChildRows = [];
@@ -1403,9 +1320,7 @@
                 false,
                 false,
                 null,
-                function () {
-                    if (typeof window.birdyApplyQuality === "function") window.birdyApplyQuality();
-                }
+                notifier("birdyApplyQuality")
             ));
             appendRow(frag, createToggleRow(
                 t("player.background_play.title"),
@@ -1512,16 +1427,33 @@
         return -1;
     }
 
-    function appendRow(frag, row) {
-        frag.appendChild(row);
-        currentRows.push(row);
+    // A sub-section heading of a tab.
+    function appendSubsec(frag, label) {
+        var sec = document.createElement("div");
+        sec.className = "birdy-yt-subsec";
+        sec.textContent = label;
+        frag.appendChild(sec);
     }
 
-    function createPillRow(titleText, dotColor, options, currentId, onSelect, summaryText) {
-        var row = document.createElement("div");
-        row.className = "birdy-yt-row";
-        row.setAttribute("data-type", "3way");
+    // Tells another part of the bundle that a setting changed (when that part is loaded).
+    function callWin(name) {
+        var f = window[name];
+        if (typeof f === "function") f.call(window);
+    }
 
+    // Callbacks of the rows: only tell the other part that something changed / store the chosen value (and tell).
+    function notifier(name) {
+        return function () { callWin(name); };
+    }
+    function stringSetter(storageKey, name) {
+        return function (id) {
+            setString(storageKey, id);
+            if (name) callWin(name);
+        };
+    }
+
+    // The left half of every row: [dot] title, and the summary under it (the tag differs by row kind, as before).
+    function buildRowLeft(titleText, summaryText, dotColor, summaryTag) {
         var left = document.createElement("div");
         left.className = "birdy-yt-row-left";
         var titleWrap = document.createElement("div");
@@ -1538,11 +1470,25 @@
         titleWrap.appendChild(rowTitle);
         left.appendChild(titleWrap);
         if (summaryText) {
-            var rowSummary = document.createElement("div");
+            var rowSummary = document.createElement(summaryTag);
             rowSummary.className = "birdy-yt-row-summary";
             rowSummary.textContent = summaryText;
             left.appendChild(rowSummary);
         }
+        return left;
+    }
+
+    function appendRow(frag, row) {
+        frag.appendChild(row);
+        currentRows.push(row);
+    }
+
+    function createPillRow(titleText, dotColor, options, currentId, onSelect, summaryText) {
+        var row = document.createElement("div");
+        row.className = "birdy-yt-row";
+        row.setAttribute("data-type", "3way");
+
+        var left = buildRowLeft(titleText, summaryText, dotColor, "div");
 
         var pillGroup = document.createElement("div");
         pillGroup.className = "birdy-yt-pills";
@@ -1594,29 +1540,7 @@
         row.className = "birdy-yt-row";
         row.setAttribute("data-type", "toggle");
 
-        var left = document.createElement("div");
-        left.className = "birdy-yt-row-left";
-
-        var titleWrap = document.createElement("div");
-        titleWrap.className = "birdy-yt-row-title-wrap";
-        if (dotColor) {
-            var dot = document.createElement("span");
-            dot.className = "birdy-yt-dot";
-            dot.style.backgroundColor = dotColor;
-            titleWrap.appendChild(dot);
-        }
-        var rowTitle = document.createElement("span");
-        rowTitle.className = "birdy-yt-row-title";
-        rowTitle.textContent = titleText;
-        titleWrap.appendChild(rowTitle);
-        left.appendChild(titleWrap);
-
-        if (summaryText) {
-            var rowSummary = document.createElement("span");
-            rowSummary.className = "birdy-yt-row-summary";
-            rowSummary.textContent = summaryText;
-            left.appendChild(rowSummary);
-        }
+        var left = buildRowLeft(titleText, summaryText, dotColor, "span");
 
         var wrap = document.createElement("div");
         wrap.className = "birdy-yt-switch-wrap";
@@ -1673,15 +1597,13 @@
     var activeDropdown = null;
     var activeColorPicker = null;
 
-    var themeBeforeCustomPick = null;
-
     function closeColorPicker(applied) {
         if (!activeColorPicker) return;
         if (!applied && themeBeforeCustomPick !== null) {
             setString("YOUTV_APPEARANCE_THEME", themeBeforeCustomPick);
             themeBeforeCustomPick = null;
             applied = true; // re-render the content so the theme pills show the restored theme (sync below)
-            if (typeof window.birdySyncTheme === "function") window.birdySyncTheme();
+            callWin("birdySyncTheme");
         } else {
             themeBeforeCustomPick = null;
         }
@@ -1794,7 +1716,7 @@
         function commitColor() {
             setString("YOUTV_APPEARANCE_THEME", "custom");
             setString("YOUTV_APPEARANCE_THEME_HSL", state.h + "," + state.s + "," + state.l);
-            if (typeof window.birdySyncTheme === "function") window.birdySyncTheme();
+            callWin("birdySyncTheme");
             closeColorPicker(true);
         }
         applyBtn.onclick = commitColor;
@@ -1911,11 +1833,11 @@
                 var btn = document.createElement("button");
                 btn.className = "birdy-yt-dropdown-opt" + (opt.id === currentId ? " selected" : "");
 
+                var label = document.createElement("span");
+                label.textContent = opt.text;
                 if (opt.hint) {
                     var txtWrap = document.createElement("div");
                     txtWrap.className = "birdy-yt-dropdown-opt-text";
-                    var label = document.createElement("span");
-                    label.textContent = opt.text;
                     var hintEl = document.createElement("span");
                     hintEl.className = "birdy-yt-dropdown-opt-hint";
                     hintEl.textContent = opt.hint;
@@ -1923,8 +1845,6 @@
                     txtWrap.appendChild(hintEl);
                     btn.appendChild(txtWrap);
                 } else {
-                    var label = document.createElement("span");
-                    label.textContent = opt.text;
                     btn.appendChild(label);
                 }
                 var checkSvg = createCheckSvg(opt.id === currentId);
@@ -1960,22 +1880,7 @@
         row.className = "birdy-yt-row";
         row.setAttribute("data-type", "action");
 
-        var left = document.createElement("div");
-        left.className = "birdy-yt-row-left";
-        var titleWrap = document.createElement("div");
-        titleWrap.className = "birdy-yt-row-title-wrap";
-        var rowTitle = document.createElement("span");
-        rowTitle.className = "birdy-yt-row-title";
-        rowTitle.textContent = titleText;
-        titleWrap.appendChild(rowTitle);
-        left.appendChild(titleWrap);
-
-        if (summaryText) {
-            var rowSummary = document.createElement("span");
-            rowSummary.className = "birdy-yt-row-summary";
-            rowSummary.textContent = summaryText;
-            left.appendChild(rowSummary);
-        }
+        var left = buildRowLeft(titleText, summaryText, null, "span");
 
         var actionBtn = document.createElement("button");
         actionBtn.className = "birdy-yt-select";
@@ -2003,22 +1908,7 @@
         row.className = "birdy-yt-row";
         row.setAttribute("data-type", "dropdown");
 
-        var left = document.createElement("div");
-        left.className = "birdy-yt-row-left";
-        var titleWrap = document.createElement("div");
-        titleWrap.className = "birdy-yt-row-title-wrap";
-        var rowTitle = document.createElement("span");
-        rowTitle.className = "birdy-yt-row-title";
-        rowTitle.textContent = titleText;
-        titleWrap.appendChild(rowTitle);
-        left.appendChild(titleWrap);
-
-        if (summaryText) {
-            var rowSummary = document.createElement("span");
-            rowSummary.className = "birdy-yt-row-summary";
-            rowSummary.textContent = summaryText;
-            left.appendChild(rowSummary);
-        }
+        var left = buildRowLeft(titleText, summaryText, null, "span");
 
         var selectBtn = document.createElement("button");
         selectBtn.className = "birdy-yt-select";
@@ -2315,7 +2205,7 @@
             }
         }
         screenEl.classList.add("show");
-        if (typeof window.birdySyncTheme === "function") window.birdySyncTheme();
+        callWin("birdySyncTheme");
         updateSidebarActive();
         renderContent();
         focusArea = "sidebar";
@@ -2349,9 +2239,8 @@
     if (!window.__birdyHubF2Bound) {
         window.__birdyHubF2Bound = true;
         window.addEventListener("keydown", function (e) {
-            if (isHubOpen()) return;
             var code = e.keyCode || e.which;
-            if (code === 113 /* F2 */) {
+            if (code === 113 /* F2 */ && !isHubOpen()) {
                 stopEvent(e);
                 openHub();
             }

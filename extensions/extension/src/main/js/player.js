@@ -914,17 +914,19 @@
         return out;
     }
 
-    function extractChaptersFromResponse(response) {
+    // What a response must name to hold chapters: the chapter renderers and marker lists, or a description to read
+    // them from. Most responses (feeds, search) name none of these, and walking their whole tree found nothing.
+    var CHAPTER_MARKERS = ["chapterRenderer", "macroMarkersList", "attributedDescription", "shortDescription"];
+
+    function extractChaptersFromResponse(response, text) {
         if (!response || typeof response !== "object") return;
         var vid = (response.videoDetails && response.videoDetails.videoId) ||
             (response.playerResponse && response.playerResponse.videoDetails && response.playerResponse.videoDetails.videoId) ||
             (response.currentVideoEndpoint && response.currentVideoEndpoint.watchEndpoint && response.currentVideoEndpoint.watchEndpoint.videoId) ||
             "";
-        if (vid) {
-            currentChaptersVideoId = vid;
-        } else {
-            vid = getCurrentPlayingVideoId();
-        }
+        if (vid) currentChaptersVideoId = vid;
+        if (!youtv.mentions(text, CHAPTER_MARKERS)) return;
+        if (!vid) vid = getCurrentPlayingVideoId();
         var collected = [];
         var descFallback = "";
         var walk = function (node, depth) {
@@ -1507,11 +1509,12 @@
         }
     }
 
-    function processSubscriptionsResponse(response, injectEnabled) {
+    function processSubscriptionsResponse(response, injectEnabled, text) {
         if (!response || typeof response !== "object") return;
         var hasGuide = Array.isArray(response.items);
         var onSubs = isOnSubscriptionsSurface();
-        if (!onSubs && response.onResponseReceivedActions) {
+        // The actions are serialized only when the response text names the Subscriptions page at all.
+        if (!onSubs && response.onResponseReceivedActions && (!text || text.indexOf("FEsubscriptions") !== -1)) {
             try {
                 if (JSON.stringify(response.onResponseReceivedActions).indexOf("FEsubscriptions") !== -1) onSubs = true;
             } catch (e) {}
@@ -3402,7 +3405,7 @@
             { key: "hide_endscreen", titleKey: "player.hide_endscreen.title", summaryKey: "player.hide_endscreen.summary", default: false },
             { key: "hide_watermark", titleKey: "player.hide_watermark.title", summaryKey: "player.hide_watermark.summary", default: false }
         ]),
-        onResponse: function (response, settings) {
+        onResponse: function (response, settings, text) {
             // Capture the exact Library browseId from /guide (FElibrary vs FEyou vs FEmy_youtube)
             if (Array.isArray(response.items)) {
                 for (var gi = 0; gi < response.items.length; gi++) {
@@ -3448,9 +3451,9 @@
                 delete response.annotations;
             }
             applyPlayerCss(!!settings.get("related"), !!settings.get("hide_endscreen"), !!settings.get("hide_watermark"));
-            extractChaptersFromResponse(response);
-            processSubscriptionsResponse(response, !!settings.get("sub_search"));
-            adjustGridColumnsForCardScale(response);
+            extractChaptersFromResponse(response, text);
+            processSubscriptionsResponse(response, !!settings.get("sub_search"), text);
+            adjustGridColumnsForCardScale(response, text);
             var controls = response.transportControls && response.transportControls.transportControlsRenderer;
             if (!controls) return;
             var removed = filterControls(controls, settings);
@@ -4227,13 +4230,15 @@
     if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
         document.addEventListener("keydown", function (e) {
             if (!e || e.isTrusted === false) return;
+            // Once the watcher is done or the user has moved, there is nothing left to record (a warm relaunch resets
+            // both flags together), and the cheap tests come before the page-wide look for the profile picker, which
+            // used to run on every key press.
+            if (startupTabDone || startupUserNavigated) return;
+            if (Date.now() - startupBootAt <= 1200) return;
+            var code = e.keyCode || e.which;
+            if (code !== 37 && code !== 38 && code !== 39 && code !== 40) return;
             if (isProfilePickerVisible()) return;
-            if (Date.now() - startupBootAt > 1200) {
-                var code = e.keyCode || e.which;
-                if (code === 37 || code === 38 || code === 39 || code === 40) {
-                    startupUserNavigated = true;
-                }
-            }
+            startupUserNavigated = true;
         }, true);
     }
 
@@ -4729,21 +4734,28 @@
         return true;
     }
 
-    function findTransportPill() {
-        var vh = window.innerHeight || 1080;
-        var excludeSel = "#birdytv-settings-hub, #birdy-queue-drawer-backdrop, #birdy-browse-overlay-backdrop, #birdy-quick-nav-bar, #birdy-dim-drawer, #birdy-chapters-drawer, #birdy-sub-search-drawer, #birdy-sub-search-pill, #birdy-custom-speed-drawer, ytlr-pivot, ytlr-guide-renderer, ytlr-search-page, ytlr-overlay-panel, ytlr-menu-renderer, ytlr-progress-bar, ytlr-multi-markers-player-bar";
+    var TC_BUTTON_TAGS = ["ytlr-button", "ytlr-button-renderer", "ytlr-toggle-button-renderer",
+        "ytlr-subscribe-button-renderer", "ytlr-like-button-renderer", "ytlr-channel-button-renderer"];
+    var TC_BUTTON_SELECTOR = TC_BUTTON_TAGS.join(", ");
+    var TC_EXCLUDE_SELECTOR = "#birdytv-settings-hub, #birdy-queue-drawer-backdrop, #birdy-browse-overlay-backdrop, #birdy-quick-nav-bar, #birdy-dim-drawer, #birdy-chapters-drawer, #birdy-sub-search-drawer, #birdy-sub-search-pill, #birdy-custom-speed-drawer, ytlr-pivot, ytlr-guide-renderer, ytlr-search-page, ytlr-overlay-panel, ytlr-menu-renderer, ytlr-progress-bar, ytlr-multi-markers-player-bar";
 
-        var rawBtns = document.querySelectorAll(
-            "ytlr-button, ytlr-button-renderer, ytlr-toggle-button-renderer, " +
-            "ytlr-subscribe-button-renderer, ytlr-like-button-renderer, ytlr-channel-button-renderer"
-        );
+    // The buttons that can belong to the transport row: on the lower half of the screen, button sized, visible, not
+    // inside one of our own panels, and not inside another candidate. null when there are fewer than 5 (no row).
+    // This runs every 350 ms and on every key press, so the cheap tests come first: fewer than 5 buttons in the
+    // page (live collections, no walk of the document) ends it at once, and the position test comes before the
+    // selector match and the style walk.
+    function collectTransportCandidates(vh) {
+        var total = 0;
+        for (var t = 0; t < TC_BUTTON_TAGS.length; t++) total += document.getElementsByTagName(TC_BUTTON_TAGS[t]).length;
+        if (total < 5) return null;
+        var rawBtns = document.querySelectorAll(TC_BUTTON_SELECTOR);
         var candidates = [];
         for (var i = 0; i < rawBtns.length; i++) {
             var b = rawBtns[i];
-            if (b.closest && b.closest(excludeSel)) continue;
             var r = b.getBoundingClientRect ? b.getBoundingClientRect() : null;
             if (!r || r.width < 24 || r.height < 24 || r.height > 120 || r.width > 360) continue;
             if (r.top < vh * 0.48 || r.bottom > vh + 40) continue;
+            if (b.closest && b.closest(TC_EXCLUDE_SELECTOR)) continue;
             if (!isVisibleElement(b)) continue;
             var nested = false;
             for (var j = 0; j < candidates.length; j++) {
@@ -4752,7 +4764,13 @@
             if (nested) continue;
             candidates.push({ el: b, rect: r, midY: r.top + r.height / 2 });
         }
-        if (candidates.length < 5) return null;
+        return candidates.length < 5 ? null : candidates;
+    }
+
+    function findTransportPill() {
+        var vh = window.innerHeight || 1080;
+        var candidates = collectTransportCandidates(vh);
+        if (!candidates) return null;
 
         // Pick the horizontal band with the most buttons (the transport controls row)
         var bestBand = [];
@@ -5082,14 +5100,21 @@
     var cardScaleSheet = null;
     var lastCardScaleCss = "";
 
+    // Read on every response and every 600 ms: the stored text is decoded again only when it has changed.
+    var scalePctCache = {};
     function readScalePct(key) {
         try {
             var raw = localStorage.getItem(key);
             if (!raw) return 100;
+            var hit = scalePctCache[key];
+            if (hit && hit.raw === raw) return hit.pct;
+            var pct = 100;
             var p = JSON.parse(raw);
             var val = typeof p === "string" ? p : (p && typeof p.data === "string" ? p.data : "100");
             var n = parseInt(val, 10);
-            if (n >= 60 && n <= 160) return n;
+            if (n >= 60 && n <= 160) pct = n;
+            scalePctCache[key] = { raw: raw, pct: pct };
+            return pct;
         } catch (e) {}
         return 100;
     }
@@ -5388,10 +5413,13 @@
         }
     }
 
-    function adjustGridColumnsForCardScale(response) {
+    var GRID_MARKERS = ["gridRenderer", "shelfRenderer"];
+    function adjustGridColumnsForCardScale(response, text) {
         if (!response || typeof response !== "object") return;
         var cardPct = readScalePct(CARD_SIZE_KEY);
         if (cardPct > 85) return;
+        // Only grids and shelves are changed: a response that names neither holds nothing to do.
+        if (!youtv.mentions(text, GRID_MARKERS)) return;
         var wantCols = 4;
         var walk = function (node, depth) {
             if (!node || typeof node !== "object" || depth > 22) return;
