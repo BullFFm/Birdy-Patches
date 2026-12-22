@@ -68,7 +68,7 @@ function makeEnv(source, storage) {
         createDocumentFragment: () => { const f = new El('#frag'); f.isFrag = true; return f; }
     };
     const win = {
-        youtv: { t: (k, p) => '{' + k + (p ? JSON.stringify(p) : '') + '}', report: m => log.push('report ' + m) },
+        youtv: { t: (k, p) => (k === 'speed.normal' ? 'Normal' : '{' + k + (p ? JSON.stringify(p) : '') + '}'), report: m => log.push('report ' + m) },
         localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); log.push('set ' + k + '=' + v); } },
         addEventListener: (t, f) => { (listeners[t] = listeners[t] || []).push(f); },
         removeEventListener: (t, f) => { listeners[t] = (listeners[t] || []).filter(x => x !== f); },

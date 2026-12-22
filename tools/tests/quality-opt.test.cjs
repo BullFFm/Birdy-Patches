@@ -99,6 +99,7 @@ function rowEnv(src, o) {
         findPlayer: () => { calls.findPlayer++; return { p: 1 }; },
         isCurrentShort: () => { calls.isShort++; return o.shortNow; },
         getStringSetting: (k, d) => { calls.getString.push(k); return o.stored[k] !== undefined ? o.stored[k] : d; },
+        youtv: { t: k => (k === 'speed.normal' ? (String(o.lang).indexOf('ru') === 0 ? 'Обычная' : (String(o.lang).indexOf('fr') === 0 ? 'Normale' : 'Normal')) : k) },
         currentVideoOverrideRate: o.override, SHORTS_SPEED_KEY: 'S', VIDEO_SPEED_KEY: 'V', parseFloat, Math, isFinite
     });
     const a = src.indexOf('var SPEED_WORD_RE'), b = src.indexOf('function findSpeedHeading');
