@@ -4621,6 +4621,8 @@
                 tcCarouselPill.style.overflow = tcCarouselPill._birdyOrigOverflow || "";
                 tcCarouselPill.style.overflowX = tcCarouselPill._birdyOrigOverflowX || "";
                 tcCarouselPill.style.overflowY = tcCarouselPill._birdyOrigOverflowY || "";
+                tcCarouselPill.style.clipPath = "";
+                tcCarouselPill.style.webkitClipPath = "";
                 tcCarouselPill.style.flexShrink = tcCarouselPill._birdyOrigFlexShrink || "";
                 tcCarouselPill._birdySavedPill = false;
                 tcCarouselPill._birdyAppliedMarginShift = 0;
@@ -4907,7 +4909,9 @@
             pill.style.width = viewportW + "px";
             pill.style.maxWidth = viewportW + "px";
             pill.style.borderRadius = "9999px";
-            pill.style.overflow = "hidden";
+            pill.style.overflow = "visible";
+            pill.style.clipPath = "inset(-12px 0px -80px 0px round 9999px)";
+            pill.style.webkitClipPath = "inset(-12px 0px -80px 0px round 9999px)";
             pill.style.flexShrink = "0";
 
             // Re-read pillRect after marginLeft shift so coordinates are exact
