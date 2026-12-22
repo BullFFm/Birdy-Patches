@@ -189,7 +189,7 @@
                 buttonRenderer: {
                     itemId: "BIRDY_BOOST_BUTTON",
                     icon: { iconType: "HISTORY" },
-                    text: { runs: [{ text: "Boost" }] },
+                    text: { runs: [{ text: boostText() }] },
                     tooltip: "Volume Boost",
                     accessibility: { label: "Volume Boost" },
                     accessibilityData: { accessibilityData: { label: "Volume Boost" } }
@@ -198,12 +198,65 @@
         });
     }
 
+    // The key or click is ours: nothing below (the app) gets to see it.
+    function swallow(e) {
+        if (e.preventDefault) e.preventDefault();
+        if (e.stopPropagation) e.stopPropagation();
+        if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+    }
+    // The same without the handlers on the same element after this one.
+    function halt(e) {
+        if (e.preventDefault) e.preventDefault();
+        if (e.stopPropagation) e.stopPropagation();
+    }
+    // Default action and the other listeners of the same node are stopped, bubbling is not.
+    function stealKey(e) {
+        if (e.preventDefault) e.preventDefault();
+        if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+    }
+
+    // The text of a catalog key; the English text when the catalogs are not there.
+    function T(key, fallback, values) {
+        try {
+            var v = youtv.t(key, values);
+            if (v && v !== key) return v;
+        } catch (e) {}
+        return String(fallback).replace(/\{([A-Za-z0-9_]+)\}/g, function (token, name) {
+            return values && Object.prototype.hasOwnProperty.call(values, name) ? String(values[name]) : token;
+        });
+    }
+    // What the controls say. The aria-labels ("Volume Boost", "Sleep Timer", ...) are not text for the screen:
+    // the code finds the buttons by them, so they stay as they are.
+    function boostText() { return T("player.btn.boost", "Boost"); }
+    function sleepText(time) { return time ? T("player.btn.sleep_with", "Sleep {time}", { time: time }) : T("player.btn.sleep", "Sleep"); }
+    function dimText() { return T("player.btn.dim", "Dim"); }
+    function queueText(count) { var q = T("queue.drawer.title", "Queue"); return count > 0 ? q + " (" + count + ")" : q; }
+    function chaptersText() { return T("player.chapters.title", "Chapters"); }
+
+    // The text of an element without the white space around it. The text is rebuilt from the whole subtree on
+    // every read, so it is read once (a shelf or the page has tens of kilobytes of it).
+    function trimmedText(el) {
+        var t = el.textContent;
+        return t ? t.trim() : "";
+    }
+
+    // The element or one of its ancestors carries this aria-label.
+    function hasLabelAbove(el, label) {
+        var cur = el;
+        while (cur && cur !== document.documentElement) {
+            if (cur.getAttribute && cur.getAttribute("aria-label") === label) return true;
+            cur = cur.parentElement;
+        }
+        return false;
+    }
+
     function isBoostElement(el) {
+        var word = boostText();
         var cur = el;
         while (cur && cur !== document.documentElement) {
             if (cur.getAttribute && cur.getAttribute("aria-label") === "Volume Boost") return true;
-            var t = cur.textContent ? cur.textContent.trim() : "";
-            if (t === "Boost" || t === "Boost ON" || t === "Boost +100%") return true;
+            var t = trimmedText(cur);
+            if (t === "Boost" || t === "Boost ON" || t === "Boost +100%" || t === word) return true;
             cur = cur.parentElement;
         }
         return false;
@@ -266,7 +319,7 @@
             var br = targetList[i] && targetList[i].button && targetList[i].button.buttonRenderer;
             if (br && br.itemId === "BIRDY_SLEEP_BUTTON") return;
         }
-        var labelText = (sleepPresetMins > 0 && sleepDeadline > Date.now()) ? ("Sleep " + sleepPresetMins + "m") : "Sleep";
+        var labelText = sleepText((sleepPresetMins > 0 && sleepDeadline > Date.now()) ? (sleepPresetMins + "m") : "");
         targetList.push({
             type: "TRANSPORT_CONTROLS_BUTTON_TYPE_UNKNOWN",
             button: {
@@ -283,15 +336,26 @@
     }
 
     var SLEEP_LABEL_RE = /^Sleep(\s+\d+(m|:\d\d))?$/;
+    // The same for the word the button shows in the language of the screen.
+    var sleepReWord = "", sleepRe = null;
+    function sleepTextRe() {
+        var word = sleepText("");
+        if (word !== sleepReWord || !sleepRe) {
+            sleepReWord = word;
+            sleepRe = new RegExp("^" + word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(\\s+\\d+(m|:\\d\\d))?$");
+        }
+        return sleepRe;
+    }
     function isSleepElement(el) {
+        var re = sleepTextRe();
         var cur = el;
         while (cur && cur !== document.documentElement) {
             if (cur.getAttribute && cur.getAttribute("aria-label") === "Sleep Timer") return true;
-            var t = cur.textContent ? cur.textContent.trim() : "";
+            var t = trimmedText(cur);
             // Only the button's own labels ("Sleep", "Sleep 30m", "Sleep 12:30"): a bare /^Sleep\s/ also
             // matched any tile or shelf whose text starts with "Sleep " ("Sleep Music 8 hours"), so OK on it
             // started the sleep timer instead of opening the video.
-            if (SLEEP_LABEL_RE.test(t)) return true;
+            if (SLEEP_LABEL_RE.test(t) || re.test(t)) return true;
             cur = cur.parentElement;
         }
         return false;
@@ -535,8 +599,7 @@
                 row.appendChild(createDimCheckSvg(isSelected));
                 if (isSelected) dimDrawerFocusIdx = idx;
                 row.addEventListener("click", function (ev) {
-                    if (ev.preventDefault) ev.preventDefault();
-                    if (ev.stopPropagation) ev.stopPropagation();
+                    halt(ev);
                     setScreenDimLevel(pct);
                     closeDimDrawer();
                 });
@@ -565,7 +628,7 @@
                 buttonRenderer: {
                     itemId: "BIRDY_DIM_BUTTON",
                     icon: { iconType: "HISTORY" },
-                    text: { runs: [{ text: "Dim" }] },
+                    text: { runs: [{ text: dimText() }] },
                     tooltip: "Screen Dimming Toggle",
                     accessibility: { label: "Screen Dimming Toggle" },
                     accessibilityData: { accessibilityData: { label: "Screen Dimming Toggle" } }
@@ -576,7 +639,6 @@
 
     var dimSettingsRowFocused = false;
     var dimSettingsLastNativeBtn = null;
-    var dimSettingsMissCount = 0;
 
     function isPlayerSettingsMenuPanel(panel) {
         if (!panel || !panel.textContent) return false;
@@ -590,47 +652,6 @@
         if (/(Audio|Pista de audio|Piste audio|الصوت|\u0410\u0443\u0434\u0438\u043e|\u0417\u0432\u0443\u043a)/i.test(txt)) hits++;
         if (/(Stats for nerds|Estad[ií]sticas|Statistiques|إحصاءات|\u0421\u0442\u0430\u0442\u0438\u0441\u0442\u0438\u043a\u0430)/i.test(txt)) hits++;
         return hits >= 2;
-    }
-
-    function findCommonAncestor(a, b) {
-        var anc = [];
-        var cur = a;
-        while (cur && cur !== document.body) {
-            anc.push(cur);
-            cur = cur.parentElement;
-        }
-        cur = b;
-        while (cur && cur !== document.body) {
-            if (anc.indexOf(cur) !== -1) return cur;
-            cur = cur.parentElement;
-        }
-        return null;
-    }
-
-    function directChildOf(parent, node) {
-        var cur = node;
-        while (cur && cur.parentElement && cur.parentElement !== parent) {
-            cur = cur.parentElement;
-        }
-        return (cur && cur.parentElement === parent) ? cur : node;
-    }
-
-    function createDimSvg(pathD, size) {
-        var ns = "http://www.w3.org/2000/svg";
-        var svg = document.createElementNS(ns, "svg");
-        svg.setAttribute("viewBox", "0 0 24 24");
-        svg.setAttribute("width", String(size));
-        svg.setAttribute("height", String(size));
-        svg.style.flexShrink = "0";
-        var path = document.createElementNS(ns, "path");
-        path.setAttribute("d", pathD);
-        path.setAttribute("fill", "none");
-        path.setAttribute("stroke", "currentColor");
-        path.setAttribute("stroke-width", "2");
-        path.setAttribute("stroke-linecap", "round");
-        path.setAttribute("stroke-linejoin", "round");
-        svg.appendChild(path);
-        return svg;
     }
 
     function updateDimSettingsRowVisual() {
@@ -718,12 +739,7 @@
     }
 
     function isDimToggleElement(el) {
-        var cur = el;
-        while (cur && cur !== document.documentElement) {
-            if (cur.getAttribute && cur.getAttribute("aria-label") === "Screen Dimming Toggle") return true;
-            cur = cur.parentElement;
-        }
-        return false;
+        return hasLabelAbove(el, "Screen Dimming Toggle");
     }
 
     function isDimMenuElement(el) {
@@ -733,9 +749,13 @@
         var cur = el;
         while (cur && cur !== document.documentElement) {
             if (cur.getAttribute && cur.getAttribute("aria-label") === "Screen Dimming Menu") return true;
-            var txt = cur.textContent ? cur.textContent.trim().toLowerCase() : "";
-            if (txt && txt.length < 60 && (txt === label || txt.indexOf(label) === 0 || txt.indexOf("screen dimming") === 0)) {
-                return true;
+            // Lower-casing never shortens a text: a long one is not the label, and is not copied to find that out.
+            var raw = trimmedText(cur);
+            if (raw && raw.length < 60) {
+                var txt = raw.toLowerCase();
+                if (txt.length < 60 && (txt === label || txt.indexOf(label) === 0 || txt.indexOf("screen dimming") === 0)) {
+                    return true;
+                }
             }
             cur = cur.parentElement;
         }
@@ -756,7 +776,7 @@
                 buttonRenderer: {
                     itemId: "BIRDY_QUEUE_BUTTON",
                     icon: { iconType: "HISTORY" },
-                    text: { runs: [{ text: "Queue" }] },
+                    text: { runs: [{ text: queueText(0) }] },
                     tooltip: "Video Queue",
                     accessibility: { label: "Video Queue" },
                     accessibilityData: { accessibilityData: { label: "Video Queue" } }
@@ -1041,7 +1061,7 @@
                 buttonRenderer: {
                     itemId: "BIRDY_CHAPTERS_BUTTON",
                     icon: { iconType: "HISTORY" },
-                    text: { runs: [{ text: "Chapters" }] },
+                    text: { runs: [{ text: chaptersText() }] },
                     tooltip: "Chapters",
                     accessibility: { label: "Video Chapters" },
                     accessibilityData: { accessibilityData: { label: "Video Chapters" } }
@@ -1306,8 +1326,7 @@
                 row.appendChild(info);
 
                 row.addEventListener("click", function (ev) {
-                    if (ev.preventDefault) ev.preventDefault();
-                    if (ev.stopPropagation) ev.stopPropagation();
+                    halt(ev);
                     jumpToChapter(ch);
                 });
                 list.appendChild(row);
@@ -1326,7 +1345,6 @@
 
     // ---- Subscriptions Channels Search (Native Search Bar Entry + Built-in TV Keyboard) -------
     var SUB_CHANNELS_CACHE_KEY = "yt.leanback.default::BIRDY_SUB_CHANNELS_CACHE_V2";
-    var SUB_SEARCH_ICON_SVG = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'%3E%3Ccircle cx='90' cy='90' r='90' fill='%23272727'/%3E%3Ccircle cx='82' cy='82' r='26' fill='none' stroke='%23ffffff' stroke-width='9'/%3E%3Cline x1='102' y1='102' x2='128' y2='128' stroke='%23ffffff' stroke-width='10' stroke-linecap='round'/%3E%3C/svg%3E";
     var subChannelsById = {};
     var subChannelsSaveTimer = null;
     var subSearchBackdrop = null;
@@ -1777,8 +1795,7 @@
                         "background:rgba(255,255,255,0.10);color:#f1f1f1;cursor:pointer !important;" +
                         "user-select:none !important;transition:background 0.08s,color 0.08s,transform 0.08s !important;";
                     btn.addEventListener("click", function (ev) {
-                        if (ev.preventDefault) ev.preventDefault();
-                        if (ev.stopPropagation) ev.stopPropagation();
+                        halt(ev);
                         subSearchMode = "kb";
                         subSearchKbRow = rr;
                         subSearchKbCol = cc;
@@ -1918,8 +1935,7 @@
                 row.appendChild(name);
 
                 row.addEventListener("click", function (ev) {
-                    if (ev.preventDefault) ev.preventDefault();
-                    if (ev.stopPropagation) ev.stopPropagation();
+                    halt(ev);
                     navigateToSubChannel(ch);
                 });
                 subSearchTrack.appendChild(row);
@@ -2069,17 +2085,27 @@
         renderSubSearchList("");
     }
 
+    // The focused "Search subscribed channels" tab. Every form of the question needs an element with this label on
+    // the page, which is only so on one page: the long selector (it walks the focus classes of all elements) is not
+    // asked elsewhere.
+    function focusedSubSearchTab() {
+        if (!document.querySelector("[aria-label='Search subscribed channels']")) return false;
+        return !!document.querySelector("[aria-label='Search subscribed channels'].focused, .focused [aria-label='Search subscribed channels'], [aria-label='Search subscribed channels'][focused], [aria-label='Search subscribed channels'][aria-selected='true']");
+    }
+
     function syncSubSearchPreviewForFocus() {
         if (typeof document === "undefined") return;
         if (subSearchActive) return;
-        var focusedTab = document.querySelector("[aria-label='Search subscribed channels'].focused, .focused [aria-label='Search subscribed channels'], [aria-label='Search subscribed channels'][focused], [aria-label='Search subscribed channels'][aria-selected='true']");
-        var onSearchTab = !!(isSubSearchElement(document.activeElement) || focusedTab);
+        var onSearchTab = isSubSearchElement(document.activeElement) || focusedSubSearchTab();
         if (onSearchTab) {
             if (!subSearchBackdrop) openSubSearchDrawer(false);
         } else if (subSearchBackdrop) {
             closeSubSearchDrawer();
         }
     }
+
+    // The label of a button plus some white space or an icon glyph around it; a longer text belongs to a container.
+    var MAX_LABEL_TEXT = 400;
 
     function isSubSearchElement(el) {
         if (!el) return false;
@@ -2088,8 +2114,11 @@
         var label = (youtv.t("subs.search.button") || "Search channels").toLowerCase();
         while (cur && cur !== document.documentElement) {
             if (cur.getAttribute && cur.getAttribute("aria-label") === "Search subscribed channels") return true;
-            if (cur.textContent) {
-                var t = cur.textContent.trim().toLowerCase().replace(/^[^\w\u0600-\u06FF\u0400-\u04FF]+/, "").trim();
+            // The text of a shelf or a page (tens of kilobytes) was lower-cased here on every focus move and key
+            // press to be compared with a two-word label: a text that long is not the label.
+            var raw = cur.textContent;
+            if (raw && raw.length <= MAX_LABEL_TEXT) {
+                var t = raw.trim().toLowerCase().replace(/^[^\w\u0600-\u06FF\u0400-\u04FF]+/, "").trim();
                 if (t === label || t === "search channels") return true;
             }
             cur = cur.parentElement;
@@ -2305,38 +2334,6 @@
         }
     }
 
-    function findPivotNativeQuickNavBtn(kind) {
-        if (typeof document === "undefined") return null;
-        var re = kind === "search"
-            ? /^(Search|Buscar|Rechercher|بحث)$/i
-            : /^(Home|Inicio|Accueil|الصفحة الرئيسية)$/i;
-        var btns = document.querySelectorAll("ytlr-pivot ytlr-button, ytlr-pivot [role='button']");
-        for (var i = 0; i < btns.length; i++) {
-            var b = btns[i];
-            if (!b || (b.closest && b.closest("#birdy-quick-nav-bar"))) continue;
-            var al = (b.getAttribute && b.getAttribute("aria-label") || "").trim();
-            var tx = (b.textContent || "").trim();
-            if ((al && re.test(al)) || (tx && tx.length < 30 && re.test(tx))) {
-                return b;
-            }
-        }
-        return null;
-    }
-
-    function dispatchSyntheticKeyOn(tgt, key, code, keyCode) {
-        try {
-            var el = tgt || document.activeElement || document.body || window;
-            var evD = new KeyboardEvent("keydown", { key: key, code: code, bubbles: true, cancelable: true });
-            var evU = new KeyboardEvent("keyup", { key: key, code: code, bubbles: true, cancelable: true });
-            Object.defineProperty(evD, "keyCode", { get: function () { return keyCode; } });
-            Object.defineProperty(evD, "which", { get: function () { return keyCode; } });
-            Object.defineProperty(evU, "keyCode", { get: function () { return keyCode; } });
-            Object.defineProperty(evU, "which", { get: function () { return keyCode; } });
-            el.dispatchEvent(evD);
-            el.dispatchEvent(evU);
-        } catch (e) {}
-    }
-
     var searchReturnTimer = null;
     var quickNavPivotDepth = 0;
 
@@ -2533,8 +2530,8 @@
             "font-family:Roboto,'YouTube Sans',Arial,sans-serif;";
 
         var defs = [
-            { kind: "search", label: "Search" },
-            { kind: "home", label: "Home" }
+            { kind: "search", label: T("player.quicknav.search", "Search") },
+            { kind: "home", label: T("browse.tab.home", "Home") }
         ];
         quickNavBtns = [];
         for (var i = 0; i < defs.length; i++) {
@@ -2552,8 +2549,7 @@
                 sp.textContent = def.label;
                 btn.appendChild(sp);
                 btn.addEventListener("click", function (ev) {
-                    if (ev.preventDefault) ev.preventDefault();
-                    if (ev.stopPropagation) ev.stopPropagation();
+                    halt(ev);
                     triggerQuickNavAction(def.kind);
                 });
                 bar.appendChild(btn);
@@ -2604,21 +2600,11 @@
     }
 
     function isQueueElement(el) {
-        var cur = el;
-        while (cur && cur !== document.documentElement) {
-            if (cur.getAttribute && cur.getAttribute("aria-label") === "Video Queue") return true;
-            cur = cur.parentElement;
-        }
-        return false;
+        return hasLabelAbove(el, "Video Queue");
     }
 
     function isChaptersElement(el) {
-        var cur = el;
-        while (cur && cur !== document.documentElement) {
-            if (cur.getAttribute && cur.getAttribute("aria-label") === "Video Chapters") return true;
-            cur = cur.parentElement;
-        }
-        return false;
+        return hasLabelAbove(el, "Video Chapters");
     }
 
     var ctrlUiSheet = null;
@@ -2703,6 +2689,18 @@
         } catch (e) {}
     }
 
+    // One query that says whether any element the OK key can act on is on the page at all.
+    var LABELED_CONTROLS_SELECTOR = "[aria-label='Picture-in-Picture'], [aria-label='Volume Boost'], [aria-label='Sleep Timer'], " +
+        "[aria-label='Screen Dimming Toggle'], [aria-label='Video Queue'], [aria-label='Video Chapters'], " +
+        "[aria-label='Search subscribed channels'], [aria-label='Screen Dimming Menu'], .birdy-dim-menu-row";
+    function labeledControlsPresent() {
+        return !!document.querySelector(LABELED_CONTROLS_SELECTOR);
+    }
+    // The control with this aria-label is focused (it is, or it is inside, an element with a focus class).
+    function focusedControl(labeledPresent, label) {
+        return labeledPresent && !!document.querySelector("[aria-label='" + label + "'].focused, .focused [aria-label='" + label + "']");
+    }
+
     function isNodeFocused(btn) {
         if (!btn) return false;
         try {
@@ -2758,7 +2756,7 @@
         var hash = (typeof location !== "undefined" && location.hash) ? location.hash : "";
         if (hash && hash.indexOf("watch") === -1) return;
         if (anyControlButtonPresent()) {
-            updateControlButtonDom("Volume Boost", "boost", volumeBoostActive, "Boost", "Boost", "");
+            updateControlButtonDom("Volume Boost", "boost", volumeBoostActive, boostText(), boostText(), "");
             var rem = sleepDeadline - Date.now();
             var sleepOn = sleepPresetMins > 0 && rem > 0;
             var remStr = sleepOn ? formatRemaining(rem) : "";
@@ -2766,16 +2764,16 @@
                 "Sleep Timer",
                 "sleep",
                 sleepOn,
-                "Sleep " + remStr,
-                "Sleep",
+                sleepText(remStr),
+                sleepText(""),
                 remStr
             );
             updateControlButtonDom(
                 "Screen Dimming Toggle",
                 "dim",
                 dimActive,
-                "Dim",
-                "Dim",
+                dimText(),
+                dimText(),
                 ""
             );
             var qCount = (window.birdyQueue && typeof window.birdyQueue.count === "function") ? window.birdyQueue.count() : 0;
@@ -2783,8 +2781,8 @@
                 "Video Queue",
                 "queue",
                 qCount > 0,
-                qCount > 0 ? ("Queue (" + qCount + ")") : "Queue",
-                "Queue",
+                queueText(qCount),
+                queueText(0),
                 qCount > 0 ? String(qCount) : ""
             );
             var chList = getActiveVideoChapters();
@@ -2792,8 +2790,8 @@
                 "Video Chapters",
                 "chapters",
                 chList.length > 0,
-                youtv.t("player.chapters.title") || "Chapters",
-                youtv.t("player.chapters.title") || "Chapters",
+                chaptersText(),
+                chaptersText(),
                 ""
             );
         }
@@ -2801,7 +2799,6 @@
     }
     if (typeof window !== "undefined") window.birdySyncQueueButton = syncPlayerButtonStates;
 
-    var lastHorizontalArrow = 39;
     if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
         window.addEventListener("focusin", function () {
             syncPlayerButtonStates();
@@ -2813,8 +2810,6 @@
         var syncSubSearchSoon = coalesce(syncSubSearchPreviewForFocus, 45);
         var syncQuickNavSoon = coalesce(syncQuickNavBar, 80);
         window.addEventListener("keydown", function (ev) {
-            var kc = ev && (ev.keyCode || ev.which);
-            if (kc === 37 || kc === 39) lastHorizontalArrow = kc;
             syncButtonsSoon();
             syncDimMenuSoon();
             syncSubSearchSoon();
@@ -2864,12 +2859,7 @@
     }
 
     function isPipElement(el) {
-        var cur = el;
-        while (cur && cur !== document.documentElement) {
-            if (cur.getAttribute && cur.getAttribute("aria-label") === "Picture-in-Picture") return true;
-            cur = cur.parentElement;
-        }
-        return false;
+        return hasLabelAbove(el, "Picture-in-Picture");
     }
 
     if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
@@ -2877,32 +2867,25 @@
             if (isPipElement(e.target)) {
                 requestEnterPip();
             } else if (isBoostElement(e.target)) {
-                if (e.preventDefault) e.preventDefault();
-                if (e.stopPropagation) e.stopPropagation();
+                halt(e);
                 toggleVolumeBoost();
             } else if (isSleepElement(e.target)) {
-                if (e.preventDefault) e.preventDefault();
-                if (e.stopPropagation) e.stopPropagation();
+                halt(e);
                 cycleSleepTimer();
             } else if (isDimToggleElement(e.target)) {
-                if (e.preventDefault) e.preventDefault();
-                if (e.stopPropagation) e.stopPropagation();
+                halt(e);
                 toggleScreenDim();
             } else if (isDimMenuElement(e.target)) {
-                if (e.preventDefault) e.preventDefault();
-                if (e.stopPropagation) e.stopPropagation();
+                halt(e);
                 openDimDrawer();
             } else if (isQueueElement(e.target)) {
-                if (e.preventDefault) e.preventDefault();
-                if (e.stopPropagation) e.stopPropagation();
+                halt(e);
                 if (window.birdyQueue && typeof window.birdyQueue.openDrawer === "function") window.birdyQueue.openDrawer();
             } else if (isChaptersElement(e.target)) {
-                if (e.preventDefault) e.preventDefault();
-                if (e.stopPropagation) e.stopPropagation();
+                halt(e);
                 openChaptersDrawer();
             } else if (isSubSearchElement(e.target)) {
-                if (e.preventDefault) e.preventDefault();
-                if (e.stopPropagation) e.stopPropagation();
+                halt(e);
                 openSubSearchDrawer(true);
             }
         }, true);
@@ -2957,30 +2940,26 @@
                     if (code === 37) {
                         quickNavIdx = Math.max(0, quickNavIdx - 1);
                         updateQuickNavVisuals();
-                        if (e.preventDefault) e.preventDefault();
-                        if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+                        stealKey(e);
                         return;
                     }
                     if (code === 39) {
                         quickNavIdx = Math.min(quickNavBtns.length - 1, quickNavIdx + 1);
                         updateQuickNavVisuals();
-                        if (e.preventDefault) e.preventDefault();
-                        if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+                        stealKey(e);
                         return;
                     }
                     if (code === 13 || code === 23 || code === 66) {
                         var kinds = ["search", "home"];
                         triggerQuickNavAction(kinds[quickNavIdx] || "search");
-                        if (e.preventDefault) e.preventDefault();
-                        if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+                        stealKey(e);
                         return;
                     }
                     if (code === 27 || code === 8 || code === 4) {
                         quickNavFocused = false;
                         quickNavFromPivot = false;
                         updateQuickNavVisuals();
-                        if (e.preventDefault) e.preventDefault();
-                        if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+                        stealKey(e);
                         return;
                     }
                     if (code === 38) {
@@ -2993,8 +2972,7 @@
                             setTimeout(function () { quickNavBypassUp = false; }, 140);
                             return;
                         }
-                        if (e.preventDefault) e.preventDefault();
-                        if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+                        stealKey(e);
                         return;
                     }
                     if (code === 40) {
@@ -3004,8 +2982,7 @@
                         quickNavPivotDepth = 0;
                         updateQuickNavVisuals();
                         if (wasFromPivot) {
-                            if (e.preventDefault) e.preventDefault();
-                            if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+                            stealKey(e);
                             return;
                         }
                         quickNavBypassDown = true;
@@ -3076,8 +3053,7 @@
                             quickNavFromPivot = false;
                             quickNavIdx = 0;
                             updateQuickNavVisuals();
-                            if (e.preventDefault) e.preventDefault();
-                            if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+                            stealKey(e);
                             return;
                         }
                     }
@@ -3129,9 +3105,7 @@
                 }
             }
             if (dimDrawerBackdrop) {
-                if (e.preventDefault) e.preventDefault();
-                if (e.stopPropagation) e.stopPropagation();
-                if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+                swallow(e);
                 if (code === 38) {
                     updateDimDrawerFocus(dimDrawerFocusIdx - 1);
                 } else if (code === 40) {
@@ -3145,9 +3119,7 @@
                 return;
             }
             if (chaptersDrawerBackdrop) {
-                if (e.preventDefault) e.preventDefault();
-                if (e.stopPropagation) e.stopPropagation();
-                if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+                swallow(e);
                 if (code === 38) {
                     updateChaptersDrawerFocus(chaptersDrawerFocusIdx - 1);
                 } else if (code === 40) {
@@ -3160,9 +3132,7 @@
                 return;
             }
             if (subSearchBackdrop && subSearchActive) {
-                if (e.preventDefault) e.preventDefault();
-                if (e.stopPropagation) e.stopPropagation();
-                if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+                swallow(e);
                 if (code === 27 || code === 4) {
                     subSearchActive = false;
                     updateSubSearchFocus();
@@ -3246,9 +3216,7 @@
             }
             // Pressing Right (39) while focused on the Search channels tab enters the embedded Search UI directly!
             if (code === 39 && subSearchBackdrop && !subSearchActive) {
-                if (e.preventDefault) e.preventDefault();
-                if (e.stopPropagation) e.stopPropagation();
-                if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+                swallow(e);
                 subSearchActive = true;
                 subSearchMode = "kb";
                 updateSubSearchFocus();
@@ -3258,8 +3226,7 @@
             if (dimSettingsRow) {
                 if (dimSettingsRowFocused) {
                     if (code === 38) {
-                        if (e.preventDefault) e.preventDefault();
-                        if (e.stopPropagation) e.stopPropagation();
+                        halt(e);
                         dimSettingsRowFocused = false;
                         updateDimSettingsRowVisual();
                         if (dimSettingsLastNativeBtn && typeof dimSettingsLastNativeBtn.focus === "function") {
@@ -3267,16 +3234,14 @@
                         }
                         return;
                     } else if (code === 13 || code === 23 || code === 66) {
-                        if (e.preventDefault) e.preventDefault();
-                        if (e.stopPropagation) e.stopPropagation();
+                        halt(e);
                         openDimDrawer();
                         return;
                     } else if (code === 27 || code === 8 || code === 4 || code === 37) {
                         dimSettingsRowFocused = false;
                         if (dimSettingsRow.parentNode) dimSettingsRow.parentNode.removeChild(dimSettingsRow);
                     } else if (code === 40) {
-                        if (e.preventDefault) e.preventDefault();
-                        if (e.stopPropagation) e.stopPropagation();
+                        halt(e);
                         return;
                     }
                 } else if (code === 27 || code === 8 || code === 4) {
@@ -3288,9 +3253,7 @@
                         (dimSettingsLastNativeBtn.classList && dimSettingsLastNativeBtn.classList.contains("focused")) ||
                         !!(dimSettingsLastNativeBtn.querySelector && dimSettingsLastNativeBtn.querySelector(".focused, [focused], [aria-selected='true']"));
                     if (isOnLast) {
-                        if (e.preventDefault) e.preventDefault();
-                        if (e.stopPropagation) e.stopPropagation();
-                        if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+                        swallow(e);
                         dimSettingsRowFocused = true;
                         updateDimSettingsRowVisual();
                         return;
@@ -3298,69 +3261,54 @@
                 }
             }
             if (code === 13 || code === 23 || code === 66) {
-                var allFoc = document.querySelectorAll(".focused, [focused], [aria-selected='true']");
-                var focEl = allFoc && allFoc.length ? allFoc[allFoc.length - 1] : null;
-                var focusedPip = document.querySelector("[aria-label='Picture-in-Picture'].focused, .focused [aria-label='Picture-in-Picture']");
-                if (isPipElement(document.activeElement) || focusedPip) {
+                var activeEl = document.activeElement;
+                // Each of the questions below needs an element with its label on the page: when there is none of
+                // them (any page but the player with open controls and the subscriptions), none is asked.
+                var labeled = labeledControlsPresent();
+                if (isPipElement(activeEl) || focusedControl(labeled, "Picture-in-Picture")) {
                     requestEnterPip();
                     return;
                 }
-                var focusedBoost = document.querySelector("[aria-label='Volume Boost'].focused, .focused [aria-label='Volume Boost']");
-                if (isBoostElement(document.activeElement) || focusedBoost) {
-                    if (e.preventDefault) e.preventDefault();
-                    if (e.stopPropagation) e.stopPropagation();
+                if (isBoostElement(activeEl) || focusedControl(labeled, "Volume Boost")) {
+                    halt(e);
                     toggleVolumeBoost();
                     return;
                 }
-                var focusedSleep = document.querySelector("[aria-label='Sleep Timer'].focused, .focused [aria-label='Sleep Timer']");
-                if (isSleepElement(document.activeElement) || focusedSleep) {
-                    if (e.preventDefault) e.preventDefault();
-                    if (e.stopPropagation) e.stopPropagation();
+                if (isSleepElement(activeEl) || focusedControl(labeled, "Sleep Timer")) {
+                    halt(e);
                     cycleSleepTimer();
                     return;
                 }
-                var focusedDimToggle = document.querySelector("[aria-label='Screen Dimming Toggle'].focused, .focused [aria-label='Screen Dimming Toggle']");
-                if (isDimToggleElement(document.activeElement) || focusedDimToggle) {
-                    if (e.preventDefault) e.preventDefault();
-                    if (e.stopPropagation) e.stopPropagation();
+                if (isDimToggleElement(activeEl) || focusedControl(labeled, "Screen Dimming Toggle")) {
+                    halt(e);
                     toggleScreenDim();
                     return;
                 }
-                var focusedQueue = document.querySelector("[aria-label='Video Queue'].focused, .focused [aria-label='Video Queue']");
-                if (isQueueElement(document.activeElement) || focusedQueue) {
-                    if (e.preventDefault) e.preventDefault();
-                    if (e.stopPropagation) e.stopPropagation();
-                    if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+                if (isQueueElement(activeEl) || focusedControl(labeled, "Video Queue")) {
+                    swallow(e);
                     if (window.birdyQueue && typeof window.birdyQueue.openDrawer === "function") window.birdyQueue.openDrawer();
                     return;
                 }
-                var focusedChapters = document.querySelector("[aria-label='Video Chapters'].focused, .focused [aria-label='Video Chapters']");
-                if (isChaptersElement(document.activeElement) || focusedChapters) {
-                    if (e.preventDefault) e.preventDefault();
-                    if (e.stopPropagation) e.stopPropagation();
-                    if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+                if (isChaptersElement(activeEl) || focusedControl(labeled, "Video Chapters")) {
+                    swallow(e);
                     openChaptersDrawer();
                     return;
                 }
-                var focusedSubSearch = document.querySelector("[aria-label='Search subscribed channels'].focused, .focused [aria-label='Search subscribed channels']");
-                if (isSubSearchElement(document.activeElement) || focusedSubSearch || (focEl && isSubSearchElement(focEl))) {
-                    if (e.preventDefault) e.preventDefault();
-                    if (e.stopPropagation) e.stopPropagation();
-                    if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+                var allFoc = document.querySelectorAll(".focused, [focused], [aria-selected='true']");
+                var focEl = allFoc && allFoc.length ? allFoc[allFoc.length - 1] : null;
+                if (isSubSearchElement(activeEl) || focusedControl(labeled, "Search subscribed channels") || (focEl && isSubSearchElement(focEl))) {
+                    swallow(e);
                     openSubSearchDrawer(true);
                     return;
                 }
-                var focusedDimMenu = document.querySelector("[aria-label='Screen Dimming Menu'].focused, .focused [aria-label='Screen Dimming Menu'], .birdy-dim-menu-row.focused, .birdy-dim-menu-row[focused], .birdy-dim-menu-row.birdy-dim-menu-focused");
                 var anyFocDimMenu = false;
                 if (allFoc && allFoc.length) {
                     for (var dfi = 0; dfi < allFoc.length; dfi++) {
                         if (isDimMenuElement(allFoc[dfi])) { anyFocDimMenu = true; break; }
                     }
                 }
-                if (isDimMenuElement(document.activeElement) || anyFocDimMenu || focusedDimMenu) {
-                    if (e.preventDefault) e.preventDefault();
-                    if (e.stopPropagation) e.stopPropagation();
-                    if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+                if (isDimMenuElement(activeEl) || anyFocDimMenu || (labeled && !!document.querySelector("[aria-label='Screen Dimming Menu'].focused, .focused [aria-label='Screen Dimming Menu'], .birdy-dim-menu-row.focused, .birdy-dim-menu-row[focused], .birdy-dim-menu-row.birdy-dim-menu-focused"))) {
+                    swallow(e);
                     openDimDrawer();
                 }
             }
@@ -3590,16 +3538,6 @@
         } catch (e) { return 0; }
     }
 
-    function formatSeekTimestamp(sec) {
-        var s = Math.max(0, Math.floor(sec));
-        var h = Math.floor(s / 3600);
-        var m = Math.floor((s % 3600) / 60);
-        var r = s % 60;
-        var mm = (h > 0 && m < 10) ? ("0" + m) : String(m);
-        var ss = r < 10 ? ("0" + r) : String(r);
-        return h > 0 ? (h + ":" + mm + ":" + ss) : (mm + ":" + ss);
-    }
-
     function shouldInterceptSeek() {
         if (typeof document === "undefined") return false;
         if (document.querySelector(".birdy-yt-screen.show, .birdy-yt-dropdown-backdrop, .birdy-speed-backdrop, .birdy-dim-backdrop")) return false;
@@ -3676,9 +3614,7 @@
             if (!isDoubleTap) {
                 if (!isFocusedOnSeekbar()) {
                     suppressNextSeekKeyupCode = code;
-                    if (e.preventDefault) e.preventDefault();
-                    if (e.stopPropagation) e.stopPropagation();
-                    if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+                    swallow(e);
                 }
                 return;
             }
@@ -3688,9 +3624,7 @@
             var dir = code === 39 ? 1 : -1;
             var current = (player && typeof player.getCurrentTime === "function") ? player.getCurrentTime() : video.currentTime;
             var target = Math.max(0, Math.min(video.duration, current + dir * step));
-            if (e.preventDefault) e.preventDefault();
-            if (e.stopPropagation) e.stopPropagation();
-            if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+            swallow(e);
             try {
                 if (player && typeof player.seekTo === "function") player.seekTo(target, true);
                 else video.currentTime = target;
@@ -3713,9 +3647,7 @@
             }
             if (suppressNextSeekKeyupCode && code === suppressNextSeekKeyupCode) {
                 suppressNextSeekKeyupCode = 0;
-                if (e.preventDefault) e.preventDefault();
-                if (e.stopPropagation) e.stopPropagation();
-                if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+                swallow(e);
             }
         }, true);
     }
@@ -5128,7 +5060,6 @@
             var z = cardPct / 100;
             var zStr = z.toFixed(2);
             var invW = (10000 / cardPct).toFixed(2) + "%";
-            var notTile = ":not(ytlr-tile-renderer):not(ytlr-grid-video-renderer):not(ytlr-video-renderer):not(ytlr-compact-video-renderer):not(ytlr-lockup-view-model):not(ytlr-reel-item-renderer):not(ytlr-thumbnail-details):not(yt-img-shadow)";
             var leftPadRule = cardPct < 100
                 ? "  border-left: " + Math.round(((1 - z) * 120) / z) + "px solid transparent !important; box-sizing: border-box !important;"
                 : "  box-sizing: border-box !important;";

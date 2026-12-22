@@ -41,17 +41,19 @@
     var subsFeed = [];
     var libraryFeed = [];
     var libraryShelves = [];
-    var watchLaterFetched = false;
     var capturedBrowseUrl = "";
     var capturedApiHeaders = Object.create(null);
     var capturedInnerTubeContext = null;
 
-    function tOr(key, fallback) {
+    // The text of a catalog key (with its {tokens} filled in); the English text when the catalogs are not there.
+    function tOr(key, fallback, values) {
         try {
-            var val = youtv.t(key);
+            var val = youtv.t(key, values);
             if (val && val !== key) return val;
         } catch (e) {}
-        return fallback;
+        return String(fallback).replace(/\{([A-Za-z0-9_]+)\}/g, function (token, name) {
+            return values && Object.prototype.hasOwnProperty.call(values, name) ? String(values[name]) : token;
+        });
     }
 
     function captureHeaderIfRelevant(name, value) {
@@ -149,8 +151,8 @@
 
     function rememberMeta(videoId, title, channel) {
         if (!videoId || typeof videoId !== "string" || videoId.length !== 11) return;
-        var cleanTitle = title ? String(title).replace(/\s+/g, " ").trim() : "";
-        var cleanChan = channel ? String(channel).replace(/\s+/g, " ").trim() : "";
+        var cleanTitle = title ? squash(title) : "";
+        var cleanChan = channel ? squash(channel) : "";
         if (!Object.prototype.hasOwnProperty.call(metaById, videoId)) {
             metaOrder.push(videoId);
             while (metaOrder.length > MAX_META_CACHE) {
@@ -177,6 +179,18 @@
         if (entry.title && entry.title !== videoId) {
             metaByTitle[entry.title.toLowerCase()] = entry;
         }
+    }
+
+    // Runs of white space become one space, the ends are trimmed.
+    function squash(s) {
+        return String(s).replace(/\s+/g, " ").trim();
+    }
+
+    // The key or click is ours: nothing below (the app) gets to see it.
+    function swallow(e) {
+        if (e.preventDefault) e.preventDefault();
+        if (e.stopPropagation) e.stopPropagation();
+        if (e.stopImmediatePropagation) e.stopImmediatePropagation();
     }
 
     function textOf(obj) {
@@ -407,7 +421,7 @@
                     var txt = "";
                     if (item && item.lineItemRenderer) txt = textOf(item.lineItemRenderer.text);
                     else if (item && item.badgeRenderer) txt = textOf(item.badgeRenderer.label);
-                    txt = txt ? String(txt).replace(/\s+/g, " ").trim() : "";
+                    txt = txt ? squash(txt) : "";
                     if (!txt || /^[\u2022\u00b7\-\|]+$/.test(txt)) continue;
                     if (li === 0 && !chan) chan = txt;
                     else extra.push(txt);
@@ -432,9 +446,9 @@
             feedOut.push({
                 kind: "video",
                 videoId: vid,
-                title: (title ? String(title).replace(/\s+/g, " ").trim() : "") || (metaById[vid] && metaById[vid].title) || vid,
-                channel: (chan ? String(chan).replace(/\s+/g, " ").trim() : "") || (metaById[vid] && metaById[vid].channel) || "",
-                metaText: metaText ? String(metaText).replace(/\s+/g, " ").trim() : "",
+                title: (title ? squash(title) : "") || (metaById[vid] && metaById[vid].title) || vid,
+                channel: (chan ? squash(chan) : "") || (metaById[vid] && metaById[vid].channel) || "",
+                metaText: metaText ? squash(metaText) : "",
                 thumb: thumb || ("https://i.ytimg.com/vi/" + encodeURIComponent(vid) + "/mqdefault.jpg"),
                 longPressCommand: longPressCmd || null
             });
@@ -445,9 +459,9 @@
             feedOut.push({
                 kind: "playlist",
                 browseId: browseId,
-                title: (title ? String(title).replace(/\s+/g, " ").trim() : "") || browseId,
-                channel: chan ? String(chan).replace(/\s+/g, " ").trim() : "",
-                metaText: metaText ? String(metaText).replace(/\s+/g, " ").trim() : "",
+                title: (title ? squash(title) : "") || browseId,
+                channel: chan ? squash(chan) : "",
+                metaText: metaText ? squash(metaText) : "",
                 thumb: thumb || ""
             });
         }
@@ -728,7 +742,7 @@
     // Bind video ended event for automatic queue playback
     var lastEndedAt = 0;
     function onVideoEnded() {
-        if (!isQueueEnabled() || !queue.length) return;
+        if (!queue.length || !isQueueEnabled()) return;
         var now = Date.now();
         if (now - lastEndedAt < 2500) return;
         lastEndedAt = now;
@@ -742,7 +756,8 @@
             video._birdyQueueEndedBound = true;
             video.addEventListener("ended", onVideoEnded);
             video.addEventListener("timeupdate", function () {
-                if (!isQueueEnabled() || !queue.length) return;
+                // Four times a second: the empty queue (the usual case) is answered without reading the settings.
+                if (!queue.length || !isQueueEnabled()) return;
                 // Only a video that is really playing into its end: not a paused/seeking one (scrubbing to the
                 // last second) and not an ad that shares the element ("ended" itself still covers the rest).
                 if (video.paused || video.seeking) return;
@@ -762,153 +777,6 @@
                 });
             } catch (e) {}
         }
-    }
-
-    // ---- Extract Video Info from a Focused Tile Element ---------------------------------------
-    function extractVideoFromTile(el) {
-        if (!el || typeof el.closest !== "function") return null;
-        if (el.closest("#birdytv-settings-hub, #birdy-queue-drawer, #birdy-queue-action-backdrop, #birdy-dim-drawer, #birdy-custom-speed-drawer, ytlr-transport-controls")) {
-            return null;
-        }
-        var tile = el.closest("ytlr-tile-renderer, ytlr-video-renderer, ytlr-compact-video-renderer, ytlr-grid-video-renderer, [idomkey='tile'], ytlr-button") || el;
-        // Must be inside a tile / shelf / pivot (More videos) / browse list — not a nav/settings button
-        var inTileContext = !!(tile.closest && tile.closest(
-            "ytlr-tile-renderer, ytlr-pivot, ytlr-watch-next, ytlr-shelf-renderer, ytlr-grid-renderer, ytlr-browse-section-list-renderer, ytlr-search-results"
-        ));
-        if (!inTileContext) return null;
-
-        // 1. Best signal: thumbnail URL /vi/<11-char videoId>/
-        var vid = null;
-        var imgs = tile.querySelectorAll ? tile.querySelectorAll("img, [style*='ytimg'], [style*='/vi/']") : [];
-        for (var i = 0; i < imgs.length; i++) {
-            var src = (imgs[i].getAttribute && imgs[i].getAttribute("src")) ||
-                (imgs[i].style && imgs[i].style.backgroundImage) || "";
-            var m = /\/vi(?:_webp)?\/([A-Za-z0-9_-]{11})\//.exec(src);
-            if (m) {
-                vid = m[1];
-                break;
-            }
-        }
-        if (!vid && tile.innerHTML) {
-            var mh = /\/vi(?:_webp)?\/([A-Za-z0-9_-]{11})\//.exec(tile.innerHTML);
-            if (mh) vid = mh[1];
-        }
-
-        if (vid && metaById[vid]) {
-            return metaById[vid];
-        }
-
-        // 2. Fallback: match by tile title text against indexed metadata
-        var rawText = (tile.textContent || "").replace(/\s+/g, " ").trim();
-        var aria = (tile.getAttribute && tile.getAttribute("aria-label")) || "";
-        var candidates = [aria, rawText];
-        var titleNodes = tile.querySelectorAll ? tile.querySelectorAll("yt-formatted-string, ytlr-formatted-string, [idomkey='title'], h3, span") : [];
-        for (var t = 0; t < titleNodes.length; t++) {
-            var tt = (titleNodes[t].textContent || "").replace(/\s+/g, " ").trim();
-            if (tt && tt.length >= 3) candidates.push(tt);
-        }
-        for (var c = 0; c < candidates.length; c++) {
-            var key = (candidates[c] || "").trim().toLowerCase();
-            if (key && metaByTitle[key]) return metaByTitle[key];
-        }
-
-        if (vid) {
-            var fallbackTitle = (aria || rawText || vid).slice(0, 80);
-            return { videoId: vid, title: fallbackTitle, channel: "" };
-        }
-        return null;
-    }
-
-    // ---- Long-Press Action Menu (Play Next / Add to Queue / Play Now) -------------------------
-    var actionBackdrop = null;
-    var actionButtons = [];
-    var actionFocusIdx = 0;
-    var actionTargetVideo = null;
-
-    function closeActionMenu() {
-        if (!actionBackdrop) return;
-        try {
-            if (actionBackdrop.parentNode) actionBackdrop.parentNode.removeChild(actionBackdrop);
-        } catch (e) {}
-        actionBackdrop = null;
-        actionButtons = [];
-        actionTargetVideo = null;
-    }
-
-    function updateActionFocus(idx) {
-        if (!actionButtons.length) return;
-        actionFocusIdx = Math.max(0, Math.min(actionButtons.length - 1, idx));
-        for (var i = 0; i < actionButtons.length; i++) {
-            var b = actionButtons[i];
-            var foc = i === actionFocusIdx;
-            b.style.background = foc ? "#ffffff" : "rgba(255,255,255,0.08)";
-            b.style.color = foc ? "#0f0f0f" : "#f1f1f1";
-            b.style.fontWeight = foc ? "700" : "500";
-        }
-    }
-
-    function openActionMenu(item) {
-        if (!item || !item.videoId || typeof document === "undefined") return;
-        closeActionMenu();
-        closeQueueDrawer();
-        actionTargetVideo = item;
-        var root = document.body || document.documentElement;
-        if (!root) return;
-
-        var backdrop = document.createElement("div");
-        backdrop.id = "birdy-queue-action-backdrop";
-        backdrop.className = "birdy-dim-backdrop";
-        backdrop.style.cssText =
-            "position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,0.6);" +
-            "display:flex;align-items:center;justify-content:center;";
-
-        var card = document.createElement("div");
-        card.style.cssText =
-            "width:560px;max-width:86vw;background:#161616;border:1px solid rgba(255,255,255,0.12);" +
-            "border-radius:24px;box-shadow:0 24px 70px rgba(0,0,0,0.92);padding:32px;" +
-            "display:flex;flex-direction:column;gap:12px;box-sizing:border-box;" +
-            "font-family:Roboto,'YouTube Sans',Arial,sans-serif;";
-
-        var header = document.createElement("div");
-        header.textContent = item.title || item.videoId;
-        header.style.cssText =
-            "font-size:24px;font-weight:700;color:#ffffff;padding:0 6px 12px;" +
-            "border-bottom:1px solid rgba(255,255,255,0.1);line-height:1.3;" +
-            "display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;";
-        card.appendChild(header);
-
-        var actions = [
-            { label: youtv.t("queue.action.play_next") || "Play next", run: function () { addPlayNext(item); } },
-            { label: youtv.t("queue.action.add") || "Add to queue", run: function () { addToEnd(item); } },
-            { label: youtv.t("queue.action.play_now") || "Play now", run: function () { playVideoItem(item); } }
-        ];
-
-        actionButtons = [];
-        for (var i = 0; i < actions.length; i++) {
-            (function (act) {
-                var btn = document.createElement("div");
-                btn.textContent = act.label;
-                btn.style.cssText =
-                    "display:flex;align-items:center;min-height:68px;padding:0 24px;" +
-                    "border-radius:16px;font-size:22px;cursor:pointer;box-sizing:border-box;" +
-                    "transition:background 0.12s,color 0.12s;";
-                btn._run = act.run;
-                btn.addEventListener("click", function (ev) {
-                    if (ev.preventDefault) ev.preventDefault();
-                    if (ev.stopPropagation) ev.stopPropagation();
-                    act.run();
-                    closeActionMenu();
-                });
-                card.appendChild(btn);
-                actionButtons.push(btn);
-            })(actions[i]);
-        }
-
-        backdrop.appendChild(card);
-        root.appendChild(backdrop);
-        actionBackdrop = backdrop;
-        updateActionFocus(0);
-        youtv.report("queue: opened long-press menu for " + item.videoId);
     }
 
     // ---- Queue Viewer Drawer (Play / Remove with Right / Clear Queue) -------------------------
@@ -944,7 +812,6 @@
 
     function openQueueDrawer() {
         if (typeof document === "undefined") return;
-        closeActionMenu();
         closeBrowseOverlay();
         closeQueueDrawer();
         var root = document.body || document.documentElement;
@@ -1139,6 +1006,15 @@
         return tOr("browse.tab.home", "Home");
     }
 
+    // The Library shelves that are put together here are named in English inside (the code finds them by that
+    // name); what the screen says is the translation.
+    function shelfDisplayTitle(title) {
+        if (title === "History") return tOr("browse.shelf.history", "History");
+        if (title === "Watch later") return tOr("browse.shelf.watch_later", "Watch later");
+        if (title === "Playlists") return tOr("browse.shelf.playlists", "Playlists");
+        return title || getBrowseTabLabel("library");
+    }
+
     function normalizeBrowseTab(tabName) {
         if (tabName === "subs" || tabName === "library") return tabName;
         return "home";
@@ -1257,19 +1133,6 @@
         return out;
     }
 
-    function makeMenuSvgIcon(pathD) {
-        var NS = "http://www.w3.org/2000/svg";
-        var svg = document.createElementNS(NS, "svg");
-        svg.setAttribute("viewBox", "0 0 24 24");
-        svg.setAttribute("width", "28");
-        svg.setAttribute("height", "28");
-        svg.style.cssText = "flex-shrink:0;fill:currentColor;display:block;";
-        var path = document.createElementNS(NS, "path");
-        path.setAttribute("d", pathD);
-        svg.appendChild(path);
-        return svg;
-    }
-
     // onlyShelfTitle (Library): remove from that shelf only. Taking a video out of Watch later must not also
     // make it vanish from the History and Playlists rows on screen.
     function removeVideoFromActiveFeed(videoId, matchChannel, onlyShelfTitle) {
@@ -1365,7 +1228,7 @@
                                 playlistId: rawId,
                                 actions: [{ addedVideoId: item.videoId, action: "ACTION_ADD_VIDEO" }]
                             }, function (err) {
-                                notifyToast(err ? "Failed to save to playlist" : ("Saved to " + (pl.title || "playlist")));
+                                notifyToast(err ? tOr("queue.toast.playlist_failed", "Failed to save to playlist") : tOr("queue.toast.playlist_saved", "Saved to {title}", { title: pl.title || tOr("queue.playlist.fallback", "playlist") }));
                             });
                             closeBrowsePopup();
                         }
@@ -1375,11 +1238,11 @@
             if (!acts.length) {
                 acts.push({
                     icon: "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z",
-                    label: "No playlists found",
+                    label: tOr("queue.playlists.none", "No playlists found"),
                     run: function () { openBrowseItemPopup(item); }
                 });
             }
-            renderRightActionPanel(item, "Save to playlist", acts);
+            renderRightActionPanel(item, tOr("queue.action.save_playlist", "Save to playlist"), acts);
         }
 
         // Reuse cached playlists if already fetched, otherwise fetch FEplaylist_aggregation live
@@ -1394,9 +1257,9 @@
             renderPicker(cachedPl);
             return;
         }
-        renderRightActionPanel(item, "Save to playlist", [{
+        renderRightActionPanel(item, tOr("queue.action.save_playlist", "Save to playlist"), [{
             icon: "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z",
-            label: "Loading playlists...",
+            label: tOr("queue.playlists.loading", "Loading playlists..."),
             run: function () {}
         }]);
         var loadingPopup = browsePopupEl;
@@ -1538,7 +1401,7 @@
         var actions = [
             {
                 icon: "M8 5v14l11-7z",
-                label: "Play",
+                label: tOr("queue.action.play", "Play"),
                 run: function () {
                     closeBrowsePopup();
                     closeBrowseOverlay();
@@ -1557,10 +1420,10 @@
             isInQueue(item.videoId)
                 ? {
                     icon: "M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z",
-                    label: "Remove from queue",
+                    label: tOr("queue.action.remove", "Remove from queue"),
                     run: function () {
                         removeFromQueueById(item.videoId);
-                        notifyToast("Removed from queue");
+                        notifyToast(tOr("queue.toast.removed", "Removed from queue"));
                         closeBrowsePopup();
                         updateBrowseFocusVisuals();
                     }
@@ -1577,13 +1440,13 @@
             inWatchLaterRow
                 ? {
                     icon: "M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z",
-                    label: "Remove from Watch later",
+                    label: tOr("queue.action.wl_remove", "Remove from Watch later"),
                     run: function () {
                         postInnerTubeApi("browse/edit_playlist", {
                             playlistId: "WL",
                             actions: [{ removedVideoId: item.videoId, action: "ACTION_REMOVE_VIDEO_BY_VIDEO_ID" }]
                         }, function (err) {
-                            notifyToast(err ? "Failed to remove from Watch later" : "Removed from Watch later");
+                            notifyToast(err ? tOr("queue.toast.wl_remove_failed", "Failed to remove from Watch later") : tOr("queue.toast.wl_removed", "Removed from Watch later"));
                         });
                         closeBrowsePopup();
                         removeVideoFromActiveFeed(item.videoId, null, "Watch later");
@@ -1591,20 +1454,20 @@
                 }
                 : {
                     icon: "M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z",
-                    label: "Save to Watch later",
+                    label: tOr("queue.action.wl_save", "Save to Watch later"),
                     run: function () {
                         postInnerTubeApi("browse/edit_playlist", {
                             playlistId: "WL",
                             actions: [{ addedVideoId: item.videoId, action: "ACTION_ADD_VIDEO" }]
                         }, function (err) {
-                            notifyToast(err ? "Failed to save to Watch later" : "Saved to Watch later");
+                            notifyToast(err ? tOr("queue.toast.wl_save_failed", "Failed to save to Watch later") : tOr("queue.toast.wl_saved", "Saved to Watch later"));
                         });
                         closeBrowsePopup();
                     }
                 },
             {
                 icon: "M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-1 9h-4v4h-2v-4H9V9h4V5h2v4h4v2z",
-                label: "Save to playlist",
+                label: tOr("queue.action.save_playlist", "Save to playlist"),
                 run: function () {
                     openSaveToPlaylistPicker(item);
                 }
@@ -1614,22 +1477,22 @@
         if (lpMeta.channelBrowseId) {
             actions.push({
                 icon: "M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z",
-                label: item.channel ? ("Go to channel (" + item.channel + ")") : "Go to channel",
+                label: item.channel ? tOr("queue.action.channel_named", "Go to channel ({channel})", { channel: item.channel }) : tOr("queue.action.channel", "Go to channel"),
                 run: function () {
                     closeBrowsePopup();
-                    openBrowsePlaylist({ browseId: lpMeta.channelBrowseId, title: item.channel || "Channel" });
+                    openBrowsePlaylist({ browseId: lpMeta.channelBrowseId, title: item.channel || tOr("queue.channel.fallback", "Channel") });
                 }
             });
         }
 
         actions.push({
             icon: "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zM4 12c0-4.42 3.58-8 8-8 1.85 0 3.55.63 4.9 1.69L5.69 16.9C4.63 15.55 4 13.85 4 12zm8 8c-1.85 0-3.55-.63-4.9-1.69L18.31 7.1C19.37 8.45 20 10.15 20 12c0 4.42-3.58 8-8 8z",
-            label: "Not interested",
+            label: tOr("queue.action.not_interested", "Not interested"),
             run: function () {
                 if (lpMeta.notInterestedToken) {
                     postInnerTubeApi("feedback", { feedbackTokens: [lpMeta.notInterestedToken] }, null);
                 }
-                notifyToast("Video removed");
+                notifyToast(tOr("queue.toast.video_removed", "Video removed"));
                 closeBrowsePopup();
                 removeVideoFromActiveFeed(item.videoId, null);
             }
@@ -1638,12 +1501,12 @@
         if (item.channel) {
             actions.push({
                 icon: "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm5 11H7v-2h10v2z",
-                label: "Don't recommend channel",
+                label: tOr("queue.action.dont_recommend", "Don't recommend channel"),
                 run: function () {
                     if (lpMeta.dontRecommendToken) {
                         postInnerTubeApi("feedback", { feedbackTokens: [lpMeta.dontRecommendToken] }, null);
                     }
-                    notifyToast("We won't recommend " + item.channel);
+                    notifyToast(tOr("queue.toast.wont_recommend", "We won't recommend {channel}", { channel: item.channel }));
                     closeBrowsePopup();
                     removeVideoFromActiveFeed(item.videoId, item.channel);
                 }
@@ -1843,7 +1706,7 @@
         browsePlaylistStack = myStack;
         browseZone = "list";
         browseListIdx = 0;
-        renderBrowseList("Loading " + browsePlaylistStack.title + "...");
+        renderBrowseList(tOr("browse.loading", "Loading {name}...", { name: browsePlaylistStack.title }));
         var targetId = item.browseId;
         fetchInnerTubeBrowse(targetId, function (err, data) {
             // Only the playlist this request was made for: after Back and opening another one, an older
@@ -1988,13 +1851,13 @@
 
         var badge = document.createElement("span");
         if (entry.kind === "playlist") {
-            badge.textContent = "\u2630 Playlist";
+            badge.textContent = "\u2630 " + tOr("browse.badge.playlist", "Playlist");
             badge.style.cssText =
                 "display:inline-flex;align-items:center;position:absolute;bottom:10px;right:10px;" +
                 "padding:5px 12px;border-radius:8px;background:rgba(12,12,12,0.88);" +
                 "color:#ffffff;font-size:15px;font-weight:700;";
         } else {
-            badge.textContent = "\u2713 In queue";
+            badge.textContent = "\u2713 " + tOr("browse.badge.in_queue", "In queue");
             badge.style.cssText =
                 "display:none;align-items:center;position:absolute;top:10px;right:10px;" +
                 "padding:5px 12px;border-radius:999px;background:rgba(15,15,15,0.9);" +
@@ -2071,7 +1934,7 @@
             }
             if (!anyShelfDrawn) {
                 var emptyLib = document.createElement("div");
-                emptyLib.textContent = "No " + getBrowseTabLabel("library") + " sections loaded yet. Press OK on " + getBrowseTabLabel("library") + " to retry.";
+                emptyLib.textContent = tOr("browse.empty_sections", "No {tab} sections loaded yet. Press OK on {tab} to retry.", { tab: getBrowseTabLabel("library") });
                 emptyLib.style.cssText = "width:100%;font-size:22px;color:rgba(255,255,255,0.75);padding:32px 12px;line-height:1.5;";
                 browseTrackEl.appendChild(emptyLib);
                 if (browseZone === "rows") browseZone = "tabs";
@@ -2085,7 +1948,7 @@
                 secWrap.style.cssText = "display:flex;flex-direction:column;gap:8px;margin-bottom:26px;flex-shrink:0;";
 
                 var secHeader = document.createElement("div");
-                secHeader.textContent = shelf.title || "Library";
+                secHeader.textContent = shelfDisplayTitle(shelf.title);
                 secHeader.style.cssText =
                     "font-size:27px;font-weight:700;color:#ffffff;padding:0 12px;" +
                     "text-shadow:0 1px 5px rgba(0,0,0,0.9);";
@@ -2123,7 +1986,7 @@
 
         if (browsePlaylistStack) {
             var plBanner = document.createElement("div");
-            plBanner.textContent = "\u2190  " + browsePlaylistStack.title + "   (Back to return to Library)";
+            plBanner.textContent = "\u2190  " + tOr("browse.playlist_banner", "{title}   (Back to return to {tab})", { title: browsePlaylistStack.title, tab: getBrowseTabLabel("library") });
             plBanner.style.cssText =
                 "width:100%;font-size:22px;font-weight:700;color:#ffffff;padding:2px 12px 14px;" +
                 "text-shadow:0 1px 4px rgba(0,0,0,0.85);flex-shrink:0;";
@@ -2133,8 +1996,8 @@
         if (!items || !items.length) {
             var emptyEl = document.createElement("div");
             emptyEl.textContent = browsePlaylistStack
-                ? "This playlist has no videos."
-                : ("No " + getBrowseTabLabel(browseTab) + " videos loaded yet. Press OK on " + getBrowseTabLabel(browseTab) + " to retry.");
+                ? tOr("browse.playlist_empty", "This playlist has no videos.")
+                : tOr("browse.empty_videos", "No {tab} videos loaded yet. Press OK on {tab} to retry.", { tab: getBrowseTabLabel(browseTab) });
             emptyEl.style.cssText = "width:100%;font-size:22px;color:rgba(255,255,255,0.75);padding:32px 12px;line-height:1.5;";
             browseTrackEl.appendChild(emptyEl);
             if (browseZone === "list" && !browsePlaylistStack) browseZone = "tabs";
@@ -2163,7 +2026,7 @@
             renderBrowseList(null);
             return;
         }
-        renderBrowseList("Loading " + getBrowseTabLabel(browseTab) + "...");
+        renderBrowseList(tOr("browse.loading", "Loading {name}...", { name: getBrowseTabLabel(browseTab) }));
         var requestedTab = browseTab;
         fetchBrowseFeedOnDemand(requestedTab, function () {
             if (!browseBackdrop || browseTab !== requestedTab) return;
@@ -2174,7 +2037,6 @@
     function openBrowseOverlay(initialTab) {
         if (typeof document === "undefined") return;
         try {
-            closeActionMenu();
             closeQueueDrawer();
             closeBrowseOverlay();
             var root = document.body || document.documentElement;
@@ -2257,6 +2119,8 @@
 
     // ---- Native Long-Press Menu Button Handler & Queue Drawer Controller ----------------------
     var lastNativeMenuActionAt = 0;
+    // The label of a button plus some white space around it; a longer text belongs to a container.
+    var MAX_LABEL_TEXT = 400;
 
     function detectNativeQueueAction(el) {
         if (!el) return null;
@@ -2271,9 +2135,14 @@
             var aria = (cur.getAttribute && cur.getAttribute("aria-label") || "").trim().toLowerCase();
             if (aria === playNextLabel) return { action: "play_next", el: cur };
             if (aria === addEndLabel) return { action: "add_end", el: cur };
-            var txt = (cur.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
-            if (txt === playNextLabel) return { action: "play_next", el: cur };
-            if (txt === addEndLabel) return { action: "add_end", el: cur };
+            // The text of a shelf or a page (hundreds of tiles, tens of kilobytes) was normalized here on every OK
+            // and click only to be compared with a two-word label: a text that long is not the label.
+            var raw = cur.textContent || "";
+            if (raw.length <= MAX_LABEL_TEXT) {
+                var txt = squash(raw).toLowerCase();
+                if (txt === playNextLabel) return { action: "play_next", el: cur };
+                if (txt === addEndLabel) return { action: "add_end", el: cur };
+            }
             cur = cur.parentElement;
             steps++;
         }
@@ -2317,7 +2186,7 @@
         )) || document.body;
         var texts = root.querySelectorAll ? root.querySelectorAll("yt-formatted-string, ytlr-formatted-string, h1, h2, h3, span") : [];
         for (var t = 0; t < texts.length; t++) {
-            var key = (texts[t].textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
+            var key = squash(texts[t].textContent || "").toLowerCase();
             if (key && key.length >= 3 && metaByTitle[key]) return metaByTitle[key];
         }
         if (vid) {
@@ -2380,16 +2249,12 @@
             if (!isQueueEnabled()) return;
             var hit = detectNativeQueueAction(e.target);
             if (hit) {
-                if (e.preventDefault) e.preventDefault();
-                if (e.stopPropagation) e.stopPropagation();
-                if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+                swallow(e);
                 runNativeQueueAction(hit);
                 return;
             }
             if (queue.length > 0 && isNextPlayerButton(e.target)) {
-                if (e.preventDefault) e.preventDefault();
-                if (e.stopPropagation) e.stopPropagation();
-                if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+                swallow(e);
                 playNextFromQueue();
             }
         }, true);
@@ -2397,9 +2262,7 @@
         document.addEventListener("keyup", function (e) {
             if (!browseBackdrop) return;
             var code = e.keyCode || e.which;
-            if (e.preventDefault) e.preventDefault();
-            if (e.stopPropagation) e.stopPropagation();
-            if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+            swallow(e);
             if (code === 13 || code === 23 || code === 66) {
                 if (browsePopupEl && browsePopupWaitKeyup) {
                     browsePopupWaitKeyup = false;
@@ -2422,9 +2285,7 @@
 
             // 0. In-Player Home & Subscriptions Full-Screen Translucent Overlay navigation
             if (browseBackdrop) {
-                if (e.preventDefault) e.preventDefault();
-                if (e.stopPropagation) e.stopPropagation();
-                if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+                swallow(e);
                 if (Date.now() - browseOpenedAt < 240) return;
 
                 if (browsePopupEl) {
@@ -2570,9 +2431,7 @@
 
             // 1. Queue Drawer navigation
             if (queueBackdrop) {
-                if (e.preventDefault) e.preventDefault();
-                if (e.stopPropagation) e.stopPropagation();
-                if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+                swallow(e);
                 if (code === 38) updateQueueDrawerFocus(queueFocusIdx - 1);
                 else if (code === 40) updateQueueDrawerFocus(queueFocusIdx + 1);
                 else if (code === 39 && queueRows[queueFocusIdx] && queueRows[queueFocusIdx]._kind === "video") {
@@ -2612,45 +2471,42 @@
 
             // 2. MediaTrackNext remote key when queue has items
             if ((code === 176 || code === 87) && isQueueEnabled() && queue.length > 0) {
-                if (e.preventDefault) e.preventDefault();
-                if (e.stopPropagation) e.stopPropagation();
-                if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+                swallow(e);
                 playNextFromQueue();
                 return;
             }
 
             // 3. OK pressed on our injected "Play next" / "Add to queue" buttons or the player's Next button
             if ((code === 13 || code === 23 || code === 66) && !e.repeat && isQueueEnabled()) {
-                var hit = detectNativeQueueAction(document.activeElement);
+                var activeEl = document.activeElement;
+                var focusedEls = null; // ".focused, [focused]": asked once per key press
+                var hit = detectNativeQueueAction(activeEl);
                 if (!hit) {
-                    var focusedEls = document.querySelectorAll(".focused, [focused]");
+                    focusedEls = document.querySelectorAll(".focused, [focused]");
                     for (var fi = focusedEls.length - 1; fi >= 0; fi--) {
+                        if (focusedEls[fi] === activeEl) continue; // just tried
                         hit = detectNativeQueueAction(focusedEls[fi]);
                         if (hit) break;
                     }
                 }
                 if (hit) {
-                    if (e.preventDefault) e.preventDefault();
-                    if (e.stopPropagation) e.stopPropagation();
-                    if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+                    swallow(e);
                     runNativeQueueAction(hit);
                     return;
                 }
                 if (queue.length > 0) {
-                    var nextBtn = isNextPlayerButton(document.activeElement);
+                    var nextBtn = isNextPlayerButton(activeEl);
                     if (!nextBtn) {
-                        var focList = document.querySelectorAll(".focused, [focused]");
+                        var focList = focusedEls || document.querySelectorAll(".focused, [focused]");
                         for (var ni = focList.length - 1; ni >= 0; ni--) {
-                            if (isNextPlayerButton(focList[ni])) {
+                            if (focList[ni] !== activeEl && isNextPlayerButton(focList[ni])) {
                                 nextBtn = true;
                                 break;
                             }
                         }
                     }
                     if (nextBtn) {
-                        if (e.preventDefault) e.preventDefault();
-                        if (e.stopPropagation) e.stopPropagation();
-                        if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+                        swallow(e);
                         playNextFromQueue();
                         return;
                     }

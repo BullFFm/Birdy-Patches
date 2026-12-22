@@ -98,6 +98,28 @@
         { code: "cy", name: "Welsh" }
     ];
 
+    // The names of the languages in the auto-translate list say what the screen language says (Intl.DisplayNames);
+    // the English names above are what is left when the language is English or the browser does not know the name.
+    // `name` is read where it is shown and where the shown text is matched back, so both always agree.
+    var languageNamesLocale = "", languageNames = null;
+    function localizedLanguageName(code, english) {
+        var locale = "en";
+        try { locale = (window.farotvI18n && window.farotvI18n.locale()) || "en"; } catch (e) {}
+        if (locale === "en" || typeof Intl === "undefined" || typeof Intl.DisplayNames !== "function") return english;
+        if (languageNamesLocale !== locale) {
+            languageNamesLocale = locale;
+            languageNames = null;
+            try { languageNames = new Intl.DisplayNames([locale], { type: "language", fallback: "none" }); } catch (e) {}
+        }
+        var name;
+        try { name = languageNames ? languageNames.of(code) : ""; } catch (e) { name = ""; }
+        return name || english;
+    }
+    TRANSLATION_LANGUAGES.forEach(function (tl) {
+        var english = tl.name;
+        Object.defineProperty(tl, "name", { enumerable: true, get: function () { return localizedLanguageName(tl.code, english); } });
+    });
+
     var VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
     var shortsVideoIds = new Set();
     var MAX_SHORTS_IDS = 200;
@@ -1675,13 +1697,18 @@
         }
     }
 
-    function pageLang() {
-        return String((document.documentElement && document.documentElement.lang) || "").toLowerCase();
+    // The text of a catalog key in the language of the screen; the English text when the catalogs are not there.
+    function catalogText(key, fallback) {
+        try {
+            var v = youtv.t(key);
+            if (v && v !== key) return v;
+        } catch (e) {}
+        return fallback;
     }
-    // What the speed row says for 1x ("Normal" everywhere before; Russian and French have their own word).
+
+    // What the speed row says for 1x: the word of the screen language.
     function speedNormalLabel() {
-        var lang = pageLang();
-        return lang.indexOf("ru") === 0 ? "\u041e\u0431\u044b\u0447\u043d\u0430\u044f" : (lang.indexOf("fr") === 0 ? "Normale" : "Normal");
+        return catalogText("speed.normal", "Normal");
     }
 
     function openCustomSpeedDrawer() {
@@ -1780,12 +1807,7 @@
         // 3. Header title: "Video speed" matching Pic 1
         var title = document.createElement("div");
         title.className = "birdy-speed-drawer-title";
-        var isArabic = document.documentElement && document.documentElement.lang && document.documentElement.lang.indexOf("ar") === 0;
-        var isSpanish = document.documentElement && document.documentElement.lang && document.documentElement.lang.indexOf("es") === 0;
-        var drawerLang = pageLang();
-        title.textContent = isArabic ? "سرعة التشغيل" : (isSpanish ? "Velocidad de reproducción" :
-            (drawerLang.indexOf("ru") === 0 ? "\u0421\u043a\u043e\u0440\u043e\u0441\u0442\u044c \u0432\u043e\u0441\u043f\u0440\u043e\u0438\u0437\u0432\u0435\u0434\u0435\u043d\u0438\u044f" :
-            (drawerLang.indexOf("fr") === 0 ? "Vitesse de lecture" : "Video speed")));
+        title.textContent = catalogText("speed.drawer_title", "Video speed");
         title.style.cssText =
             "font-size: 38px !important; " +
             "font-weight: 700 !important; " +

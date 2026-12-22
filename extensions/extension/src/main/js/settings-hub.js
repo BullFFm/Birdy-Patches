@@ -121,7 +121,7 @@
         { id: "0.25", text: "0.25x" },
         { id: "0.5", text: "0.5x" },
         { id: "0.75", text: "0.75x" },
-        { id: "1", text: "1x (Normal)" },
+        { id: "1", get text() { return "1x (" + t("speed.normal") + ")"; } },
         { id: "1.25", text: "1.25x" },
         { id: "1.5", text: "1.5x" },
         { id: "1.75", text: "1.75x" },
