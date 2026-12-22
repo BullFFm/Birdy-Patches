@@ -44,7 +44,7 @@ public final class BackgroundPlayService extends Service {
             NotificationManager manager = getSystemService(NotificationManager.class);
             if (manager != null && manager.getNotificationChannel(CHANNEL_ID) == null) {
                 manager.createNotificationChannel(new NotificationChannel(
-                        CHANNEL_ID, "Background play", NotificationManager.IMPORTANCE_LOW));
+                        CHANNEL_ID, I18n.text("native.bgplay.channel"), NotificationManager.IMPORTANCE_LOW));
             }
             builder = new Notification.Builder(this, CHANNEL_ID);
         } else {
@@ -53,7 +53,7 @@ public final class BackgroundPlayService extends Service {
         return builder
                 .setSmallIcon(android.R.drawable.ic_media_play)
                 .setContentTitle(title)
-                .setContentText("Playing in the background")
+                .setContentText(I18n.text("native.bgplay.playing"))
                 .setOngoing(true)
                 .build();
     }

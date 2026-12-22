@@ -149,7 +149,7 @@ public final class PipHelper {
                     // "not found" is no proof that stock YouTube TV is missing: just try App Info.
                     if (Build.VERSION.SDK_INT < 30) {
                         try {
-                            Toast.makeText(activity, "Stock YouTube TV is not installed", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(activity, I18n.text("native.pip.stock_missing"), Toast.LENGTH_SHORT).show();
                         } catch (Throwable ignored) {}
                         return;
                     }
@@ -168,8 +168,8 @@ public final class PipHelper {
                         opened = true;
                         Log.i(TvScripts.TAG, "links: opened APP_OPEN_BY_DEFAULT_SETTINGS for " + targetPkg);
                         String hint = stockYouTube
-                                ? "Turn OFF 'Open supported links' for YouTube"
-                                : "Enable 'Open supported links' and select all YouTube links";
+                                ? I18n.text("native.links.turn_off")
+                                : I18n.text("native.links.enable");
                         Toast.makeText(activity, hint, Toast.LENGTH_LONG).show();
                     }
                 } catch (Throwable t) {
@@ -185,7 +185,7 @@ public final class PipHelper {
                     activity.startActivity(details);
                     opened = true;
                     Log.i(TvScripts.TAG, "links: opened stock YouTube App Info");
-                    Toast.makeText(activity, "Tap 'Disable' on YouTube, then run Step 2 in BirdyTV", Toast.LENGTH_LONG).show();
+                    Toast.makeText(activity, I18n.text("native.links.disable_stock", "brand", "BirdyTV"), Toast.LENGTH_LONG).show();
                 } catch (Throwable t) {
                     Log.w(TvScripts.TAG, "links: stock YouTube App Info failed", t);
                 }
@@ -200,7 +200,7 @@ public final class PipHelper {
                     activity.startActivity(testLink);
                     opened = true;
                     Log.i(TvScripts.TAG, "links: launched unpackaged YouTube VIEW intent for default picker");
-                    Toast.makeText(activity, "Choose BirdyTV -> Always to open all YouTube links here", Toast.LENGTH_LONG).show();
+                    Toast.makeText(activity, I18n.text("native.links.choose_always", "brand", "BirdyTV"), Toast.LENGTH_LONG).show();
                 } catch (Throwable t) {
                     Log.w(TvScripts.TAG, "links: unpackaged VIEW intent failed, opening App Info", t);
                     try {
@@ -216,7 +216,7 @@ public final class PipHelper {
     private static void enterPip(Activity activity) {
         if (activity == null || Build.VERSION.SDK_INT < 26) {
             if (activity != null) {
-                try { Toast.makeText(activity, "Picture-in-Picture requires Android 8+", Toast.LENGTH_SHORT).show(); } catch (Throwable ignored) {}
+                try { Toast.makeText(activity, I18n.text("native.pip.needs_android8"), Toast.LENGTH_SHORT).show(); } catch (Throwable ignored) {}
             }
             return;
         }
@@ -225,7 +225,7 @@ public final class PipHelper {
             if (activity.isInPictureInPictureMode()) return;
             PackageManager pm = activity.getPackageManager();
             if (pm != null && !pm.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
-                try { Toast.makeText(activity, "Picture-in-Picture is not supported on this device", Toast.LENGTH_SHORT).show(); } catch (Throwable ignored) {}
+                try { Toast.makeText(activity, I18n.text("native.pip.unsupported"), Toast.LENGTH_SHORT).show(); } catch (Throwable ignored) {}
                 return;
             }
             // Mark PiP active before entering so Cobalt's synchronous onPause() does not freeze
@@ -242,13 +242,13 @@ public final class PipHelper {
                 enteringPipUntil = 0L;
                 TvScripts.evaluate("window.birdyBackgroundPlaySetActive && window.birdyBackgroundPlaySetActive(false);");
                 Log.w(TvScripts.TAG, "pip: enterPictureInPictureMode returned false");
-                try { Toast.makeText(activity, "Picture-in-Picture is disabled in system settings", Toast.LENGTH_SHORT).show(); } catch (Throwable ignored) {}
+                try { Toast.makeText(activity, I18n.text("native.pip.disabled"), Toast.LENGTH_SHORT).show(); } catch (Throwable ignored) {}
             }
         } catch (Throwable t) {
             enteringPipUntil = 0L;
             TvScripts.evaluate("window.birdyBackgroundPlaySetActive && window.birdyBackgroundPlaySetActive(false);");
             Log.w(TvScripts.TAG, "pip: failed to enter PiP: " + t);
-            try { Toast.makeText(activity, "Picture-in-Picture could not start", Toast.LENGTH_SHORT).show(); } catch (Throwable ignored) {}
+            try { Toast.makeText(activity, I18n.text("native.pip.failed"), Toast.LENGTH_SHORT).show(); } catch (Throwable ignored) {}
         }
     }
 }
