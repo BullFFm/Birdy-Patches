@@ -42,48 +42,64 @@ public final class TvScripts {
 
     /** The script logs by setting document.title to "tvp:<message>". */
     public static void onTitle(String title) {
-        if (title != null && title.startsWith(LOG_PREFIX)) {
-            String message = title.substring(LOG_PREFIX.length());
-            if (message.startsWith("@locale ")) {
-                I18n.setLanguage(message.substring(8));
-                Log.i(TAG, "UI language: " + message.substring(8));
-            } else if (message.startsWith("@pip ")) {
-                PipHelper.setPipEnabled("1".equals(message.substring(5).trim()));
-            } else if (message.startsWith("@playing ")) {
-                boolean playing = "1".equals(message.substring(9).trim());
-                PipHelper.setVideoPlaying(playing);
-                BackgroundPlay.setVideoPlaying(playing);
-            } else if (message.startsWith("@bgplay ")) {
-                BackgroundPlay.setEnabled("1".equals(message.substring(8).trim()));
-            } else if (message.equals("@enterpip")) {
-                PipHelper.enterPipNow();
-            } else if (message.equals("@search")) {
-                PipHelper.sendSearchKey();
-            } else if (message.equals("@home")) {
-                PipHelper.openHome();
-            } else if (message.equals("@nextshort")) {
-                PipHelper.sendDpadDown();
-            } else if (message.equals("@fixlinks_stock")) {
-                PipHelper.openAppLinksSettings(true);
-            } else if (message.equals("@fixlinks_birdy") || message.equals("@fixlinks")) {
-                PipHelper.openAppLinksSettings(false);
-            } else if (message.startsWith("@boost ")) {
-                AudioBoostHelper.setBoost("1".equals(message.substring(7).trim()));
-            } else if (message.startsWith(NetBridge.REQUEST_PREFIX)) {
-                NetBridge.handle(message);
-            } else if (message.startsWith(NetBridge.TRANSLATE_PREFIX)) {
-                NetBridge.handleTranslate(message);
-            } else {
-                Log.i(TAG, message);
-            }
+        if (title == null || !title.startsWith(LOG_PREFIX)) return;
+        String message = title.substring(LOG_PREFIX.length());
+        // Every command starts with '@'; plain log lines skip the whole chain below.
+        if (message.isEmpty() || message.charAt(0) != '@') {
+            Log.i(TAG, message);
+            return;
+        }
+        if (message.startsWith("@locale ")) {
+            String language = message.substring(8);
+            I18n.setLanguage(language);
+            Log.i(TAG, "UI language: " + language);
+        } else if (message.startsWith("@pip ")) {
+            PipHelper.setPipEnabled(isOn(message, 5));
+        } else if (message.startsWith("@playing ")) {
+            boolean playing = isOn(message, 9);
+            PipHelper.setVideoPlaying(playing);
+            BackgroundPlay.setVideoPlaying(playing);
+        } else if (message.startsWith("@bgplay ")) {
+            BackgroundPlay.setEnabled(isOn(message, 8));
+        } else if (message.equals("@enterpip")) {
+            PipHelper.enterPipNow();
+        } else if (message.equals("@search")) {
+            PipHelper.sendSearchKey();
+        } else if (message.equals("@home")) {
+            PipHelper.openHome();
+        } else if (message.equals("@nextshort")) {
+            PipHelper.sendDpadDown();
+        } else if (message.equals("@fixlinks_stock")) {
+            PipHelper.openAppLinksSettings(true);
+        } else if (message.equals("@fixlinks_birdy") || message.equals("@fixlinks")) {
+            PipHelper.openAppLinksSettings(false);
+        } else if (message.startsWith("@boost ")) {
+            AudioBoostHelper.setBoost(isOn(message, 7));
+        } else if (message.startsWith(NetBridge.REQUEST_PREFIX)) {
+            NetBridge.handle(message);
+        } else if (message.startsWith(NetBridge.TRANSLATE_PREFIX)) {
+            NetBridge.handleTranslate(message);
+        } else {
+            Log.i(TAG, message);
         }
     }
 
+    /** The "1" flag after a command such as "@pip 1". */
+    private static boolean isOn(String message, int from) {
+        return "1".equals(message.substring(from).trim());
+    }
+
     private static boolean inject() {
-        int tzOffsetMin = java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000;
-        // Two evaluations in order instead of concatenating: that would copy the whole bundle
-        // (over a megabyte as UTF-16) on every injection.
-        return evaluate("window.__birdyTzOffsetMin=" + tzOffsetMin + ";") && evaluate(script());
+        String prefix = prefix();
+        // Separate evaluations in order instead of one concatenated string: that would copy
+        // the whole bundle (over a megabyte as UTF-16) once and keep the copy for good.
+        // The prefix only assigns globals, so the order keeps the behaviour of one script.
+        return evaluate("window.__birdyTzOffsetMin=" + timeZoneOffsetMinutes() + ";" + prefix)
+                && evaluate(TvScriptsPayload.SCRIPT);
+    }
+
+    private static int timeZoneOffsetMinutes() {
+        return java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000;
     }
 
     /** Runs JavaScript in the page. Call on the main thread. */
@@ -125,7 +141,7 @@ public final class TvScripts {
         return name == null ? "" : name;
     }
 
-    private static String cachedScript;
+    private static String cachedPrefix;
 
     /** Enabled only when the optional diagnostic patch is selected. */
     private static boolean getDiagnosticsEnabled() {
@@ -136,21 +152,22 @@ public final class TvScripts {
         return getDiagnosticsEnabled();
     }
 
-    private static String script() {
-        if (cachedScript == null) {
+    /** Globals the bundle reads (diagnostics flag, branding, YouTube version); built once. */
+    private static String prefix() {
+        if (cachedPrefix == null) {
             String name = getBrandingName();
-            String prefix = "";
-            if (diagnosticsEnabled()) prefix = "window.__farotvDiagnostics=true;\n";
+            StringBuilder prefix = new StringBuilder();
+            if (diagnosticsEnabled()) prefix.append("window.__farotvDiagnostics=true;\n");
             if (name != null && !name.isEmpty()) {
                 String escaped = name.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ")
                         .replace('\r', ' ').replace((char) 0x2028, ' ').replace((char) 0x2029, ' ');
-                prefix += "window.__youtvBranding=\"" + escaped + "\";\n";
+                prefix.append("window.__youtvBranding=\"").append(escaped).append("\";\n");
             }
             String youtube = appVersion();
-            if (!youtube.isEmpty()) prefix += "window.__youtubeVersion=\"" + youtube + "\";\n";
-            cachedScript = prefix + TvScriptsPayload.SCRIPT;
+            if (!youtube.isEmpty()) prefix.append("window.__youtubeVersion=\"").append(youtube).append("\";\n");
+            cachedPrefix = prefix.toString();
         }
-        return cachedScript;
+        return cachedPrefix;
     }
 
     /** versionName of the installed app (YouTube for Android TV), shown in Settings > Acerca de. */
