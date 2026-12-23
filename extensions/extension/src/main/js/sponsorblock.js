@@ -473,6 +473,7 @@
     // flashing) and it tracks focus/unfocus/fade/scrub animations at 60fps in the GPU.
     var lastMarkersKey = "";
     var lastBarSelector = "";
+    var lastBarHeight = 0;
     // What the gradient on the seekbar was built for (video, rounded duration, segments, categories drawn): while
     // it is the same, the tick does not rebuild the key and the gradient.
     var drawnVideoId = null, drawnDuration = -1, drawnVersion = -1, drawnMask = -1;
@@ -497,6 +498,7 @@
     // thicker than this: anything taller is a container (the player bar with its carousel), and the strip drawn on
     // it covered the whole carousel as one green square instead of lying on the bar.
     var MAX_BAR_HEIGHT = 40;
+    var TOP_GAP_PX = 5;
 
     // The thin track found last time: the app grows the bar and opens the carousel above it, it does not replace it.
     var lastThinBar = null;
@@ -710,6 +712,18 @@
         return "";
     }
 
+    function measureBarHeight(bar) {
+        try {
+            if (bar && typeof bar.getBoundingClientRect === "function") {
+                var h = bar.getBoundingClientRect().height;
+                if (h >= 2 && h <= MAX_BAR_HEIGHT) {
+                    return Math.max(2, Math.min(14, Math.round(h - TOP_GAP_PX)));
+                }
+            }
+        } catch (e) {}
+        return 6;
+    }
+
     function syncBarFocusState() {
         try {
             if (!document || !document.documentElement || !document.documentElement.classList) return;
@@ -748,7 +762,8 @@
         ruleBar = bar;
         ruleCheckedAt = now;
         var sel = getNativeBarSelector(bar);
-        if (!sel || sel === lastBarSelector) return;
+        var barHeight = measureBarHeight(bar);
+        if (!sel || (sel === lastBarSelector && barHeight === lastBarHeight)) return;
         var pseudo = "::after";
         try {
             if (window.getComputedStyle) {
@@ -759,22 +774,22 @@
             }
         } catch (e) {}
         try {
-            // Keep the strip aligned with the native progress line in normal mode and expand to full track
-            // height when focused, without interfering with native progress bar positioning or controls.
+            // Anchor the strip to the bottom edge of the track in normal mode so it never overflows below,
+            // and expand to full track height when focused.
             var barPos = "static";
             try { barPos = (window.getComputedStyle && window.getComputedStyle(bar).position) || "static"; } catch (eP) {}
             sbBarSheet.replaceSync(
                 (barPos === "static" ? sel + " { position: relative !important; }\n" : "") +
                 sel + pseudo + " { content: '' !important; position: absolute !important; left: 0 !important; right: 0 !important;" +
-                " top: calc(50% + 2.5px) !important; height: 6px !important;" +
-                " -webkit-transform: translateY(-50%) !important; transform: translateY(-50%) !important;" +
+                " top: auto !important; bottom: 0 !important; height: " + barHeight + "px !important;" +
                 " background-image: var(--birdy-sb-gradient, none) !important; background-size: 100% 100% !important; background-repeat: no-repeat !important;" +
                 " pointer-events: none !important; border-radius: 9999px !important; z-index: 1 !important; }\n" +
-                "html.birdy-sb-bar-focused " + sel + pseudo + " { top: 50% !important; height: 100% !important; }\n" +
+                "html.birdy-sb-bar-focused " + sel + pseudo + " { top: 0 !important; bottom: 0 !important; height: 100% !important; }\n" +
                 "ytlr-progress-bar [idomkey*='playhead'], ytlr-progress-bar [idomkey*='scrubber'], ytlr-progress-bar [idomkey*='thumb']," +
                 " ytlr-progress-bar [class*='playhead'], ytlr-progress-bar [class*='scrubber'], ytlr-progress-bar [class*='thumb'] { z-index: 10 !important; }"
             );
             lastBarSelector = sel;
+            lastBarHeight = barHeight;
             syncBarFocusState();
             youtv.report("sponsorblock: attached timeline CSS to " + sel + pseudo);
         } catch (e) {}
