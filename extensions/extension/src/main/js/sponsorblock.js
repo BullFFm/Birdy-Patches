@@ -710,42 +710,45 @@
         return "";
     }
 
+    function syncBarFocusState() {
+        try {
+            if (!document || !document.documentElement || !document.documentElement.classList) return;
+            var ae = document.activeElement;
+            var isFocused = false;
+            if (ae) {
+                var tag = (ae.tagName || "").toUpperCase();
+                if (tag === "YTLR-PROGRESS-BAR" || tag === "YTLR-MULTI-MARKERS-PLAYER-BAR-RENDERER") {
+                    isFocused = true;
+                } else if (ae.closest && ae.closest("ytlr-progress-bar, .ytlr-progress-bar, [idomkey='progress-bar'], ytlr-multi-markers-player-bar-renderer")) {
+                    isFocused = true;
+                }
+            }
+            document.documentElement.classList.toggle("birdy-sb-bar-focused", isFocused);
+        } catch (e) {}
+    }
+
     if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
         var onBarFocus = function () {
             nextBarSearchAt = 0;
+            syncBarFocusState();
         };
         window.addEventListener("focusin", onBarFocus, true);
         window.addEventListener("focusout", onBarFocus, true);
         window.addEventListener("keydown", function () {
             nextBarSearchAt = 0;
+            setTimeout(syncBarFocusState, 30);
         }, true);
     }
 
     // The selector is worked out with a page-wide query; for the same bar it is checked every BAR_RECHECK_MS.
     var ruleBar = null, ruleCheckedAt = 0;
-    var lastBarRef = null, lastBarPos = "", lastTrackHeight = 0;
-    function measureTrackHeight(bar) {
-        try {
-            if (!bar || typeof bar.getBoundingClientRect !== "function") return 6;
-            var h = bar.getBoundingClientRect().height;
-            if (!isFinite(h) || h < 2) return 4;
-            if (h > MAX_BAR_HEIGHT) return 6;
-            return Math.round(h * 10) / 10;
-        } catch (e) {}
-        return 6;
-    }
-
     function ensureBarRule(bar, now) {
         if (!sbBarSheet || !bar) return;
-        var barPos = "static";
-        try { barPos = (window.getComputedStyle && window.getComputedStyle(bar).position) || "static"; } catch (eP) {}
-        var trackHeight = measureTrackHeight(bar);
-        if (bar === ruleBar && barPos === lastBarPos && trackHeight === lastTrackHeight && now - ruleCheckedAt < BAR_RECHECK_MS) return;
-        var prevBar = ruleBar;
+        if (bar === ruleBar && now - ruleCheckedAt < BAR_RECHECK_MS) return;
         ruleBar = bar;
         ruleCheckedAt = now;
         var sel = getNativeBarSelector(bar);
-        if (!sel || (sel === lastBarSelector && barPos === lastBarPos && trackHeight === lastTrackHeight && bar === lastBarRef)) return;
+        if (!sel || sel === lastBarSelector) return;
         var pseudo = "::after";
         try {
             if (window.getComputedStyle) {
@@ -756,22 +759,24 @@
             }
         } catch (e) {}
         try {
-            // Центрируем псевдоэлемент по вертикали на высоте трека, чтобы сегменты не торчали ступенькой
-            // вверх над линией прогресса, если контейнер имеет внутренние отступы или высоту больше трека.
+            // Keep the strip aligned with the native progress line in normal mode and expand to full track
+            // height when focused, without interfering with native progress bar positioning or controls.
+            var barPos = "static";
+            try { barPos = (window.getComputedStyle && window.getComputedStyle(bar).position) || "static"; } catch (eP) {}
             sbBarSheet.replaceSync(
                 (barPos === "static" ? sel + " { position: relative !important; }\n" : "") +
                 sel + pseudo + " { content: '' !important; position: absolute !important; left: 0 !important; right: 0 !important;" +
-                " top: 50% !important; height: " + trackHeight + "px !important; transform: translateY(-50%) !important;" +
+                " top: calc(50% + 2.5px) !important; height: 6px !important;" +
+                " -webkit-transform: translateY(-50%) !important; transform: translateY(-50%) !important;" +
                 " background-image: var(--birdy-sb-gradient, none) !important; background-size: 100% 100% !important; background-repeat: no-repeat !important;" +
-                " pointer-events: none !important; border-radius: inherit !important; z-index: 1 !important; }\n" +
+                " pointer-events: none !important; border-radius: 9999px !important; z-index: 1 !important; }\n" +
+                "html.birdy-sb-bar-focused " + sel + pseudo + " { top: 50% !important; height: 100% !important; }\n" +
                 "ytlr-progress-bar [idomkey*='playhead'], ytlr-progress-bar [idomkey*='scrubber'], ytlr-progress-bar [idomkey*='thumb']," +
                 " ytlr-progress-bar [class*='playhead'], ytlr-progress-bar [class*='scrubber'], ytlr-progress-bar [class*='thumb'] { z-index: 10 !important; }"
             );
             lastBarSelector = sel;
-            lastBarRef = bar;
-            lastBarPos = barPos;
-            lastTrackHeight = trackHeight;
-            if (prevBar !== bar) youtv.report("sponsorblock: attached timeline CSS to " + sel + pseudo + " (" + trackHeight + "px)");
+            syncBarFocusState();
+            youtv.report("sponsorblock: attached timeline CSS to " + sel + pseudo);
         } catch (e) {}
     }
 
@@ -840,6 +845,7 @@
         }
 
         ensureBarRule(bar, now);
+        syncBarFocusState();
 
         var rounded = Math.round(duration);
         if (drawnVideoId === videoId && drawnDuration === rounded && drawnVersion === segVersion && drawnMask === mask) return;
