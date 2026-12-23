@@ -99,6 +99,9 @@
 
     // ---- Branding Cache & Queue ---------------------------------------------------------------
     var CACHE_TTL = 10 * 60 * 1000;
+    // A failed lookup (timeout, rate limit 429, server error, unreadable answer) is remembered this long, so a
+    // broken connection or a rate limit is not hammered with the same requests for every response.
+    var FAILURE_TTL = 60 * 1000;
     var MAX_CACHE = 200;
     var MAX_CONCURRENT = 5;
 
@@ -170,12 +173,11 @@
             } else if (status === 404) {
                 entry = { time: Date.now(), title: null, thumbUrl: null };
             }
-            if (entry) {
-                if (!brandingCache.has(videoId) && brandingCache.size >= MAX_CACHE) {
-                    brandingCache.delete(brandingCache.keys().next().value);
-                }
-                brandingCache.set(videoId, entry);
+            var remembered = entry || { time: Date.now() - (CACHE_TTL - FAILURE_TTL), title: null, thumbUrl: null };
+            if (!brandingCache.has(videoId) && brandingCache.size >= MAX_CACHE) {
+                brandingCache.delete(brandingCache.keys().next().value);
             }
+            brandingCache.set(videoId, remembered);
             var cbs = inFlight.get(videoId) || [];
             inFlight.delete(videoId);
             for (var i = 0; i < cbs.length; i++) {

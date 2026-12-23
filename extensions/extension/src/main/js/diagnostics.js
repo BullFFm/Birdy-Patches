@@ -5,17 +5,31 @@
     var resources = {};
     var longTasks = { count: 0, ms: 0, maxMs: 0 };
     var supported = { resource: false, longtask: false };
-    var observers = [];
+    var observers = []; // kept: an observer nobody holds may be collected by some engines
+    var API_METHOD_RE = /^(player|browse|next|get_watch|search)$/;
+    var ASSET_TYPE_RE = /^(img|script|css|video|audio)$/;
+
+    // The group of a request. Only the calls of the app's own API need the URL taken apart; a page loads
+    // hundreds of images and scripts, and each of them was parsed as a URL just to be told it is not one.
+    function groupOf(entry) {
+        var name = entry.name;
+        if (typeof name === "string" && name.indexOf("youtubei/") === -1) {
+            return ASSET_TYPE_RE.test(entry.initiatorType) ? entry.initiatorType : "other";
+        }
+        try {
+            var url = new URL(name, location.href);
+            var path = url.pathname;
+            if (url.hostname === "www.youtube.com" && path.indexOf("/youtubei/") === 0) {
+                var method = path.slice(path.lastIndexOf("/") + 1);
+                return API_METHOD_RE.test(method) ? method : "other_api";
+            }
+            if (ASSET_TYPE_RE.test(entry.initiatorType)) return entry.initiatorType;
+        } catch (ignored) {}
+        return "other";
+    }
 
     function resource(entry) {
-        var group = "other";
-        try {
-            var url = new URL(entry.name, location.href);
-            if (url.hostname === "www.youtube.com" && url.pathname.indexOf("/youtubei/") === 0) {
-                var method = url.pathname.split("/").pop();
-                group = /^(player|browse|next|get_watch|search)$/.test(method) ? method : "other_api";
-            } else if (/^(img|script|css|video|audio)$/.test(entry.initiatorType)) group = entry.initiatorType;
-        } catch (ignored) {}
+        var group = groupOf(entry);
         var item = resources[group] || { count: 0, ms: 0, maxMs: 0, slow: 0, ttfbCount: 0, ttfbMs: 0 };
         var duration = Number(entry.duration) || 0;
         item.count++; item.ms += duration; item.maxMs = Math.max(item.maxMs, duration);

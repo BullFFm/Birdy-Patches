@@ -339,10 +339,16 @@
     // The same for the word the button shows in the language of the screen.
     var sleepReWord = "", sleepRe = null;
     function sleepTextRe() {
+        // Built from the two labels the button can show ("Sleep" and "Sleep {time}"), so a catalog that writes the
+        // time after a colon ("Сон: 5:00") is recognised as well as one that writes it after a space.
         var word = sleepText("");
-        if (word !== sleepReWord || !sleepRe) {
-            sleepReWord = word;
-            sleepRe = new RegExp("^" + word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(\\s+\\d+(m|:\\d\\d))?$");
+        var withTime = sleepText("\u0001");
+        var key = word + "\u0002" + withTime;
+        if (key !== sleepReWord || !sleepRe) {
+            sleepReWord = key;
+            var esc = function (text) { return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+"); };
+            var timed = esc(withTime).replace("\u0001", "\\d+(?:m|:\\d\\d)");
+            sleepRe = new RegExp("^(?:" + esc(word) + "(?:\\s+\\d+(?:m|:\\d\\d))?|" + timed + ")$");
         }
         return sleepRe;
     }
@@ -2279,8 +2285,16 @@
         quickNavDimmedStyles = [];
         if (quickNavPrevActiveEl) {
             try {
-                if (!(pv && pv.contains(quickNavPrevActiveEl)) && typeof quickNavPrevActiveEl.focus === "function") {
-                    quickNavPrevActiveEl.focus();
+                var prevEl = quickNavPrevActiveEl;
+                var inPivotList = !!(pv && pv.contains(prevEl));
+                // The page focus was taken away (blur) while the bar had it. An element outside the list of other
+                // videos gets it back as always. One inside it did not, and the list was left with no focus at all
+                // (nothing on the page responded to Up / Down, only OK): it gets the focus back too, unless the
+                // app has put it somewhere itself meanwhile. The focus marks of the list's tiles stay unrestored.
+                var focusNow = document.activeElement;
+                var focusLost = !focusNow || focusNow === document.body || focusNow === document.documentElement;
+                if ((!inPivotList || (focusLost && prevEl.isConnected !== false)) && typeof prevEl.focus === "function") {
+                    prevEl.focus();
                 }
             } catch (eFoc) {}
             quickNavPrevActiveEl = null;
@@ -2385,6 +2399,87 @@
                 } catch (e2) {}
             });
         } catch (e) {}
+    }
+
+    // ---- Controls that do not come up on Up / Down ---------------------------------------------
+    // In the player a press of Up or Down brings up the controls (pause, progress bar, other videos). Sometimes
+    // nothing happens, and only OK works (it shows them, and Up / Down work again after it). When the controls were
+    // hidden at the press, are still hidden a moment later, and nothing on the screen has the focus or is one of
+    // our own screens, the controls are woken the same way as after a search (wakePlayerControlsHud).
+    var HUD_WAKE_CHECK_MS = 320;
+    var HUD_WAKE_MIN_GAP_MS = 1500;
+    var HUD_OVERLAYS = "#birdy-queue-drawer-backdrop, #birdy-browse-overlay-backdrop, #birdytv-settings-hub, " +
+        "#birdy-custom-speed-drawer, #birdy-yt-settings-screen, #birdy-speed-drawer, #birdy-dim-drawer, " +
+        "#birdy-chapters-drawer, #birdy-sub-search-drawer, #birdy-sub-search-pill";
+    var hudWakeTimer = null, hudWakeLastAt = 0;
+
+    function playerControlsShown() {
+        var tc = document.querySelector("ytlr-transport-controls, ytlr-transport-controls-renderer");
+        if (!tc || !window.getComputedStyle) return false;
+        var cs = window.getComputedStyle(tc);
+        var r = tc.getBoundingClientRect();
+        return cs.display !== "none" && cs.visibility !== "hidden" && parseFloat(cs.opacity) > 0.5 &&
+            r.height > 20 && r.top < (window.innerHeight || 1080) - 20;
+    }
+
+    // Something other than the player has the focus on the screen (a menu, the list of other videos, a dialog).
+    function focusShownOnScreen() {
+        var vw = window.innerWidth || 1920, vh = window.innerHeight || 1080;
+        var els = document.querySelectorAll(".zylon-focus, .focused, [focused]");
+        for (var i = 0; i < els.length; i++) {
+            var r = els[i].getBoundingClientRect();
+            if (r.width < 10 || r.height < 10 || r.right <= 0 || r.left >= vw || r.bottom <= 0 || r.top >= vh) continue;
+            // The controls themselves keep their focus mark while they are hidden.
+            if (els[i].closest && els[i].closest("ytlr-transport-controls, ytlr-transport-controls-renderer, ytlr-progress-bar, ytlr-multi-markers-player-bar-renderer")) continue;
+            if (hiddenByStyle(els[i])) continue;
+            return true;
+        }
+        return false;
+    }
+
+    function hiddenByStyle(el) {
+        for (var n = el, depth = 0; n && n !== document.documentElement && depth < 8; n = n.parentElement, depth++) {
+            var cs = window.getComputedStyle(n);
+            if (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity) < 0.05) return true;
+        }
+        return false;
+    }
+
+    function playerWithoutFocusOrOverlay() {
+        var h = String(location.hash || "").toLowerCase();
+        if (h.indexOf("watch") === -1 || document.hidden) return false;
+        if (quickNavFocused || dimDrawerBackdrop || chaptersDrawerBackdrop || subSearchBackdrop) return false;
+        if (document.querySelector(HUD_OVERLAYS)) return false;
+        if (!document.querySelector("video")) return false;
+        return !focusShownOnScreen();
+    }
+
+    function checkControlsWoke(keyCode) {
+        hudWakeTimer = null;
+        try {
+            var now = Date.now();
+            if (now - hudWakeLastAt < HUD_WAKE_MIN_GAP_MS) return;
+            if (!playerWithoutFocusOrOverlay() || playerControlsShown()) return;
+            hudWakeLastAt = now;
+            var ae = document.activeElement;
+            youtv.report("player: controls did not open on key " + keyCode + ", waking them (active=" +
+                (ae && ae.tagName ? ae.tagName.toLowerCase() : "none") + ")");
+            wakePlayerControlsHud();
+        } catch (e) {}
+    }
+
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+        window.addEventListener("keydown", function (e) {
+            if (!e || e.isTrusted === false || e.repeat || hudWakeTimer) return;
+            var code = e.keyCode || e.which;
+            if (code !== 38 && code !== 40) return;
+            try {
+                // Only a press made while the controls were hidden and nothing else was on screen can be one that
+                // should have brought them up.
+                if (!playerWithoutFocusOrOverlay() || playerControlsShown()) return;
+            } catch (err) { return; }
+            hudWakeTimer = setTimeout(function () { checkControlsWoke(code); }, HUD_WAKE_CHECK_MS);
+        }, true);
     }
 
     function watchReturnFromSearch() {
@@ -4606,6 +4701,9 @@
         });
     }
 
+    // How far below the carousel capsule the captions of the focused button and the sleep badge may reach.
+    var TC_CLIP_BELOW = 80;
+
     function hideTcArrows() {
         if (tcArrowLeft && tcArrowLeft.style) tcArrowLeft.style.opacity = "0";
         if (tcArrowRight && tcArrowRight.style) tcArrowRight.style.opacity = "0";
@@ -4909,9 +5007,14 @@
             pill.style.width = viewportW + "px";
             pill.style.maxWidth = viewportW + "px";
             pill.style.borderRadius = "9999px";
+            // overflow:hidden cut off everything below the capsule: the caption YouTube shows under a focused
+            // button and the sleep timer badge. The sides and the top are still cut to the rounded capsule (so the
+            // buttons scrolled out of the window stay hidden), the bottom is left open for the captions.
+            var clipRadius = Math.round((pillRect.height || 54) / 2);
+            var clip = "inset(0px 0px -" + TC_CLIP_BELOW + "px 0px round " + clipRadius + "px " + clipRadius + "px 0px 0px)";
             pill.style.overflow = "visible";
-            pill.style.clipPath = "inset(-12px 0px -80px 0px round 9999px)";
-            pill.style.webkitClipPath = "inset(-12px 0px -80px 0px round 9999px)";
+            pill.style.clipPath = clip;
+            pill.style.webkitClipPath = clip;
             pill.style.flexShrink = "0";
 
             // Re-read pillRect after marginLeft shift so coordinates are exact

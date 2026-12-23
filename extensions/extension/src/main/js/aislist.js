@@ -19,6 +19,10 @@
 
     var blockState = "idle"; // idle | loading | ready
     var warnState = "idle";
+    // A failed download (GitHub unreachable, a moved file) is tried again after this pause, not with every
+    // response YouTube sends; switching the mode in the settings tries at once.
+    var RETRY_MS = 60 * 1000;
+    var blockRetryAt = 0, warnRetryAt = 0;
     var cachedMode = "off";
     var cachedWarnlist = false;
     var prefsCheckedAt = 0;
@@ -74,12 +78,14 @@
         return count;
     }
 
-    function ensureListsLoaded() {
+    function ensureListsLoaded(retryNow) {
         refreshPrefs(false);
         if (cachedMode === "off") return;
         if (typeof youtv.request !== "function") return;
+        if (retryNow) blockRetryAt = warnRetryAt = 0;
+        var now = Date.now();
 
-        if (blockState === "idle") {
+        if (blockState === "idle" && now >= blockRetryAt) {
             blockState = "loading";
             youtv.report("aislist: fetching blocklist");
             youtv.request(BLOCKLIST_URL, function (status, body) {
@@ -89,11 +95,12 @@
                     youtv.report("aislist: loaded blocklist (" + n + " channel IDs)");
                 } else {
                     blockState = "idle";
+                    blockRetryAt = Date.now() + RETRY_MS;
                     youtv.report("aislist: blocklist fetch failed (status=" + status + ")");
                 }
             });
         }
-        if (cachedWarnlist && warnState === "idle") {
+        if (cachedWarnlist && warnState === "idle" && now >= warnRetryAt) {
             warnState = "loading";
             youtv.request(WARNLIST_URL, function (status, body) {
                 if (status === 200 && body) {
@@ -102,6 +109,7 @@
                     youtv.report("aislist: loaded warnlist (" + n + " entries)");
                 } else {
                     warnState = "idle";
+                    warnRetryAt = Date.now() + RETRY_MS;
                 }
             });
         }
@@ -333,7 +341,7 @@
 
     window.birdySyncAisList = function () {
         refreshPrefs(true);
-        ensureListsLoaded();
+        ensureListsLoaded(true);
     };
 
     // Pre-load lists quietly at startup if already enabled

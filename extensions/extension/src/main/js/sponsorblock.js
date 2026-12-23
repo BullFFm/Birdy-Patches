@@ -6,14 +6,14 @@
     if (!window.youtv || !youtv.request) return;
 
     var CATEGORIES = [
-        { key: "sponsor", titleKey: "sponsor.sponsor.title", promptTitleKey: "sponsor.sponsor.prompt.title", labelKey: "sponsor.sponsor.label", actionKey: "sponsor.sponsor.action", default: true },
-        { key: "selfpromo", titleKey: "sponsor.selfpromo.title", promptTitleKey: "sponsor.selfpromo.prompt.title", labelKey: "sponsor.selfpromo.label", actionKey: "sponsor.selfpromo.action", default: true },
-        { key: "interaction", titleKey: "sponsor.interaction.title", promptTitleKey: "sponsor.interaction.prompt.title", labelKey: "sponsor.interaction.label", actionKey: "sponsor.interaction.action", default: true },
-        { key: "intro", titleKey: "sponsor.intro.title", promptTitleKey: "sponsor.intro.prompt.title", labelKey: "sponsor.intro.label", actionKey: "sponsor.intro.action", default: false },
-        { key: "outro", titleKey: "sponsor.outro.title", promptTitleKey: "sponsor.outro.prompt.title", labelKey: "sponsor.outro.label", actionKey: "sponsor.outro.action", default: false },
-        { key: "preview", titleKey: "sponsor.preview.title", promptTitleKey: "sponsor.preview.prompt.title", labelKey: "sponsor.preview.label", actionKey: "sponsor.preview.action", default: false },
-        { key: "music_offtopic", titleKey: "sponsor.music_offtopic.title", promptTitleKey: "sponsor.music_offtopic.prompt.title", labelKey: "sponsor.music_offtopic.label", actionKey: "sponsor.music_offtopic.action", default: false },
-        { key: "filler", titleKey: "sponsor.filler.title", promptTitleKey: "sponsor.filler.prompt.title", labelKey: "sponsor.filler.label", actionKey: "sponsor.filler.action", default: false }
+        { key: "sponsor", titleKey: "sponsor.sponsor.title", labelKey: "sponsor.sponsor.label", actionKey: "sponsor.sponsor.action", default: true },
+        { key: "selfpromo", titleKey: "sponsor.selfpromo.title", labelKey: "sponsor.selfpromo.label", actionKey: "sponsor.selfpromo.action", default: true },
+        { key: "interaction", titleKey: "sponsor.interaction.title", labelKey: "sponsor.interaction.label", actionKey: "sponsor.interaction.action", default: true },
+        { key: "intro", titleKey: "sponsor.intro.title", labelKey: "sponsor.intro.label", actionKey: "sponsor.intro.action", default: false },
+        { key: "outro", titleKey: "sponsor.outro.title", labelKey: "sponsor.outro.label", actionKey: "sponsor.outro.action", default: false },
+        { key: "preview", titleKey: "sponsor.preview.title", labelKey: "sponsor.preview.label", actionKey: "sponsor.preview.action", default: false },
+        { key: "music_offtopic", titleKey: "sponsor.music_offtopic.title", labelKey: "sponsor.music_offtopic.label", actionKey: "sponsor.music_offtopic.action", default: false },
+        { key: "filler", titleKey: "sponsor.filler.title", labelKey: "sponsor.filler.label", actionKey: "sponsor.filler.action", default: false }
     ];
 
     var CATEGORY_COLORS = {
@@ -106,7 +106,11 @@
             var raw = localStorage.getItem(MODE_KEYS[key] || (STORAGE_PREFIX + key.toUpperCase() + "_MODE"));
             if (!raw) return null;
             var c = modeCache[key];
-            if (!c || c.raw !== raw) c = modeCache[key] = { raw: raw, mode: JSON.parse(raw) };
+            if (!c || c.raw !== raw) {
+                var mode = null;
+                try { mode = JSON.parse(raw); } catch (eParse) {}   // a damaged value is remembered too, not parsed every tick
+                c = modeCache[key] = { raw: raw, mode: mode };
+            }
             return c.mode;
         } catch (e) {}
         return null;
@@ -172,7 +176,10 @@
         var mySeq = ++loadSeq;
         setSegments([]);
         var keys = enabledKeys();
-        loadedKey = keys.join(",");
+        var newKey = keys.join(",");
+        // Another set of categories is a new request with its own retries (the count belongs to what was asked).
+        if (newKey !== loadedKey) loadRetries = 0;
+        loadedKey = newKey;
         loadFailedAt = 0;
         if (!keys.length) return;
         var url = "https://sponsor.ajay.app/api/skipSegments?videoID=" + id +
@@ -703,38 +710,14 @@
         return "";
     }
 
-    function syncBarFocusState() {
-        try {
-            if (!document || !document.documentElement || !document.documentElement.classList) return;
-            var ae = document.activeElement;
-            var isFocused = false;
-            if (ae) {
-                var tag = (ae.tagName || "").toUpperCase();
-                if (tag === "YTLR-PROGRESS-BAR" || tag === "YTLR-MULTI-MARKERS-PLAYER-BAR-RENDERER") {
-                    isFocused = true;
-                } else if (ae.closest && ae.closest("ytlr-progress-bar, .ytlr-progress-bar, [idomkey='progress-bar'], ytlr-multi-markers-player-bar-renderer")) {
-                    isFocused = true;
-                }
-            }
-            // The app also marks the focused bar itself (focused attribute or class) while the DOM focus is elsewhere,
-            // as it can be while scrubbing with the previews open.
-            if (!isFocused && typeof document.querySelector === "function") {
-                isFocused = !!document.querySelector("ytlr-progress-bar[focused], ytlr-progress-bar.focused, ytlr-multi-markers-player-bar-renderer[focused], ytlr-multi-markers-player-bar-renderer.focused");
-            }
-            document.documentElement.classList.toggle("birdy-sb-bar-focused", isFocused);
-        } catch (e) {}
-    }
-
     if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
         var onBarFocus = function () {
             nextBarSearchAt = 0;
-            syncBarFocusState();
         };
         window.addEventListener("focusin", onBarFocus, true);
         window.addEventListener("focusout", onBarFocus, true);
         window.addEventListener("keydown", function () {
             nextBarSearchAt = 0;
-            setTimeout(syncBarFocusState, 30);
         }, true);
     }
 
@@ -757,6 +740,9 @@
             }
         } catch (e) {}
         try {
+            // The strip covers the whole thickness of the track (it used to be a 6 px line below the middle until the
+            // bar was focused, which left the track's edge showing above and below it). A track is never thicker than
+            // MAX_BAR_HEIGHT (see findProgressBar), so this cannot become a block over the carousel.
             // The strip is laid out against the bar, so a static bar is made positioned; one the app positions itself
             // (absolute, as the track can be) keeps its own position: relative would move it out of its place.
             var barPos = "static";
@@ -764,16 +750,13 @@
             sbBarSheet.replaceSync(
                 (barPos === "static" ? sel + " { position: relative !important; }\n" : "") +
                 sel + pseudo + " { content: '' !important; position: absolute !important; left: 0 !important; right: 0 !important;" +
-                " top: calc(50% + 2.5px) !important; height: 6px !important;" +
-                " -webkit-transform: translateY(-50%) !important; transform: translateY(-50%) !important;" +
+                " top: 0 !important; height: 100% !important;" +
                 " background-image: var(--birdy-sb-gradient, none) !important; background-size: 100% 100% !important; background-repeat: no-repeat !important;" +
-                " pointer-events: none !important; border-radius: 9999px !important; z-index: 1 !important; }\n" +
-                "html.birdy-sb-bar-focused " + sel + pseudo + " { top: 50% !important; height: 100% !important; }\n" +
+                " pointer-events: none !important; border-radius: inherit !important; z-index: 1 !important; }\n" +
                 "ytlr-progress-bar [idomkey*='playhead'], ytlr-progress-bar [idomkey*='scrubber'], ytlr-progress-bar [idomkey*='thumb']," +
                 " ytlr-progress-bar [class*='playhead'], ytlr-progress-bar [class*='scrubber'], ytlr-progress-bar [class*='thumb'] { z-index: 10 !important; }"
             );
             lastBarSelector = sel;
-            syncBarFocusState();
             youtv.report("sponsorblock: attached timeline CSS to " + sel + pseudo);
         } catch (e) {}
     }
@@ -843,7 +826,6 @@
         }
 
         ensureBarRule(bar, now);
-        syncBarFocusState();
 
         var rounded = Math.round(duration);
         if (drawnVideoId === videoId && drawnDuration === rounded && drawnVersion === segVersion && drawnMask === mask) return;
