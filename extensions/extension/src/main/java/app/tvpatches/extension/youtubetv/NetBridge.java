@@ -7,7 +7,6 @@ import android.util.Base64;
 import android.util.Log;
 
 import org.json.JSONArray;
-import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
@@ -21,7 +20,9 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 import javax.net.ssl.HttpsURLConnection;
@@ -46,13 +47,27 @@ final class NetBridge {
     private static final int MAX_BODY = 512 * 1024;
     private static final Pattern DIGITS = Pattern.compile("[0-9]+");
     private static final Pattern LANGUAGE = Pattern.compile("[A-Za-z0-9_:-]{2,25}");
+    private static final String AISLIST_PREFIX = "https://raw.githubusercontent.com/Override92/AiSList/";
     private static final int MAX_AISLIST_BODY = 4 * 1024 * 1024;
     private static final long AISLIST_CACHE_TTL_MS = 24L * 60L * 60L * 1000L;
 
-    private static final ExecutorService executor = Executors.newFixedThreadPool(4);
+    // Four workers like a fixed pool, but they are daemon threads and leave after 30 idle seconds
+    // instead of sitting in memory for the rest of the session.
+    private static final ExecutorService executor = newExecutor();
     private static final Handler main = new Handler(Looper.getMainLooper());
 
     private NetBridge() {
+    }
+
+    private static ExecutorService newExecutor() {
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(4, 4, 30L, TimeUnit.SECONDS,
+                new LinkedBlockingQueue<Runnable>(), r -> {
+                    Thread t = new Thread(r, "NetBridge");
+                    t.setDaemon(true);
+                    return t;
+                });
+        pool.allowCoreThreadTimeOut(true);
+        return pool;
     }
 
     static void handle(String message) {
@@ -62,7 +77,8 @@ final class NetBridge {
         final String id = rest.substring(0, space);
         final String url = rest.substring(space + 1);
         if (!DIGITS.matcher(id).matches()) return;
-        if (!isAllowed(url)) {
+        final String host = allowedHost(url);
+        if (host == null) {
             Log.w(TvScripts.TAG, "request blocked: " + url);
             deliver(id, 0, "");
             return;
@@ -72,7 +88,8 @@ final class NetBridge {
             long startedAt = SystemClock.elapsedRealtime();
             int status = 0;
             String body = "";
-            boolean isAisList = url.startsWith("https://raw.githubusercontent.com/Override92/AiSList/");
+            boolean isAisList = url.startsWith(AISLIST_PREFIX);
+            boolean cacheIt = false;
             try {
                 if (isAisList) {
                     String cached = readAisListCache(url);
@@ -88,6 +105,7 @@ final class NetBridge {
                 c.setConnectTimeout(10000);
                 c.setReadTimeout(20000);
                 c.setRequestProperty("User-Agent", "FaroTV");
+                boolean done = false;
                 try {
                     status = c.getResponseCode();
                     String contentType = c.getContentType();
@@ -96,7 +114,7 @@ final class NetBridge {
                         body = "";
                     } else if (isAisList && status == 200) {
                         body = readCompactAisList(in);
-                        writeAisListCache(url, body);
+                        cacheIt = true;      // written after the answer is on its way
                     } else {
                         byte[] raw = readBytes(in, c.getContentLength(), MAX_BODY);
                         if (raw == null) {
@@ -111,21 +129,25 @@ final class NetBridge {
                             body = new String(raw, "UTF-8");
                         }
                     }
+                    done = true;
                 } finally {
-                    c.disconnect();
+                    // A read that went to the end leaves the connection to the pool (the next request to
+                    // the same host skips the TLS handshake); disconnect() would close it. Only a failed
+                    // exchange is cut off here.
+                    if (!done) c.disconnect();
                 }
             } catch (Throwable t) {
                 Log.w(TvScripts.TAG, "request failed: " + url + ": " + t);
             }
             if (TvScripts.diagnosticsEnabled()) {
-                try {
-                    Log.i(TvScripts.TAG, "perf-network host=" + new URL(url).getHost()
-                            + " queueMs=" + (startedAt - queuedAt)
-                            + " fetchMs=" + (SystemClock.elapsedRealtime() - startedAt)
-                            + " status=" + status + " chars=" + body.length());
-                } catch (Exception ignored) { }
+                Log.i(TvScripts.TAG, "perf-network host=" + host
+                        + " queueMs=" + (startedAt - queuedAt)
+                        + " fetchMs=" + (SystemClock.elapsedRealtime() - startedAt)
+                        + " status=" + status + " chars=" + body.length());
             }
             deliver(id, status, body);
+            // Flash writes on a TV are slow, the page does not wait for them.
+            if (cacheIt) writeAisListCache(url, body);
         });
     }
 
@@ -225,33 +247,40 @@ final class NetBridge {
         }
     }
 
-    private static boolean isAllowed(String url) {
+    /** The host of an https URL the scripts may ask for, otherwise null. */
+    static String allowedHost(String url) {
         try {
             URL parsed = new URL(url);
-            if (!"https".equals(parsed.getProtocol())) return false;
+            if (!"https".equals(parsed.getProtocol())) return null;
             String host = parsed.getHost();
             if ("raw.githubusercontent.com".equals(host)) {
-                return url.startsWith("https://raw.githubusercontent.com/Override92/AiSList/");
+                return url.startsWith(AISLIST_PREFIX) ? host : null;
             }
             for (String allowed : ALLOWED_HOSTS) {
-                if (allowed.equals(host)) return true;
+                if (allowed.equals(host)) return host;
             }
         } catch (Exception ignored) {
         }
-        return false;
+        return null;
     }
 
+    private static volatile File cacheDir;
+
     private static File aisListCacheFile(String url) {
-        try {
-            Object app = Class.forName("android.app.ActivityThread")
-                    .getMethod("currentApplication")
-                    .invoke(null);
-            if (!(app instanceof android.content.Context)) return null;
-            String name = "aislist_" + Integer.toHexString(url.hashCode()) + ".txt";
-            return new File(((android.content.Context) app).getCacheDir(), name);
-        } catch (Throwable t) {
-            return null;
+        File dir = cacheDir;
+        if (dir == null) {
+            try {
+                Object app = Class.forName("android.app.ActivityThread")
+                        .getMethod("currentApplication")
+                        .invoke(null);
+                if (!(app instanceof android.content.Context)) return null;
+                dir = ((android.content.Context) app).getCacheDir();
+                cacheDir = dir;
+            } catch (Throwable t) {
+                return null;
+            }
         }
+        return dir == null ? null : new File(dir, "aislist_" + Integer.toHexString(url.hashCode()) + ".txt");
     }
 
     private static String readAisListCache(String url) {
@@ -272,8 +301,18 @@ final class NetBridge {
             if (content == null || content.isEmpty()) return;
             File f = aisListCacheFile(url);
             if (f == null) return;
-            try (FileOutputStream fos = new FileOutputStream(f)) {
+            // Through a temporary file: a kill in the middle of the write must not leave a cut-off list
+            // that would then be served for a day.
+            File tmp = new File(f.getPath() + "." + Thread.currentThread().getId() + ".tmp");
+            try (FileOutputStream fos = new FileOutputStream(tmp)) {
                 fos.write(content.getBytes("UTF-8"));
+            } catch (Throwable t) {
+                tmp.delete();
+                return;
+            }
+            if (!tmp.renameTo(f)) {
+                f.delete();
+                if (!tmp.renameTo(f)) tmp.delete();
             }
         } catch (Throwable ignored) {}
     }
@@ -311,11 +350,39 @@ final class NetBridge {
     }
 
     private static void deliver(String id, int status, String body) {
-        // JSONObject.quote leaves U+2028/U+2029 as they are; older script engines treat them as
-        // line ends inside a string literal.
-        final String js = "window.youtv&&youtv.deliver(" + id + "," + status + ","
-                + JSONObject.quote(body).replace(String.valueOf((char) 0x2028), "\\u2028")
-                        .replace(String.valueOf((char) 0x2029), "\\u2029") + ");";
+        final String js = deliverScript(id, status, body);
         main.post(() -> TvScripts.evaluate(js));
+    }
+
+    /**
+     * "window.youtv&&youtv.deliver(id,status,"body");" built in one pass. The body is up to 4 MB
+     * (AiSList); quote(), two replace() calls and a concatenation made five copies of it. Slash is
+     * not escaped, and U+2028/U+2029 are, because older script engines treat them as line ends
+     * inside a string literal.
+     */
+    static String deliverScript(String id, int status, String body) {
+        int n = body.length();
+        StringBuilder sb = new StringBuilder(n + 64);
+        sb.append("window.youtv&&youtv.deliver(").append(id).append(',').append(status).append(",\"");
+        int from = 0;
+        for (int i = 0; i < n; i++) {
+            char ch = body.charAt(i);
+            if (ch >= 0x20 && ch != '"' && ch != '\\' && ch != 0x2028 && ch != 0x2029) continue;
+            sb.append(body, from, i);
+            from = i + 1;
+            switch (ch) {
+                case '"': sb.append("\\\""); break;
+                case '\\': sb.append("\\\\"); break;
+                case '\n': sb.append("\\n"); break;
+                case '\r': sb.append("\\r"); break;
+                case '\t': sb.append("\\t"); break;
+                case '\b': sb.append("\\b"); break;
+                case '\f': sb.append("\\f"); break;
+                default:
+                    sb.append("\\u");
+                    for (int shift = 12; shift >= 0; shift -= 4) sb.append("0123456789abcdef".charAt((ch >> shift) & 15));
+            }
+        }
+        return sb.append(body, from, n).append("\");").toString();
     }
 }

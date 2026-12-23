@@ -7,6 +7,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
+import android.util.DisplayMetrics;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -35,23 +36,31 @@ final class TvDialog {
     private static final int BUTTON_FOCUSED = 0xFFF1F1F1;
     private static final int BUTTON_TEXT_FOCUSED = 0xFF0F0F0F;
 
+    private static final Typeface MEDIUM = Typeface.create("sans-serif-medium", Typeface.NORMAL);
+    private static final Typeface REGULAR = Typeface.create("sans-serif", Typeface.NORMAL);
+
     final Dialog dialog;
     final TextView title;
     final TextView message;
     private final float u;
+    private final boolean rtl = I18n.isRtl();
+
+    /** Pixels per unit of the 1280x720 layout the sizes are written in. */
+    static float scale(Activity activity) {
+        DisplayMetrics metrics = activity.getResources().getDisplayMetrics();
+        return Math.max(metrics.widthPixels, metrics.heightPixels) / 1280f;
+    }
 
     private TvDialog(Activity activity, String titleText, String messageText, View extra,
                      String[] buttons, boolean cancelable, OnButton onButton) {
         // Sizes are taken from the 1280x720 layout of YouTube TV and scaled to the screen.
-        int screenWidth = Math.max(activity.getResources().getDisplayMetrics().widthPixels,
-                activity.getResources().getDisplayMetrics().heightPixels);
-        u = screenWidth / 1280f;
+        u = scale(activity);
 
         dialog = new Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar_Fullscreen);
         dialog.setCancelable(cancelable);
 
         FrameLayout root = new FrameLayout(activity);
-        root.setLayoutDirection(I18n.isRtl() ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+        root.setLayoutDirection(rtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         root.setBackgroundColor(0x99000000);
 
         LinearLayout panel = new LinearLayout(activity);
@@ -66,10 +75,10 @@ final class TvDialog {
         panelParams.setMargins(px(24), px(24), px(24), px(24));
         root.addView(panel, panelParams);
 
-        title = text(activity, titleText, 22, TEXT, Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        title = text(activity, titleText, 22, TEXT, MEDIUM);
         panel.addView(title);
 
-        message = text(activity, messageText, 18, TEXT_SECONDARY, Typeface.create("sans-serif", Typeface.NORMAL));
+        message = text(activity, messageText, 18, TEXT_SECONDARY, REGULAR);
         message.setLineSpacing(px(4), 1f);
         LinearLayout.LayoutParams messageParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -107,7 +116,7 @@ final class TvDialog {
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
         }
-        if (cancelable && onButton != null) {
+        if (cancelable && onButton != null && buttons.length > 0) {
             // Back = the last button ("Ahora no", "Cerrar").
             dialog.setOnCancelListener(d -> onButton.onClick(buttons.length - 1));
         }
@@ -140,7 +149,7 @@ final class TvDialog {
     private TextView text(Activity activity, String value, float size, int color, Typeface face) {
         TextView view = new TextView(activity);
         view.setText(value);
-        view.setTextDirection(I18n.isRtl() ? View.TEXT_DIRECTION_RTL : View.TEXT_DIRECTION_LTR);
+        view.setTextDirection(rtl ? View.TEXT_DIRECTION_RTL : View.TEXT_DIRECTION_LTR);
         view.setGravity(Gravity.START);
         view.setTextColor(color);
         view.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(size));
@@ -149,7 +158,7 @@ final class TvDialog {
     }
 
     private TextView button(Activity activity, String label) {
-        TextView view = text(activity, label, 18, TEXT, Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        TextView view = text(activity, label, 18, TEXT, MEDIUM);
         view.setGravity(Gravity.CENTER);
         view.setFocusable(true);
         view.setFocusableInTouchMode(true);

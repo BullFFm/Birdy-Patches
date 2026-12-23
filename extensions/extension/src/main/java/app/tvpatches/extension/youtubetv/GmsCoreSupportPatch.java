@@ -193,9 +193,7 @@ public final class GmsCoreSupportPatch {
     }
 
     private static void startDownload(Activity activity) {
-        float u = Math.max(activity.getResources().getDisplayMetrics().widthPixels,
-                activity.getResources().getDisplayMetrics().heightPixels) / 1280f;
-        Bar bar = new Bar(activity, Math.max(4, Math.round(6 * u)));
+        Bar bar = new Bar(activity, Math.max(4, Math.round(6 * TvDialog.scale(activity))));
         TvDialog progress = TvDialog.show(activity,
                 I18n.text("microg.download.title"),
                 I18n.text("microg.download.message"),
