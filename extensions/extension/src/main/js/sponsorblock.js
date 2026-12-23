@@ -539,20 +539,11 @@
     function findProgressBar() {
         var found = findProgressBarNow();
         var ok = thinNow(found) && !hasWords(found);
-        if (ok) {
-            lastThinBar = found;
-            return found;
-        }
+        if (ok) { lastThinBar = found; return found; }
         // What was found is not a track (a line of text, a container, something hidden): the thin track seen before
         // is still on the page while the carousel is open, the app does not replace it.
         if (found !== lastThinBar && lastThinBar && lastThinBar.isConnected !== false && thinNow(lastThinBar) &&
-            !hasWords(lastThinBar)) {
-            var prevRect = lastThinBar.getBoundingClientRect();
-            var foundRect = found && found.getBoundingClientRect ? found.getBoundingClientRect() : null;
-            if (!foundRect || foundRect.width <= 0 || Math.abs(prevRect.width - foundRect.width) <= foundRect.width * 0.15) {
-                return lastThinBar;
-            }
-        }
+            !hasWords(lastThinBar)) return lastThinBar;
         return found;
     }
 
@@ -622,7 +613,6 @@
 
     function clearSeekbarMarkers() {
         lastMarkersKey = "";
-        lastGradient = "";
         drawnVersion = -1;
         if (!gradientSet) return;
         gradientSet = false;
@@ -733,17 +723,29 @@
 
     // The selector is worked out with a page-wide query; for the same bar it is checked every BAR_RECHECK_MS.
     var ruleBar = null, ruleCheckedAt = 0;
-    var lastBarRef = null, lastBarPos = "";
+    var lastBarRef = null, lastBarPos = "", lastTrackHeight = 0;
+    function measureTrackHeight(bar) {
+        try {
+            if (!bar || typeof bar.getBoundingClientRect !== "function") return 6;
+            var h = bar.getBoundingClientRect().height;
+            if (!isFinite(h) || h < 2) return 4;
+            if (h > MAX_BAR_HEIGHT) return 6;
+            return Math.round(h * 10) / 10;
+        } catch (e) {}
+        return 6;
+    }
+
     function ensureBarRule(bar, now) {
         if (!sbBarSheet || !bar) return;
         var barPos = "static";
         try { barPos = (window.getComputedStyle && window.getComputedStyle(bar).position) || "static"; } catch (eP) {}
-        if (bar === ruleBar && barPos === lastBarPos && now - ruleCheckedAt < BAR_RECHECK_MS) return;
+        var trackHeight = measureTrackHeight(bar);
+        if (bar === ruleBar && barPos === lastBarPos && trackHeight === lastTrackHeight && now - ruleCheckedAt < BAR_RECHECK_MS) return;
         var prevBar = ruleBar;
         ruleBar = bar;
         ruleCheckedAt = now;
         var sel = getNativeBarSelector(bar);
-        if (!sel || (sel === lastBarSelector && barPos === lastBarPos && bar === lastBarRef)) return;
+        if (!sel || (sel === lastBarSelector && barPos === lastBarPos && trackHeight === lastTrackHeight && bar === lastBarRef)) return;
         var pseudo = "::after";
         try {
             if (window.getComputedStyle) {
@@ -754,16 +756,12 @@
             }
         } catch (e) {}
         try {
-            // The strip covers the whole thickness of the track (it used to be a 6 px line below the middle until the
-            // bar was focused, which left the track's edge showing above and below it). A track is never thicker than
-            // MAX_BAR_HEIGHT (see findProgressBar), so this cannot become a block over the carousel.
-            // The strip is laid out against the bar, so a static bar is made positioned; one the app positions itself
-            // (absolute, as the track can be) keeps its own position: relative would move it out of its place.
+            // Центрируем псевдоэлемент по вертикали на высоте трека, чтобы сегменты не торчали ступенькой
+            // вверх над линией прогресса, если контейнер имеет внутренние отступы или высоту больше трека.
             sbBarSheet.replaceSync(
                 (barPos === "static" ? sel + " { position: relative !important; }\n" : "") +
                 sel + pseudo + " { content: '' !important; position: absolute !important; left: 0 !important; right: 0 !important;" +
-                " top: 0 !important; height: 100% !important;" +
-                " clip-path: inset(0) !important;" +
+                " top: 50% !important; height: " + trackHeight + "px !important; transform: translateY(-50%) !important;" +
                 " background-image: var(--birdy-sb-gradient, none) !important; background-size: 100% 100% !important; background-repeat: no-repeat !important;" +
                 " pointer-events: none !important; border-radius: inherit !important; z-index: 1 !important; }\n" +
                 "ytlr-progress-bar [idomkey*='playhead'], ytlr-progress-bar [idomkey*='scrubber'], ytlr-progress-bar [idomkey*='thumb']," +
@@ -772,7 +770,8 @@
             lastBarSelector = sel;
             lastBarRef = bar;
             lastBarPos = barPos;
-            if (prevBar !== bar) youtv.report("sponsorblock: attached timeline CSS to " + sel + pseudo);
+            lastTrackHeight = trackHeight;
+            if (prevBar !== bar) youtv.report("sponsorblock: attached timeline CSS to " + sel + pseudo + " (" + trackHeight + "px)");
         } catch (e) {}
     }
 
@@ -809,7 +808,6 @@
     }
 
     var SEEKBAR_KEYS = CATEGORY_KEYS.map(function (k) { return k + "_seekbar"; });
-    var lastGradient = "";
 
     function updateSeekbarMarkers(sbOn, barOn) {
         // Most videos have no segments: do not search for the progress bar every tick for nothing.
@@ -820,17 +818,6 @@
         var now = Date.now();
         var bar = currentBar(now);
         if (!bar) return;
-
-        var docStyle = (document && document.documentElement && document.documentElement.style) ? document.documentElement.style : null;
-        if (getBarVisibilityAndOpacity(bar) <= 0.02) {
-            if (docStyle && gradientSet) {
-                docStyle.setProperty("--birdy-sb-gradient", "none");
-            }
-            return;
-        }
-        if (docStyle && gradientSet && lastGradient) {
-            docStyle.setProperty("--birdy-sb-gradient", lastGradient);
-        }
 
         var video = findVideo();
         if (!video || !isFinite(video.duration) || video.duration <= 0) {
@@ -873,9 +860,8 @@
         if (markersKey !== lastMarkersKey) {
             var grad = buildGradient(activeSegs, duration);
             try {
-                if (docStyle) {
-                    lastGradient = grad;
-                    docStyle.setProperty("--birdy-sb-gradient", grad);
+                if (document && document.documentElement && document.documentElement.style) {
+                    document.documentElement.style.setProperty("--birdy-sb-gradient", grad);
                     gradientSet = true;
                 }
             } catch (e) {}
