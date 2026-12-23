@@ -498,7 +498,7 @@
     // thicker than this: anything taller is a container (the player bar with its carousel), and the strip drawn on
     // it covered the whole carousel as one green square instead of lying on the bar.
     var MAX_BAR_HEIGHT = 40;
-    var TOP_GAP_PX = 3;
+    var TOP_GAP_PX = 5;
 
     // The thin track found last time: the app grows the bar and opens the carousel above it, it does not replace it.
     var lastThinBar = null;
