@@ -473,7 +473,7 @@
     // flashing) and it tracks focus/unfocus/fade/scrub animations at 60fps in the GPU.
     var lastMarkersKey = "";
     var lastBarSelector = "";
-    var lastBarHeight = 0;
+    var lastBarGap = 0;
     // What the gradient on the seekbar was built for (video, rounded duration, segments, categories drawn): while
     // it is the same, the tick does not rebuild the key and the gradient.
     var drawnVideoId = null, drawnDuration = -1, drawnVersion = -1, drawnMask = -1;
@@ -498,7 +498,21 @@
     // thicker than this: anything taller is a container (the player bar with its carousel), and the strip drawn on
     // it covered the whole carousel as one green square instead of lying on the bar.
     var MAX_BAR_HEIGHT = 40;
-    var TOP_GAP_PX = 5;
+    // The track of a video with chapters has an empty margin above the white line, and a strip over the whole
+    // element lay on that margin too. The strip starts this far below the top, and takes the whole height again
+    // while the timeline has the focus (the native bar grows then). Set to 0 to cover the whole element always.
+    var TOP_GAP_PX = 0;
+    var barGapActive = false;     // the rule written last has a gap, so the focus class matters
+
+    function hasChapterTrack(bar) {
+        try {
+            if (!bar) return false;
+            if ((bar.tagName || "").toLowerCase() === "ytlr-multi-markers-player-bar-renderer") return true;
+            return typeof bar.closest === "function" &&
+                !!bar.closest("ytlr-multi-markers-player-bar-renderer, [idomkey='multi-markers-player-bar']");
+        } catch (e) {}
+        return false;
+    }
 
     // The thin track found last time: the app grows the bar and opens the carousel above it, it does not replace it.
     var lastThinBar = null;
@@ -712,32 +726,22 @@
         return "";
     }
 
-    function measureBarHeight(bar) {
-        try {
-            if (bar && typeof bar.getBoundingClientRect === "function") {
-                var h = bar.getBoundingClientRect().height;
-                if (h >= 2 && h <= MAX_BAR_HEIGHT) {
-                    return Math.max(2, Math.min(14, Math.round(h - TOP_GAP_PX)));
-                }
-            }
-        } catch (e) {}
-        return 6;
-    }
-
+    // html.birdy-sb-bar-focused: the focus is on the timeline. Only a strip with a gap reads it, so nothing is
+    // touched for any other bar.
+    var BAR_FOCUS_SELECTOR = "ytlr-progress-bar, .ytlr-progress-bar, [idomkey='progress-bar'], ytlr-multi-markers-player-bar-renderer";
+    var barFocusClassOn = false;
     function syncBarFocusState() {
         try {
-            if (!document || !document.documentElement || !document.documentElement.classList) return;
-            var ae = document.activeElement;
-            var isFocused = false;
-            if (ae) {
-                var tag = (ae.tagName || "").toUpperCase();
-                if (tag === "YTLR-PROGRESS-BAR" || tag === "YTLR-MULTI-MARKERS-PLAYER-BAR-RENDERER") {
-                    isFocused = true;
-                } else if (ae.closest && ae.closest("ytlr-progress-bar, .ytlr-progress-bar, [idomkey='progress-bar'], ytlr-multi-markers-player-bar-renderer")) {
-                    isFocused = true;
-                }
+            var root = document && document.documentElement;
+            if (!root || !root.classList) return;
+            var on = false;
+            if (barGapActive) {
+                var ae = document.activeElement;
+                on = !!(ae && typeof ae.closest === "function" && ae.closest(BAR_FOCUS_SELECTOR));   // closest() includes the element itself
             }
-            document.documentElement.classList.toggle("birdy-sb-bar-focused", isFocused);
+            if (on === barFocusClassOn) return;
+            barFocusClassOn = on;
+            root.classList.toggle("birdy-sb-bar-focused", on);
         } catch (e) {}
     }
 
@@ -746,11 +750,14 @@
             nextBarSearchAt = 0;
             syncBarFocusState();
         };
+        // One check after a key press, however many repeats come while the arrow is held.
+        var keyCheckTimer = 0;
+        var checkAfterKey = function () { keyCheckTimer = 0; syncBarFocusState(); };
         window.addEventListener("focusin", onBarFocus, true);
         window.addEventListener("focusout", onBarFocus, true);
         window.addEventListener("keydown", function () {
             nextBarSearchAt = 0;
-            setTimeout(syncBarFocusState, 30);
+            if (!keyCheckTimer) keyCheckTimer = setTimeout(checkAfterKey, 30);
         }, true);
     }
 
@@ -762,8 +769,8 @@
         ruleBar = bar;
         ruleCheckedAt = now;
         var sel = getNativeBarSelector(bar);
-        var barHeight = measureBarHeight(bar);
-        if (!sel || (sel === lastBarSelector && barHeight === lastBarHeight)) return;
+        var gap = TOP_GAP_PX > 0 && hasChapterTrack(bar) ? TOP_GAP_PX : 0;
+        if (!sel || (sel === lastBarSelector && gap === lastBarGap)) return;
         var pseudo = "::after";
         try {
             if (window.getComputedStyle) {
@@ -774,23 +781,28 @@
             }
         } catch (e) {}
         try {
-            // Anchor the strip to the bottom edge of the track in normal mode so it never overflows below,
-            // and expand to full track height when focused.
+            // The strip covers the whole thickness of the track (it used to be a 6 px line below the middle until the
+            // bar was focused, which left the track's edge showing above and below it), less the empty margin on top
+            // of a chapter track until the timeline has the focus. Top and bottom are set and the height is left to
+            // them, so the strip follows the bar as it grows without measuring it. A track is never thicker than
+            // MAX_BAR_HEIGHT (see findProgressBar), so this cannot become a block over the carousel.
+            // The strip is laid out against the bar, so a static bar is made positioned; one the app positions itself
+            // (absolute, as the track can be) keeps its own position: relative would move it out of its place.
             var barPos = "static";
             try { barPos = (window.getComputedStyle && window.getComputedStyle(bar).position) || "static"; } catch (eP) {}
             sbBarSheet.replaceSync(
                 (barPos === "static" ? sel + " { position: relative !important; }\n" : "") +
                 sel + pseudo + " { content: '' !important; position: absolute !important; left: 0 !important; right: 0 !important;" +
-                " top: auto !important; bottom: 0 !important; height: " + barHeight + "px !important;" +
+                " top: " + gap + "px !important; bottom: 0 !important; height: auto !important;" +
                 " background-image: var(--birdy-sb-gradient, none) !important; background-size: 100% 100% !important; background-repeat: no-repeat !important;" +
-                " pointer-events: none !important; border-radius: 9999px !important; z-index: 1 !important; }\n" +
-                "html.birdy-sb-bar-focused " + sel + pseudo + " { top: 0 !important; bottom: 0 !important; height: 100% !important; }\n" +
+                " pointer-events: none !important; border-radius: inherit !important; z-index: 1 !important; }\n" +
+                (gap ? "html.birdy-sb-bar-focused " + sel + pseudo + " { top: 0 !important; }\n" : "") +
                 "ytlr-progress-bar [idomkey*='playhead'], ytlr-progress-bar [idomkey*='scrubber'], ytlr-progress-bar [idomkey*='thumb']," +
                 " ytlr-progress-bar [class*='playhead'], ytlr-progress-bar [class*='scrubber'], ytlr-progress-bar [class*='thumb'] { z-index: 10 !important; }"
             );
             lastBarSelector = sel;
-            lastBarHeight = barHeight;
-            syncBarFocusState();
+            lastBarGap = gap;
+            barGapActive = gap > 0;
             youtv.report("sponsorblock: attached timeline CSS to " + sel + pseudo);
         } catch (e) {}
     }
@@ -860,7 +872,7 @@
         }
 
         ensureBarRule(bar, now);
-        syncBarFocusState();
+        if (barGapActive || barFocusClassOn) syncBarFocusState();
 
         var rounded = Math.round(duration);
         if (drawnVideoId === videoId && drawnDuration === rounded && drawnVersion === segVersion && drawnMask === mask) return;
