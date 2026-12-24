@@ -47,6 +47,8 @@ Se obtuvieron cinco ventanas de diagnóstico. El motor expuso observadores de re
 
 La prueba de cien reinyecciones compara **cien hojas/escrituras CSS antes y una después**. No equivale a afirmar que un TV real acumulara cien copias durante los seis minutos de observación. El diagnóstico informa también del número de hojas de iconos para comprobarlo en el motor real. Las diecinueve pruebas incluyen esa reutilización y la recuperación tras un fallo.
 
+> Nota posterior: `icons.js` se eliminó. Su hoja de estilos sustituía imágenes marcadas con `?birdy=<icono>` / `?farotv=<icono>`, pero `setIcons()` del runtime ya no hacía nada y ningún elemento llevaba esas marcas; la hoja solo añadía unos 1 ms a cada recálculo completo de estilos con 4000 elementos.
+
 ```text
 node tools/benchmark-runtime.cjs v1.7.0-dev.6
 ```
