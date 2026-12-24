@@ -3428,6 +3428,123 @@
         });
     }
 
+    // ---- Sidebar Tab Reordering (/guide) ------------------------------------------------------
+    var SIDEBAR_ORDER_KEY = "yt.leanback.default::YOUTV_SIDEBAR_ORDER";
+
+    // The parsed order is kept per stored string: /guide comes back several times per session and the setting
+    // rarely changes between them.
+    var sidebarRawSeen = null;
+    var sidebarRanksSeen = null;
+
+    function readSidebarOrder() {
+        try {
+            var raw = localStorage.getItem(SIDEBAR_ORDER_KEY);
+            if (!raw) return null;
+            if (raw === sidebarRawSeen) return sidebarRanksSeen;
+            sidebarRawSeen = raw;
+            sidebarRanksSeen = null;
+            var parsed = youtv.rawParse(raw);
+            var str = typeof parsed === "string"
+                ? parsed.trim()
+                : (parsed && typeof parsed.data === "string" ? parsed.data.trim() : "");
+            if (!str) return null;
+            var list = str.split(",").map(function (s) { return s.trim().toLowerCase(); }).filter(Boolean);
+            if (!list.length) return null;
+            var ranks = Object.create(null);
+            for (var r = 0; r < list.length; r++) ranks[list[r]] = r;
+            sidebarRanksSeen = ranks;
+            return ranks;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    var GUIDE_TOPIC_KEYS = ["gaming", "music", "news", "sports", "podcasts", "movies"];
+
+    function classifyGuideEntry(entry) {
+        var rdr = entry && entry.guideEntryRenderer;
+        if (!rdr) return null;
+        var nav = rdr.navigationEndpoint || {};
+        var bid = nav.browseEndpoint && nav.browseEndpoint.browseId ? String(nav.browseEndpoint.browseId) : "";
+        var iconType = rdr.icon && rdr.icon.iconType ? String(rdr.icon.iconType).toUpperCase() : "";
+        if (nav.searchEndpoint || bid === "FEsearch" || iconType === "SEARCH") return "search";
+        if (nav.reelWatchEndpoint || bid === "FEshorts" || iconType === "TAB_SHORTS" || iconType === "SHORTS") return "shorts";
+        if (bid === "FEwhat_to_watch" || bid === "FEtopics" || iconType === "WHAT_TO_WATCH" || iconType === "HOME") return "home";
+        if (bid === "FEsubscriptions" || iconType === "SUBSCRIPTIONS" || iconType === "TAB_SUBSCRIPTIONS") return "subscriptions";
+        if (bid === "FElibrary" || bid === "FEyou" || bid === "FEmy_youtube" ||
+            iconType === "VIDEO_LIBRARY" || iconType === "LIBRARY_OUTLINE" || iconType === "TAB_LIBRARY") return "library";
+        if (/^FEtopics_./.test(bid)) {
+            var suf = bid.slice("FEtopics_".length).toLowerCase();
+            for (var i = 0; i < GUIDE_TOPIC_KEYS.length; i++) {
+                if (suf.indexOf(GUIDE_TOPIC_KEYS[i]) === 0) return GUIDE_TOPIC_KEYS[i];
+            }
+        }
+        return null;
+    }
+
+    function wasTouched(list, sec) {
+        for (var i = 0; i < list.length; i++) if (list[i].sec === sec) return true;
+        return false;
+    }
+
+    function reorderGuideTabs(response) {
+        if (!response || !Array.isArray(response.items)) return;
+        var rankMap = readSidebarOrder();
+        if (!rankMap) return;
+
+        var collected = [];
+        var primarySec = null;
+        var firstSlotInPrimary = -1;
+        var touchedSections = [];
+
+        for (var si = 0; si < response.items.length; si++) {
+            var sec = response.items[si] && response.items[si].guideSectionRenderer;
+            if (!sec || !Array.isArray(sec.items)) continue;
+            var hasAny = false;
+            var keptNonReorderable = [];
+            for (var ei = 0; ei < sec.items.length; ei++) {
+                var entry = sec.items[ei];
+                var tabId = classifyGuideEntry(entry);
+                if (tabId) {
+                    if (!primarySec) {
+                        primarySec = sec;
+                        firstSlotInPrimary = keptNonReorderable.length;
+                    }
+                    hasAny = true;
+                    collected.push({
+                        entry: entry,
+                        rank: typeof rankMap[tabId] === "number" ? rankMap[tabId] : 999,
+                        origIdx: collected.length
+                    });
+                } else {
+                    keptNonReorderable.push(entry);
+                }
+            }
+            if (hasAny) touchedSections.push({ sec: sec, kept: keptNonReorderable });
+        }
+
+        // Nothing is taken out of the response before it is certain the tabs go back in: with a single tab the
+        // sections used to be emptied here and the tab was gone from the menu.
+        if (!primarySec || collected.length < 2) return;
+        for (var ts = 0; ts < touchedSections.length; ts++) touchedSections[ts].sec.items = touchedSections[ts].kept;
+
+        collected.sort(function (a, b) {
+            return a.rank !== b.rank ? (a.rank - b.rank) : (a.origIdx - b.origIdx);
+        });
+        var sortedEntries = collected.map(function (c) { return c.entry; });
+        var insertAt = firstSlotInPrimary >= 0 && firstSlotInPrimary <= primarySec.items.length ? firstSlotInPrimary : 0;
+        Array.prototype.splice.apply(primarySec.items, [insertAt, 0].concat(sortedEntries));
+
+        // Remove any secondary section that became completely empty after consolidation
+        for (var rm = response.items.length - 1; rm >= 0; rm--) {
+            var s = response.items[rm] && response.items[rm].guideSectionRenderer;
+            if (s && s !== primarySec && Array.isArray(s.items) && s.items.length === 0 && wasTouched(touchedSections, s)) {
+                response.items.splice(rm, 1);
+            }
+        }
+        youtv.report("sidebar: reordered " + collected.length + " tab(s)");
+    }
+
     var playerFeature = youtv.feature({
         id: "player",
         nameKey: "feature.player.name",
@@ -3467,6 +3584,7 @@
                         }
                     }
                 }
+                reorderGuideTabs(response);
             }
             // Always disable YouTube TV's "Video paused. Continue watching?" (youThere) idle prompt
             if (Array.isArray(response.messages)) {

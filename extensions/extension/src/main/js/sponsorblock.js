@@ -501,7 +501,7 @@
     // The track of a video with chapters has an empty margin above the white line, and a strip over the whole
     // element lay on that margin too. The strip starts this far below the top, and takes the whole height again
     // while the timeline has the focus (the native bar grows then). Set to 0 to cover the whole element always.
-    var TOP_GAP_PX = 0;
+    var TOP_GAP_PX = 5;
     var barGapActive = false;     // the rule written last has a gap, so the focus class matters
 
     function hasChapterTrack(bar) {
