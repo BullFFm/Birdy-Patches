@@ -513,7 +513,9 @@
     // the chapter pieces (wide-enough elements of the thickness of a track). The strip is cut there, so a segment
     // never paints over a divider and hides it. A piece as wide as the whole bar is a background, not a chapter; a
     // hole is a divider only when it is a few pixels wide.
-    var MIN_DIVIDER_PX = 1, MAX_DIVIDER_PX = 24, MIN_PIECE_PX = 6;
+    // The cut is a little wider than the hole on both sides: the edge of a colour that ends exactly at the edge of a
+    // divider is blurred by the screen and showed as a thin coloured line on the divider.
+    var MIN_DIVIDER_PX = 1, MAX_DIVIDER_PX = 24, MIN_PIECE_PX = 6, DIVIDER_MARGIN_PX = 1;
     function chapterGaps(kids, br) {
         var out = [];
         if (!isFinite(br.left) || !isFinite(br.right) || !(br.right - br.left > 50)) return out;
@@ -531,7 +533,8 @@
             var sp = spans[j];
             var hole = sp[0] - end;
             if (hole >= MIN_DIVIDER_PX && hole <= MAX_DIVIDER_PX) {
-                out.push([Math.round((end - br.left) / w * 10000) / 100, Math.round((sp[0] - br.left) / w * 10000) / 100]);
+                out.push([Math.round((end - DIVIDER_MARGIN_PX - br.left) / w * 10000) / 100,
+                    Math.round((sp[0] + DIVIDER_MARGIN_PX - br.left) / w * 10000) / 100]);
             }
             if (sp[1] > end) end = sp[1];
         }
