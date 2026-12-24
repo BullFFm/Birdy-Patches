@@ -396,5 +396,12 @@
   "native.pip.disabled": "Imagen en imagen está desactivada en los ajustes del sistema",
   "native.pip.failed": "No se pudo iniciar Imagen en imagen",
   "native.bgplay.channel": "Reproducción en segundo plano",
-  "native.bgplay.playing": "Reproduciendo en segundo plano"
+  "native.bgplay.playing": "Reproduciendo en segundo plano",
+  "appearance.sidebar_order.title": "Orden del menú lateral",
+  "appearance.sidebar_order.summary": "Reordena Buscar, Inicio, Suscripciones, Biblioteca, Shorts y pestañas de temas en el menú izquierdo",
+  "appearance.sidebar_order.default": "Predeterminado",
+  "appearance.sidebar_order.custom": "Personalizado",
+  "appearance.sidebar_order.hint": "Pulsa OK para tomar una pestaña, Arriba/Abajo para moverla y OK para soltarla",
+  "appearance.sidebar_order.save": "Guardar",
+  "appearance.sidebar_order.reset": "Restablecer"
 }

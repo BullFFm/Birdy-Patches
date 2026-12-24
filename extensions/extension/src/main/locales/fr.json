@@ -396,5 +396,12 @@
   "native.pip.disabled": "Le mode Picture-in-Picture est désactivé dans les paramètres système",
   "native.pip.failed": "Impossible de lancer le mode Picture-in-Picture",
   "native.bgplay.channel": "Lecture en arrière-plan",
-  "native.bgplay.playing": "Lecture en arrière-plan en cours"
+  "native.bgplay.playing": "Lecture en arrière-plan en cours",
+  "appearance.sidebar_order.title": "Ordre du menu latéral",
+  "appearance.sidebar_order.summary": "Réorganisez Recherche, Accueil, Abonnements, Bibliothèque, Shorts et les onglets thématiques",
+  "appearance.sidebar_order.default": "Par défaut",
+  "appearance.sidebar_order.custom": "Personnalisé",
+  "appearance.sidebar_order.hint": "Appuyez sur OK pour saisir un onglet, Haut/Bas pour le déplacer et OK pour le poser",
+  "appearance.sidebar_order.save": "Enregistrer",
+  "appearance.sidebar_order.reset": "Réinitialiser"
 }
