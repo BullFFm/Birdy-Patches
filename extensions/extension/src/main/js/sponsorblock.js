@@ -474,6 +474,7 @@
     var lastMarkersKey = "";
     var lastBarSelector = "";
     var lastBarTop = 0, lastBarBottom = 0;
+    var barGaps = [], barGapsKey = "";     // dividers between chapters, percent of the bar: the gradient is cut there
     // What the gradient on the seekbar was built for (video, rounded duration, segments, categories drawn): while
     // it is the same, the tick does not rebuild the key and the gradient.
     var drawnVideoId = null, drawnDuration = -1, drawnVersion = -1, drawnMask = -1;
@@ -507,6 +508,35 @@
     // both are 0 and nothing changes. One measurement per rule check (BAR_RECHECK_MS and after a key press), not per tick.
     var MAX_LINE_SHIFT_PX = 10;
     function round2(n) { return Math.round(n * 2) / 2; }
+
+    // The dividers between the chapters of the track, as [from, to] in percent of the bar's width: the holes between
+    // the chapter pieces (wide-enough elements of the thickness of a track). The strip is cut there, so a segment
+    // never paints over a divider and hides it. A piece as wide as the whole bar is a background, not a chapter; a
+    // hole is a divider only when it is a few pixels wide.
+    var MIN_DIVIDER_PX = 1, MAX_DIVIDER_PX = 24, MIN_PIECE_PX = 6;
+    function chapterGaps(kids, br) {
+        var out = [];
+        if (!isFinite(br.left) || !isFinite(br.right) || !(br.right - br.left > 50)) return out;
+        var w = br.right - br.left, spans = [];
+        for (var i = 0; i < kids.length; i++) {
+            var r = kids[i].getBoundingClientRect();
+            if (!r || !(r.height >= 2) || r.height > MAX_BAR_HEIGHT || !isFinite(r.left) || !isFinite(r.right)) continue;
+            if (r.right - r.left < MIN_PIECE_PX || r.right - r.left > w * 0.97) continue;
+            spans.push(r.left < r.right ? [r.left, r.right] : null);
+        }
+        spans = spans.filter(Boolean).sort(function (a, b) { return a[0] - b[0]; });
+        if (spans.length < 2) return out;
+        var end = spans[0][1];
+        for (var j = 1; j < spans.length; j++) {
+            var sp = spans[j];
+            var hole = sp[0] - end;
+            if (hole >= MIN_DIVIDER_PX && hole <= MAX_DIVIDER_PX) {
+                out.push([Math.round((end - br.left) / w * 10000) / 100, Math.round((sp[0] - br.left) / w * 10000) / 100]);
+            }
+            if (sp[1] > end) end = sp[1];
+        }
+        return out;
+    }
     function measureLineInset(bar) {
         try {
             if (!bar || typeof bar.getBoundingClientRect !== "function" || typeof bar.querySelectorAll !== "function") return null;
@@ -519,10 +549,11 @@
                 if (!r || !(r.height >= 2) || r.height > MAX_BAR_HEIGHT || r.width < r.height * 2) continue;
                 if (!best || r.height < best.height) best = r;
             }
-            if (!best) return { top: 0, bottom: 0 };
+            var gaps = chapterGaps(kids, br);
+            if (!best) return { top: 0, bottom: 0, gaps: gaps };
             var t = round2(best.top - br.top), b = round2(br.bottom - best.bottom);
-            if (Math.abs(t) > MAX_LINE_SHIFT_PX || Math.abs(b) > MAX_LINE_SHIFT_PX) return { top: 0, bottom: 0 };
-            return { top: t, bottom: b };
+            if (Math.abs(t) > MAX_LINE_SHIFT_PX || Math.abs(b) > MAX_LINE_SHIFT_PX) return { top: 0, bottom: 0, gaps: gaps };
+            return { top: t, bottom: b, gaps: gaps };
         } catch (e) {}
         return null;
     }
@@ -767,7 +798,13 @@
         if (!inset) {
             // not measurable now (hidden): keep what was written, or the whole element at the first rule
             if (sel === lastBarSelector) return;
-            inset = { top: lastBarTop, bottom: lastBarBottom };
+            inset = { top: lastBarTop, bottom: lastBarBottom, gaps: null };
+        }
+        var gapsKey = inset.gaps ? inset.gaps.join(";") : barGapsKey;
+        if (gapsKey !== barGapsKey) {
+            barGapsKey = gapsKey;
+            barGaps = inset.gaps || barGaps;
+            drawnVersion = -1;       // the gradient is cut at other places now
         }
         if (sel === lastBarSelector && inset.top === lastBarTop && inset.bottom === lastBarBottom) return;
         var pseudo = "::after";
@@ -803,11 +840,26 @@
         } catch (e) {}
     }
 
+    // Cuts [from, to] (percent) out of the coloured pieces: dividers between chapters stay uncovered.
+    function cutPieces(pieces, gaps) {
+        var out = [];
+        for (var i = 0; i < pieces.length; i++) {
+            var from = pieces[i][0], to = pieces[i][1], color = pieces[i][2];
+            for (var g = 0; g < gaps.length && from < to; g++) {
+                var gs = gaps[g][0], ge = gaps[g][1];
+                if (ge <= from || gs >= to) continue;
+                if (gs > from && gs - from > 0.05) out.push([from, gs, color]);
+                from = Math.max(from, ge);
+            }
+            if (from < to && to - from > 0.05) out.push([from, to, color]);
+        }
+        return out;
+    }
+
     function buildGradient(activeSegs, duration) {
         var sorted = activeSegs.slice().sort(function (a, b) { return a.start - b.start; });
-        var stops = ["transparent 0%"];
+        var pieces = [];
         var cursor = 0;
-        var count = 0;
         for (var j = 0; j < sorted.length; j++) {
             var seg = sorted[j];
             var color = CATEGORY_COLORS[seg.category];
@@ -815,16 +867,20 @@
             var startPct = Math.max(cursor, Math.max(0, Math.min(100, (seg.start / duration) * 100)));
             var endPct = Math.max(startPct, Math.max(0, Math.min(100, (seg.end / duration) * 100)));
             if (endPct - startPct <= 0.05) continue;
-            var sStr = startPct.toFixed(2) + "%";
-            var eStr = endPct.toFixed(2) + "%";
-            stops.push("transparent " + sStr);
-            stops.push(color + " " + sStr);
-            stops.push(color + " " + eStr);
-            stops.push("transparent " + eStr);
+            pieces.push([startPct, endPct, color]);
             cursor = endPct;
-            count++;
         }
-        if (!count) return "none";
+        if (barGaps.length) pieces = cutPieces(pieces, barGaps);
+        if (!pieces.length) return "none";
+        var stops = ["transparent 0%"];
+        for (var k = 0; k < pieces.length; k++) {
+            var sStr = pieces[k][0].toFixed(2) + "%";
+            var eStr = pieces[k][1].toFixed(2) + "%";
+            stops.push("transparent " + sStr);
+            stops.push(pieces[k][2] + " " + sStr);
+            stops.push(pieces[k][2] + " " + eStr);
+            stops.push("transparent " + eStr);
+        }
         stops.push("transparent 100%");
         return "linear-gradient(to right, " + stops.join(", ") + ")";
     }
@@ -881,7 +937,7 @@
             var cb = CAT_INDEX[segments[j].category];
             if (cb !== undefined && (mask & (1 << cb))) activeSegs.push(segments[j]);
         }
-        var markersKey = (videoId || "") + ":" + rounded + ":" + activeSegs.map(function (a) {
+        var markersKey = (videoId || "") + ":" + rounded + ":" + barGapsKey + ":" + activeSegs.map(function (a) {
             return a.category + ":" + a.start.toFixed(1) + "-" + a.end.toFixed(1);
         }).join(",");
 
