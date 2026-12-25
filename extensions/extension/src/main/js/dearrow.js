@@ -38,7 +38,9 @@
     } catch (e) {}
 
     var VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
-    var THUMB_VIDEO_RE = /\/vi\/([A-Za-z0-9_-]{11})\//;
+    // i.ytimg.com/vi/<id>/... and the WebP form i.ytimg.com/vi_webp/<id>/...
+    var THUMB_VIDEO_RE = /\/vi(?:_webp)?\/([A-Za-z0-9_-]{11})\//;
+    function mentionsThumb(url) { return url.indexOf("/vi/") !== -1 || url.indexOf("/vi_webp/") !== -1; }
     var VIDEO_KEYS = ["gridVideoRenderer", "videoRenderer", "compactVideoRenderer", "playlistVideoRenderer"];
     // One scan of the response text: tile cards, the four video renderers above (the name of each ends in
     // "ideoRenderer"; playlistVideoRenderer was missing from the old list, so a playlist-only response was
@@ -57,11 +59,42 @@
         LED: 1, OLED: 1, AMOLED: 1, HDR: 1, HDMI: 1, NASA: 1, FBI: 1, CIA: 1
     };
 
+    // Cyrillic acronyms that must stay in capitals when a CAPS title is cleaned up.
+    var RU_ACRONYMS = ["США", "СССР", "РФ", "ЕС", "ТВ", "ПК", "ИИ", "ФСБ", "МВД", "НАТО", "ООН", "ВДВ", "УЕФА", "ФИФА", "НБА", "ЮАР", "ОАЭ", "ЖКХ", "ДТП"];
+    for (var ra = 0; ra < RU_ACRONYMS.length; ra++) ACRONYMS[RU_ACRONYMS[ra]] = 1;
+
     var SMALL_WORDS = {
         a: 1, an: 1, and: 1, as: 1, at: 1, but: 1, by: 1, for: 1, from: 1,
         in: 1, into: 1, nor: 1, of: 1, on: 1, or: 1, over: 1, the: 1, to: 1,
         vs: 1, with: 1
     };
+    // Russian / Ukrainian prepositions and particles: not capitalised inside a title.
+    ["и", "в", "во", "на", "с", "со", "к", "ко", "по", "о", "об", "от", "до", "за", "из", "у", "а", "но", "да", "не", "ни",
+        "же", "ли", "бы", "для", "при", "про", "над", "под", "без", "або", "що", "та", "із", "від"]
+        .forEach(function (word) { SMALL_WORDS[word] = 1; });
+
+    // Letters of any script that has capitals (Latin, Cyrillic, Greek, accented letters): the case changes.
+    function isCased(c) { return c.toLowerCase() !== c.toUpperCase(); }
+    function isUpperCased(c) { return c !== c.toLowerCase(); }
+    function isWordChar(c) { return (c >= "0" && c <= "9") || isCased(c); }
+    // The word without the punctuation around it.
+    function bareWord(word) {
+        var start = 0, end = word.length;
+        while (start < end && !isWordChar(word.charAt(start))) start++;
+        while (end > start && !isWordChar(word.charAt(end - 1))) end--;
+        return word.slice(start, end);
+    }
+    function hasCased(text) {
+        for (var i = 0; i < text.length; i++) if (isCased(text.charAt(i))) return true;
+        return false;
+    }
+    function capitalizeFirst(lower) {
+        for (var i = 0; i < lower.length; i++) {
+            var c = lower.charAt(i);
+            if (isCased(c)) return lower.slice(0, i) + c.toUpperCase() + lower.slice(i + 1);
+        }
+        return lower;
+    }
 
     function cleanUpTitle(raw) {
         if (!raw || typeof raw !== "string") return raw;
@@ -69,28 +102,30 @@
         // Collapse repeated ! or ? spam (e.g. "!!!" -> "!", "?!?" -> "?")
         s = s.replace(/!{2,}/g, "!").replace(/\?{2,}/g, "?").replace(/([!?])\1+/g, "$1");
         // Count uppercase vs lowercase letters
-        var letters = s.match(/[A-Za-z]/g);
-        if (!letters || letters.length < 4) return s;
-        var upper = 0;
-        for (var i = 0; i < letters.length; i++) {
-            if (letters[i] >= "A" && letters[i] <= "Z") upper++;
+        var letterCount = 0, upper = 0;
+        for (var i = 0; i < s.length; i++) {
+            var ch = s.charAt(i);
+            if (!isCased(ch)) continue;
+            letterCount++;
+            if (isUpperCased(ch)) upper++;
         }
-        var mostlyUpper = (upper / letters.length) > 0.55;
+        if (letterCount < 4) return s;
+        var mostlyUpper = (upper / letterCount) > 0.55;
         var words = s.split(" ");
         var changed = false;
         for (var w = 0; w < words.length; w++) {
             var word = words[w];
-            var bare = word.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, "");
+            var bare = bareWord(word);
             if (!bare) continue;
             if (ACRONYMS[bare.toUpperCase()]) continue;
-            var isAllUpper = bare.length >= 2 && bare === bare.toUpperCase() && /[A-Z]/.test(bare);
+            var isAllUpper = bare.length >= 2 && bare === bare.toUpperCase() && hasCased(bare);
             if (mostlyUpper || (isAllUpper && bare.length >= 4)) {
                 changed = true;
                 var lower = word.toLowerCase();
                 if (w > 0 && w < words.length - 1 && SMALL_WORDS[bare.toLowerCase()]) {
                     words[w] = lower;
                 } else {
-                    words[w] = lower.replace(/[a-z]/, function (c) { return c.toUpperCase(); });
+                    words[w] = capitalizeFirst(lower);
                 }
             }
         }
@@ -109,7 +144,7 @@
     var inFlight = new Map();      // videoId -> [callbacks]
     var thumbDataCache = new Map(); // thumbUrl -> { time, dataUrl }
     var thumbInFlight = new Map();  // thumbUrl -> [callbacks]
-    var MAX_THUMB_CACHE = 80;
+    var MAX_THUMB_CACHE = 80; // also holds the remembered failures (dataUrl null)
     var queue = [];
     var activeRequests = 0;
 
@@ -231,8 +266,10 @@
         return "";
     }
 
-    function applyToTarget(target, entry) {
-        var doCleanup = feature.settings.get("cleanup_titles") === true;
+    // `alreadyCleaned`: the original title of this target was already cleaned up when the response was rewritten, so
+    // an answer that brings no title (only a thumbnail) has nothing left to clean.
+    function applyToTarget(target, entry, alreadyCleaned) {
+        var doCleanup = alreadyCleaned === true || feature.settings.get("cleanup_titles") === true;
 
         if (entry && entry.title && feature.settings.get("titles") !== false) {
             var finalTitle = doCleanup ? cleanUpTitle(entry.title) : entry.title;
@@ -241,7 +278,7 @@
             if (target.videoDetails && typeof target.videoDetails.title === "string") {
                 target.videoDetails.title = displayTitle;
             }
-        } else if (doCleanup) {
+        } else if (doCleanup && alreadyCleaned !== true) {
             if (target.titleObj) {
                 var orig = getTitleText(target.titleObj);
                 var cleaned = cleanUpTitle(orig);
@@ -283,12 +320,12 @@
         thumbInFlight.set(thumbUrl, [callback]);
         youtv.request(thumbUrl, function (status, body) {
             var dataUrl = (status === 200 && typeof body === "string" && body.indexOf("data:image/") === 0) ? body : null;
-            if (dataUrl) {
-                if (!thumbDataCache.has(thumbUrl) && thumbDataCache.size >= MAX_THUMB_CACHE) {
-                    thumbDataCache.delete(thumbDataCache.keys().next().value);
-                }
-                thumbDataCache.set(thumbUrl, { time: Date.now(), dataUrl: dataUrl });
+            if (!thumbDataCache.has(thumbUrl) && thumbDataCache.size >= MAX_THUMB_CACHE) {
+                thumbDataCache.delete(thumbDataCache.keys().next().value);
             }
+            // A failed download is remembered for FAILURE_TTL, like a failed branding lookup: a thumbnail server
+            // that is down or rate limiting is not asked again for every response that lists the video.
+            thumbDataCache.set(thumbUrl, { time: dataUrl ? Date.now() : Date.now() - (CACHE_TTL - FAILURE_TTL), dataUrl: dataUrl });
             var cbs = thumbInFlight.get(thumbUrl) || [];
             thumbInFlight.delete(thumbUrl);
             for (var i = 0; i < cbs.length; i++) {
@@ -360,7 +397,7 @@
                 if (!needBranding) return;
                 fetchBranding(target.videoId, function (entry) {
                     if (entry && (entry.title || entry.thumbUrl)) {
-                        applyToTarget(target, entry);
+                        applyToTarget(target, entry, doCleanup);
                     }
                 });
             })(targets[i]);
@@ -395,12 +432,22 @@
         if (container.querySelector(".birdy-da-thumb-badge")) return;
         try {
             if (container.style && (!container.style.position || container.style.position === "static")) {
-                container.style.position = "relative";
+                // A container positioned by a CSS class (absolute, relative, ...) has an empty inline position:
+                // overriding that with "relative" moved it out of place. Only a static one needs it.
+                var position = typeof getComputedStyle === "function" ? getComputedStyle(container).position : "";
+                if (!position || position === "static") container.style.position = "relative";
             }
             var badge = createDeArrowBadge();
             container.appendChild(badge);
             container._birdyDaBadge = badge;
         } catch (e) {}
+    }
+
+    function detachThumbBadge(container) {
+        var badge = container && container._birdyDaBadge;
+        if (!badge) return;
+        container._birdyDaBadge = null;
+        try { if (badge.parentNode === container) container.removeChild(badge); } catch (e) {}
     }
 
     function syncDomThumbnails() {
@@ -417,14 +464,23 @@
             // A src that still points at YouTube (not at our data URL) wins over the tag from an earlier
             // pass: the app recycles <img> nodes, and trusting the old tag put video A's thumbnail on a
             // tile that now shows video B. (Our own data URLs are long, so they are not scanned.)
-            if (src.lastIndexOf("data:", 0) !== 0 && src.indexOf("/vi/") !== -1) {
+            if (src.lastIndexOf("data:", 0) !== 0 && mentionsThumb(src)) {
                 var m = THUMB_VIDEO_RE.exec(src);
                 if (m) vid = m[1];
             }
+            var fromApp = vid !== null;
             if (!vid) vid = img.getAttribute("data-birdy-da-vid");
             if (!vid) continue;
             var dataUrl = appliedThumbs.get(vid);
-            if (!dataUrl) continue;
+            if (!dataUrl) {
+                // The app gave a thumbnail we replaced earlier (tagged) a video with nothing to replace: drop the
+                // tag and the badge of the old video, or the new video's tile keeps wearing them.
+                if (fromApp && img.getAttribute("data-birdy-da-vid") !== null) {
+                    img.removeAttribute("data-birdy-da-vid");
+                    detachThumbBadge(img.parentElement);
+                }
+                continue;
+            }
 
             if (src !== dataUrl) {
                 img.setAttribute("src", dataUrl);
@@ -443,7 +499,7 @@
                 // recycled the node) is re-resolved instead of trusting the old tag.
                 var bgIsOurs = bg.indexOf("data:") !== -1 && bg.indexOf("data:") < 10;
                 var bgFromApp = false;
-                if (!bgIsOurs && bg.indexOf("/vi/") !== -1) {
+                if (!bgIsOurs && mentionsThumb(bg)) {
                     var bm = THUMB_VIDEO_RE.exec(bg);
                     if (bm) { bgVid = bm[1]; bgFromApp = true; }
                 }

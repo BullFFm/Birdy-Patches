@@ -54,7 +54,8 @@
                 }
                 var raw = url.slice(from, end);
                 if (raw.indexOf("+") !== -1) raw = raw.replace(/\+/g, " ");
-                return raw.indexOf("%") !== -1 ? decodeURIComponent(raw) : raw;
+                if (raw.indexOf("%") === -1) return raw;
+                try { return decodeURIComponent(raw); } catch (e) { return raw; }   // a broken escape must not stop the request
             }
             at = url.indexOf(key, at + 1);
         }
@@ -105,18 +106,22 @@
         return c || "auto";
     }
 
+    // One pass, so what an entity decodes to is never decoded again ("&amp;lt;" is the text "&lt;"). Named: the five of
+    // XML; numeric: decimal and hexadecimal, also beyond the 16 bits (as a surrogate pair). A reference that names no
+    // character (0, past U+10FFFF, a lone surrogate) stays as it was.
+    var XML_ENTITY_RE = /&(?:(amp|lt|gt|quot|apos)|#(\d+)|#[xX]([0-9a-fA-F]+));/g;
+    var XML_NAMED = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'" };
     function decodeXmlEntities(s) {
         s = String(s || "");
         if (s.indexOf("&") === -1) return s; // every entity starts with "&"
-        return s
-            .replace(/&amp;/g, "&")
-            .replace(/&lt;/g, "<")
-            .replace(/&gt;/g, ">")
-            .replace(/&quot;/g, "\"")
-            .replace(/&#39;/g, "'")
-            .replace(/&#(\d+);/g, function (_, n) {
-                return String.fromCharCode(parseInt(n, 10));
-            });
+        return s.replace(XML_ENTITY_RE, function (all, name, dec, hex) {
+            if (name) return XML_NAMED[name];
+            var cp = dec ? parseInt(dec, 10) : parseInt(hex, 16);
+            if (!(cp > 0) || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return all;
+            if (cp < 0x10000) return String.fromCharCode(cp);
+            cp -= 0x10000;
+            return String.fromCharCode(0xD800 + (cp >> 10), 0xDC00 + (cp & 0x3FF));
+        });
     }
 
     var XML_SPECIAL_RE = /[&<>"']/;
@@ -628,7 +633,24 @@
         return false;
     }
 
-    function groupAutoCaptionsBody(body, fmt) {
+    // Requests whose answer is grouped into phrases (no format named means json3).
+    var CHUNKABLE_FMT_RE = /^(json3|srv1|srv2|srv3|vtt)$/i;
+    function isChunkableRequest(url) {
+        if (!isChunkCaptionsEnabled()) return false;
+        var fmt = getParam(url, "fmt");
+        return !fmt || CHUNKABLE_FMT_RE.test(fmt);
+    }
+
+    // The untouched base track of a request, under the key the translation looks it up by (video, language, kind,
+    // format); false when the url names no video.
+    function cacheBaseTrack(url, raw, fmt) {
+        var vid = getParam(url, "v");
+        if (!vid) return false;
+        putBounded(baseCache, baseOrder, MAX_BASE_CACHE, trackKeyOf(vid, getParam(url, "lang"), getParam(url, "kind"), fmt), { raw: raw, fmt: fmt });
+        return true;
+    }
+
+    function groupAutoCaptionsBody(body) {
         if (!isChunkCaptionsEnabled() || typeof body !== "string" || body.length < 10) return body;
         var trimmed = body.trim();
         // JSON3 timedtext: strip word-by-word tOffsetMs / aAppend and group into clean phrase chunks
@@ -750,17 +772,16 @@
                 var tlang = getParam(url, "tlang");
                 if (tlang) {
                     resolveTranslatedTimedtext(url, function (status, body, contentType) {
-                        var out = status === 200 ? groupAutoCaptionsBody(body, getParam(url, "fmt") || "json3") : body;
+                        var out = status === 200 ? groupAutoCaptionsBody(body) : body;
                         fulfillXhr(self, status, out, contentType);
                     });
                     return;
-                } else if (isChunkCaptionsEnabled() && (!getParam(url, "fmt") || /^(json3|srv1|srv2|srv3|vtt)$/i.test(getParam(url, "fmt")))) {
+                } else if (isChunkableRequest(url)) {
                     fetchRawInternal(url, function (status, body) {
                         var fmt = getParam(url, "fmt") || "json3";
                         if (status === 200 && isValidTimedtext(body)) {
-                            var vid = getParam(url, "v");
-                            if (vid) putBounded(baseCache, baseOrder, MAX_BASE_CACHE, vid, { raw: body, fmt: fmt });
-                            body = groupAutoCaptionsBody(body, fmt);
+                            cacheBaseTrack(url, body, fmt);
+                            body = groupAutoCaptionsBody(body);
                         }
                         fulfillXhr(self, status, body, detectContentType(body, fmt));
                     });
@@ -771,8 +792,7 @@
                             if (self.status === 200 && isValidTimedtext(self.responseText)) {
                                 var vid = getParam(url, "v");
                                 var fmt = getParam(url, "fmt") || "json3";
-                                if (vid) {
-                                    putBounded(baseCache, baseOrder, MAX_BASE_CACHE, trackKeyOf(vid, getParam(url, "lang"), getParam(url, "kind"), fmt), { raw: self.responseText, fmt: fmt });
+                                if (cacheBaseTrack(url, self.responseText, fmt)) {
                                     youtv.report("captions-tx: cached base vid=" + vid + " fmt=" + fmt + " len=" + self.responseText.length);
                                 }
                             }
@@ -793,7 +813,7 @@
                 if (tlang) {
                     return new Promise(function (resolve) {
                         resolveTranslatedTimedtext(url, function (status, body, contentType) {
-                            var out = status === 200 ? groupAutoCaptionsBody(body, getParam(url, "fmt") || "json3") : body;
+                            var out = status === 200 ? groupAutoCaptionsBody(body) : body;
                             resolve(new Response(out, {
                                 status: status,
                                 statusText: status === 200 ? "OK" : "Error",
@@ -801,15 +821,14 @@
                             }));
                         });
                     });
-                } else if (isChunkCaptionsEnabled() && (!getParam(url, "fmt") || /^(json3|srv1|srv2|srv3|vtt)$/i.test(getParam(url, "fmt")))) {
+                } else if (isChunkableRequest(url)) {
                     return origFetch.apply(this, arguments).then(function (res) {
                         if (!res || !res.ok) return res;
                         var fmt = getParam(url, "fmt") || "json3";
                         return res.text().then(function (txt) {
                             if (isValidTimedtext(txt)) {
-                                var vid = getParam(url, "v");
-                                if (vid) putBounded(baseCache, baseOrder, MAX_BASE_CACHE, vid, { raw: txt, fmt: fmt });
-                                txt = groupAutoCaptionsBody(txt, fmt);
+                                cacheBaseTrack(url, txt, fmt);
+                                txt = groupAutoCaptionsBody(txt);
                             }
                             return new Response(txt, {
                                 status: res.status,
@@ -826,8 +845,7 @@
                                     if (isValidTimedtext(txt)) {
                                         var vid = getParam(url, "v");
                                         var fmt = getParam(url, "fmt") || "json3";
-                                        if (vid) {
-                                            putBounded(baseCache, baseOrder, MAX_BASE_CACHE, trackKeyOf(vid, getParam(url, "lang"), getParam(url, "kind"), fmt), { raw: txt, fmt: fmt });
+                                        if (cacheBaseTrack(url, txt, fmt)) {
                                             youtv.report("captions-tx: cached base (fetch) vid=" + vid + " fmt=" + fmt + " len=" + txt.length);
                                         }
                                     }

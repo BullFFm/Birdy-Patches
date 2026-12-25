@@ -52,6 +52,14 @@
             out.push(like);
             return out;
         }
+        if (Array.isArray(node)) {
+            // Lists (the long ones of a feed response) by index: no property enumeration, no key lookups.
+            for (var i = 0; i < node.length; i++) {
+                var item = node[i];
+                if (item && typeof item === "object") findLikeButtons(item, depth + 1, out);
+            }
+            return out;
+        }
         for (var key in node) {
             if (hasOwn.call(node, key) && SKIP[key] !== true) findLikeButtons(node[key], depth + 1, out);
         }

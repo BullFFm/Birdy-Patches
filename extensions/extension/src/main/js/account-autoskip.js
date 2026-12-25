@@ -16,22 +16,28 @@
             startupDone = true;
         }
     } catch (e) {}
-    function markStartupDone() {
-        startupDone = true;
+    // The session flag is written at the first click already: a page reload after picking an account must not
+    // auto-pick again. The in-memory flag stays off until the picker is really gone, so a click that did not take
+    // is retried (MAX_ATTEMPTS).
+    function markSessionSkipped() {
         try {
             if (typeof sessionStorage !== "undefined") sessionStorage.setItem(SESSION_SKIPPED_KEY, "1");
         } catch (e) {}
+    }
+    function markStartupDone() {
+        startupDone = true;
+        markSessionSkipped();
     }
     var attempts = 0;
     var MAX_ATTEMPTS = 6;
     var lastAttemptAt = 0;
 
-    var HEADING_RE = /who'?s\s+watching|qui[eé]n\s+est[aá]\s+viendo|qui\s+regarde|من\s+يشاهد|choose\s+an?\s+account|select\s+an?\s+account/i;
+    var HEADING_RE = /who'?s\s+watching|qui[eé]n\s+est[aá]\s+viendo|qui\s+regarde|من\s+يشاهد|кто\s+смотрит|выберите\s+аккаунт|choose\s+an?\s+account|select\s+an?\s+account/i;
     var PICKER_HASH_RE = /who_is_watching|FEwho_is_watching|account_selector|profile_picker/i;
     var MAIN_HASH_RE = /^#\/(watch|shorts|search|settings)/i;
-    var NOT_ACCOUNT_RE = /add\s+account|signed\s+out|guest|إضافة\s+حساب|añadir\s+cuenta|ajouter\s+un\s+compte/i;
+    var NOT_ACCOUNT_RE = /add\s+account|signed\s+out|guest|إضافة\s+حساب|añadir\s+cuenta|ajouter\s+un\s+compte|добавить\s+аккаунт|(?:^|\s)гость(?:\s|$)/i;
     var ENTER_KEYS = { 13: true, 23: true, 66: true };
-    var IGNORE_TILE_RE = /^(add\s+account|use\s+signed\s+out|sign\s+in|guest|kids|youtube\s+kids|remove|delete|settings|manage|añadir\s+cuenta|usar\s+sin\s+cuenta|invitado|ajouter\s+un\s+compte|utiliser\s+sans\s+compte|إضافة\s+حساب|الاستخدام\s+بدون\s+تسجيل|ضيف)$/i;
+    var IGNORE_TILE_RE = /^(add\s+account|use\s+signed\s+out|sign\s+in|guest|kids|youtube\s+kids|remove|delete|settings|manage|añadir\s+cuenta|usar\s+sin\s+cuenta|invitado|ajouter\s+un\s+compte|utiliser\s+sans\s+compte|добавить\s+аккаунт|войти|гость|выйти|удалить|настройки|управление|إضافة\s+حساب|الاستخدام\s+بدون\s+تسجيل|ضيف)$/i;
 
     function getSavedAccount() {
         try {
@@ -44,7 +50,7 @@
     function saveAccount(name) {
         if (!name) return;
         var clean = String(name).replace(/\s+/g, " ").trim();
-        if (!clean || clean.length > 80 || IGNORE_TILE_RE.test(clean)) return;
+        if (!clean || clean.length > 80 || IGNORE_TILE_RE.test(clean) || NOT_ACCOUNT_RE.test(clean) || HEADING_RE.test(clean)) return;
         try {
             localStorage.setItem(LAST_ACCOUNT_KEY, clean);
         } catch (e) {}
@@ -110,23 +116,51 @@
             var label = extractTileLabel(el);
             if (!label || label.length > 80) continue;
             if (IGNORE_TILE_RE.test(label) || HEADING_RE.test(label) || NOT_ACCOUNT_RE.test(label)) continue;
+            // <ytlr-button-renderer><ytlr-button> and [role=button] wrappers carry the same label: one tile
+            // (the outer element, as before), or the "which tiles match the saved name" count below doubles.
+            var prev = out.length ? out[out.length - 1] : null;
+            if (prev && prev.label === label && prev.el.contains && prev.el.contains(el)) continue;
             out.push({ el: el, label: label });
         }
         return out;
     }
 
-    function triggerSelect(el) {
+    // One way per attempt: a click and an Enter press in the same tick could pick the account and then press OK
+    // on whatever the first one had already opened. 1st attempt: click, 2nd: the Enter key, later: both.
+    function triggerSelect(el, attempt) {
         try {
             if (typeof el.focus === "function") el.focus();
         } catch (e) {}
-        try {
-            if (typeof el.click === "function") el.click();
-        } catch (e) {}
-        try {
-            ["keydown", "keyup"].forEach(function (type) {
-                el.dispatchEvent(new KeyboardEvent(type, { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true }));
-            });
-        } catch (e) {}
+        if (attempt !== 2) {
+            try {
+                if (typeof el.click === "function") el.click();
+            } catch (e) {}
+        }
+        if (attempt !== 1) {
+            try {
+                ["keydown", "keyup"].forEach(function (type) {
+                    el.dispatchEvent(new KeyboardEvent(type, { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+                });
+            } catch (e) {}
+        }
+    }
+
+    // The saved name decides when it is the label of exactly one tile; a part-of-the-label match ("Alex" in "Alexey")
+    // counts only when it is unambiguous, otherwise the pre-focused tile is a better guess than the first match.
+    function pickSavedTile(tiles, saved) {
+        var i;
+        for (i = 0; i < tiles.length; i++) {
+            if (tiles[i].label.toLowerCase() === saved) return tiles[i];
+        }
+        var found = null;
+        for (i = 0; i < tiles.length; i++) {
+            var tl = tiles[i].label.toLowerCase();
+            if (tl.indexOf(saved) !== -1 || saved.indexOf(tl) !== -1) {
+                if (found) return null;
+                found = tiles[i];
+            }
+        }
+        return found;
     }
 
     function tryAutoSelectAccount() {
@@ -153,7 +187,8 @@
             markStartupDone();
             return;
         }
-        if (now - lastAttemptAt < 450) return;
+        // The gap grows (0.45 s, 0.9 s, ...): a weak TV needs a second or two to leave the picker after a click.
+        if (now - lastAttemptAt < 450 * Math.max(attempts, 1)) return;
 
         var tiles = findAccountTiles();
         if (!tiles.length) return;
@@ -162,15 +197,7 @@
         var chosen = null;
 
         // 1. Prefer the last chosen account saved in localStorage
-        if (saved) {
-            for (var i = 0; i < tiles.length; i++) {
-                var tl = tiles[i].label.toLowerCase();
-                if (tl === saved || tl.indexOf(saved) !== -1 || saved.indexOf(tl) !== -1) {
-                    chosen = tiles[i];
-                    break;
-                }
-            }
-        }
+        if (saved) chosen = pickSavedTile(tiles, saved);
         // 2. Otherwise pick the pre-focused account tile (YouTube pre-focuses last used)
         if (!chosen) {
             for (var j = 0; j < tiles.length; j++) {
@@ -190,9 +217,9 @@
         attempts++;
         lastAttemptAt = now;
         saveAccount(chosen.label);
-        markStartupDone();
+        markSessionSkipped();
         youtv.report("account: auto-selecting '" + chosen.label + "' on launch (attempt " + attempts + ")");
-        triggerSelect(chosen.el);
+        triggerSelect(chosen.el, attempts);
     }
 
     // Track manual account picks whenever the user intentionally switches accounts later
@@ -215,7 +242,7 @@
         }, true);
     }
 
-    if (typeof setInterval === "function") {
+    if (!startupDone && typeof setInterval === "function") {
         var poll = setInterval(function () {
             if (startupDone) {
                 clearInterval(poll);

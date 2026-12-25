@@ -108,7 +108,11 @@
             var c = modeCache[key];
             if (!c || c.raw !== raw) {
                 var mode = null;
-                try { mode = JSON.parse(raw); } catch (eParse) {}   // a damaged value is remembered too, not parsed every tick
+                try {
+                    mode = JSON.parse(raw);
+                    // the storage of the app wraps strings as {"data": "..."}, the settings hub writes them bare
+                    if (mode && typeof mode === "object" && typeof mode.data === "string") mode = mode.data;
+                } catch (eParse) {}   // a damaged value is remembered too, not parsed every tick
                 c = modeCache[key] = { raw: raw, mode: mode };
             }
             return c.mode;
@@ -310,6 +314,11 @@
     // Feedback notice: identical sleek dark pill design
     var notice = null;
     var noticeTimer = null;
+    function textDirection() {
+        var i18n = window.farotvI18n;
+        return i18n && typeof i18n.direction === "function" ? i18n.direction() : "ltr";
+    }
+
     function showNotice(label) {
         if (!document.body) return;
         if (!notice) {
@@ -317,7 +326,7 @@
             notice.className = "birdy-skip-notice farotv-skip-notice";
         }
         var inPlayer = mountOverlay(notice);
-        notice.dir = window.farotvI18n.direction();
+        notice.dir = textDirection();
         notice.textContent = "";
 
         var prefixSpan = document.createElement("span");
@@ -382,7 +391,7 @@
 
     // Jumps to the end of a segment chosen from the prompt (OK on the remote, or a click).
     function skipPromptTarget(target, logIt) {
-        var video = document.querySelector("video");
+        var video = findVideo();
         if (video && isFinite(video.duration)) {
             target.skipped = true;
             video.currentTime = Math.min(target.end, video.duration - 0.1);
@@ -457,7 +466,7 @@
             s.promptShownAt = Date.now();
             s.promptTimedOut = false;
         }
-        prompt.dir = window.farotvI18n.direction();
+        prompt.dir = textDirection();
 
         updatePromptView();
         prompt.className = "birdy-skip-prompt farotv-skip-prompt show" + (inPlayer ? " birdy-in-player" : "");
@@ -1006,7 +1015,11 @@
         updateSeekbarMarkers(sbOn, barOn);
         if (isPromptShowing()) syncPromptPosition();
 
-        if (!segments.length || !sbOn) return;
+        if (!segments.length || !sbOn) {
+            // switched off (or the list emptied) while a prompt is up: the prompt and its OK handler must go too
+            if (isPromptShowing()) hidePrompt();
+            return;
+        }
         var video = findVideo();
         if (!video || video.paused || !isFinite(video.duration)) {
             if (isPromptShowing()) hidePrompt();
@@ -1030,7 +1043,9 @@
 
         for (var i = 0; i < segments.length; i++) {
             var s = segments[i];
-            var inRange = t >= s.start && t < s.end - 0.5;
+            // the last 0.5 s of a segment are left alone (the jump lands there), a shorter segment keeps a quarter of itself
+            var tail = s.end - s.start < 2 ? (s.end - s.start) * 0.25 : 0.5;
+            var inRange = t >= s.start && t < s.end - tail;
             if (!inRange && !s.skipped && !s.promptTimedOut) continue;
             var mode = modeOf(s.category);
             if (mode === "prompt" && (s.skipped || s.promptTimedOut) && (t < s.start - 0.5 || t >= s.end)) {

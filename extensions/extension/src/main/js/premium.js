@@ -21,10 +21,36 @@
     var MARKERS = new RegExp(PREFIXES.concat(["Upsell", "backgroundPromo"]).join("|"));
     var PREMIUM_HINT = /premium|upsell|ypc|primetime/i;
 
+    // Opaque tokens (base64 tracking and endpoint parameters) hold "ypc" or "premium" by chance now and then,
+    // and the old test (a regular expression over the whole serialized renderer) removed an empty-state message
+    // for it. Their values are not read; their keys still are (ypcGetOffersEndpoint, ...).
+    var OPAQUE_FIELDS = Object.create(null);
+    ["trackingParams", "clickTrackingParams", "loggingDirectives", "params", "token", "continuation",
+        "serializedShareEntity", "serializedContextData"].forEach(function (name) { OPAQUE_FIELDS[name] = true; });
+
+    // True when a key or a string value anywhere inside the node mentions Premium (no serialized copy is made).
+    function hasPremiumHint(node, depth) {
+        if (typeof node === "string") return PREMIUM_HINT.test(node);
+        if (!node || typeof node !== "object" || depth > 30) return false;
+        if (isArray(node)) {
+            for (var i = 0; i < node.length; i++) {
+                if (hasPremiumHint(node[i], depth + 1)) return true;
+            }
+            return false;
+        }
+        for (var key in node) {
+            if (!hasOwn.call(node, key)) continue;
+            if (PREMIUM_HINT.test(key)) return true;
+            if (OPAQUE_FIELDS[key] === true) continue;
+            if (hasPremiumHint(node[key], depth + 1)) return true;
+        }
+        return false;
+    }
+
     function isPremiumBackgroundPromo(object) {
         var renderer = object && object.backgroundPromoRenderer;
         if (!renderer || typeof renderer !== "object") return false;
-        try { return PREMIUM_HINT.test(JSON.stringify(renderer)); } catch (e) { return false; }
+        try { return hasPremiumHint(renderer, 0); } catch (e) { return false; }
     }
 
     // Most response fields cannot be renderers. Cache repeated renderer names only,

@@ -51,9 +51,10 @@
 
     // Every rule above contains one of these. One regular expression scans the raw response text once, several
     // times faster than one indexOf per marker (youtv.mentions accepts it in place of a list of strings).
-    // The alternatives after the Arabic one cover the Join labels above; they end at the closing quote, so a
-    // longer text that merely contains "Join" does not make a response worth walking.
-    var MARKERS = /MEMBERS_ONLY|ponsor(?:ship|Button)|embers|embres|iembros|embros|itglied|понсор|أعضاء|Join"|Become (?:a )?(?:member|sponsor)"|Стать участником"|Присоединиться"|Стати учасником"|Приєднатися"|Unir(?:te|se)"|Devenir membre"|Rejoindre"|Beitreten"|Junte-se"|انضم(?:ام)?"/;
+    // The alternatives after the Arabic one cover the Join labels above (the first letter in either case: the
+    // labels are compared lower-cased); they end at the closing quote, so a longer text that merely contains
+    // "Join" does not make a response worth walking.
+    var MARKERS = /MEMBERS_ONLY|ponsor(?:ship|Button)|embers|embres|iembros|embros|itglied|понсор|أعضاء|[Jj]oin"|JOIN"|[Bb]ecome (?:a )?(?:[Mm]ember|[Ss]ponsor)"|[Сс]тать участником"|[Пп]рисоединиться"|[Сс]тати учасником"|[Пп]риєднатися"|[Uu]nir(?:te|se)"|[Hh]acerse miembro"|[Dd]evenir membre"|[Rr]ejoindre"|[Bb]eitreten"|[Ss]eja (?:um )?membro"|[Jj]unte-se"|انضم(?:ام)?"/;
 
     // What an item of a list is, by its first known field.
     var KIND_BUTTON = 1, KIND_TAB = 2, KIND_SHELF = 3, KIND_CARD = 4, KIND_POPUP = 5;
@@ -182,7 +183,9 @@
             case KIND_TAB:      // The Membership tab of a channel.
                 return hasString(value.title, TAB_STRINGS, 0) || hasMemberKey(value.endpoint, 0);
             case KIND_SHELF:    // A shelf of Members-only videos.
-                return hasString(value.header || value.headerRenderer || value.title, MEMBERS_STRINGS, 0);
+                // Each field on its own: a shelf with an empty or service header can still carry the title.
+                return hasString(value.header, MEMBERS_STRINGS, 0) || hasString(value.headerRenderer, MEMBERS_STRINGS, 0) ||
+                    hasString(value.title, MEMBERS_STRINGS, 0);
             default:            // A single Members-only video or Short.
                 return hasString(value, MEMBERS_STRINGS, 0);
         }

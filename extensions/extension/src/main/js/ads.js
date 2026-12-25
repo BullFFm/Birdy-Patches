@@ -153,7 +153,12 @@
     // clear the QR-ad stylesheet that the first copy keeps in sync.
     if (typeof document !== "undefined" && typeof setInterval === "function" && !window.__birdyAdsFallback) {
         window.__birdyAdsFallback = true;
-        var SPONSORED_RE = /^(Sponsored|Ad|Anuncio|Patrocinado|إعلان|ممول|مُموَّل)$/i;
+        var SPONSORED_RE = /^(Sponsored|Ad|Anuncio|Patrocinado|Sponsoris[eé]|Publicit[eé]|Реклама|Спонсировано|إعلان|ممول|مُموَّل)$/i;
+        // Zero-width and direction marks (RTL labels carry them) are not removed by trim() and break the anchors.
+        var INVISIBLE_RE = /[\u200B-\u200F\u2060\uFEFF]/g;
+        // "scan" caption of a QR card; \b does not work for Cyrillic, so the Russian words are stems.
+        var QR_URL_RE = /qr[_-]?code|qrcode|chart\.googleapis|shopping|pause[_-]?ad|companion[_-]?ad/i;
+        var QR_TEXT_RE = /\u2197|\bscan\b|\bqr\b|сканир|наведит/i;
         var lastSkipAt = 0;
 
         function hasShortsAdBadge(root) {
@@ -165,7 +170,7 @@
             for (var i = 0; i < nodes.length && i < 120; i++) {
                 var n = nodes[i];
                 if (n.childElementCount === 0) {
-                    var t = (n.textContent || "").trim();
+                    var t = (n.textContent || "").replace(INVISIBLE_RE, "").trim();
                     if (t && t.length <= 20 && SPONSORED_RE.test(t)) return true;
                 }
             }
@@ -223,6 +228,36 @@
             return false;
         }
 
+        // rgb(255, 255, 255) or an (almost) opaque rgba of it. A translucent white (rgba(255, 255, 255, 0.1), a
+        // focus or panel tint, common on TV screens) is not a QR box: the old substring test took it for one.
+        var WHITE_RE = /^rgba?\(\s*255[,\s]+255[,\s]+255(?:[,\s/]+([\d.]+)(%?))?\s*\)$/i;
+        function isOpaqueWhite(color) {
+            var m = WHITE_RE.exec(String(color || "").trim());
+            if (!m) return false;
+            if (m[1] === undefined) return true;
+            var a = parseFloat(m[1]);
+            if (m[2]) a /= 100;
+            return a >= 0.9;
+        }
+
+        // Shared by both scans (r is the element's rect, already size-checked): an element named like a QR /
+        // shopping / pause / companion ad, or, failing that, a square on a white box or with a scan caption.
+        function looksLikeQrCard(el, r) {
+            var tag = el.tagName ? String(el.tagName).toLowerCase() : "";
+            var cls = typeof el.className === "string" ? el.className : "";
+            var idom = el.getAttribute ? (el.getAttribute("idomkey") || "") : "";
+            var src = (el.getAttribute ? (el.getAttribute("src") || "") : "") + " " +
+                (el.style && el.style.backgroundImage ? el.style.backgroundImage : "");
+            if (tag.indexOf("qr") !== -1 || QR_URL_RE.test(cls + " " + idom + " " + src)) return true;
+            if (!(Math.abs(r.width - r.height) <= 28 && r.width >= 90 && r.width <= 380)) return false;
+            var hasStyles = !!window.getComputedStyle;
+            var cs = hasStyles ? window.getComputedStyle(el) : null;
+            if (cs && isOpaqueWhite(cs.backgroundColor)) return true;
+            if (el.parentElement && hasStyles && isOpaqueWhite(window.getComputedStyle(el.parentElement).backgroundColor)) return true;
+            var parentTxt = el.parentElement ? String(el.parentElement.textContent || "").trim() : "";
+            return parentTxt.length <= 80 && QR_TEXT_RE.test(parentTxt);
+        }
+
         function hideShortsLeftQrCards() {
             try {
                 // Only called once the caller has established that a Short is playing.
@@ -249,42 +284,21 @@
                     if (!r || r.width < 80 || r.height < 80 || r.right > maxLeftRight || r.left < -10) continue;
                     if (r.width > maxCardW || r.height > maxCardH) continue;
                     if (el.closest && el.closest(QR_SKIP_SHORTS)) continue;
-                    
-                    var tag = el.tagName ? String(el.tagName).toLowerCase() : "";
-                    var cls = typeof el.className === "string" ? el.className : "";
-                    var idom = el.getAttribute ? (el.getAttribute("idomkey") || "") : "";
-                    var src = (el.getAttribute ? (el.getAttribute("src") || "") : "") + " " +
-                        (el.style && el.style.backgroundImage ? el.style.backgroundImage : "");
-                    var explicitQr = tag.indexOf("qr") !== -1 || QR_URL_RE.test(cls + " " + idom + " " + src);
-
-                    // Anything else must look like a QR card: a square, on a white box or with a scan caption.
-                    if (!explicitQr) {
-                        var isSquare = Math.abs(r.width - r.height) <= 28 && r.width >= 90 && r.width <= 380;
-                        if (!isSquare) continue;
-                        var cs = window.getComputedStyle ? window.getComputedStyle(el) : null;
-                        var bg = cs ? String(cs.backgroundColor || "") : "";
-                        var parentBg = "";
-                        if (el.parentElement && window.getComputedStyle) {
-                            parentBg = String(window.getComputedStyle(el.parentElement).backgroundColor || "");
-                        }
-                        var isWhiteBox = bg.indexOf("255, 255, 255") !== -1 || parentBg.indexOf("255, 255, 255") !== -1;
-                        var parentTxt = el.parentElement ? String(el.parentElement.textContent || "").trim() : "";
-                        if (!isWhiteBox && !(parentTxt.length <= 80 && QR_TEXT_RE.test(parentTxt))) continue;
-                    }
+                    if (!looksLikeQrCard(el, r)) continue;
 
                     hideQrCard(el, maxCardW, maxCardH, maxLeftRight + 30, 6);
                 }
             } catch (e) {}
         }
 
-        var QR_URL_RE = /qr[_-]?code|qrcode|chart\.googleapis|shopping|pause[_-]?ad|companion[_-]?ad/i;
-        var QR_TEXT_RE = /\u2197|\bscan\b|\bqr\b/i;
+        // The TV app keeps its pages under #/watch; the poll below and the scan use this one test.
+        function isWatchPage() {
+            return /watch/i.test(String(location.hash || ""));
+        }
 
         function hideWatchQrCards() {
             try {
-                var isWatch = /watch/i.test(String(location.hash || "") + " " + String(location.pathname || "")) ||
-                    !!document.querySelector("ytlr-watch-default");
-                if (!isWatch) return;
+                if (!isWatchPage()) return;
                 var vw = window.innerWidth || 1920;
                 var vh = window.innerHeight || 1080;
                 var maxCardW = vw * 0.42;
@@ -299,28 +313,7 @@
                     var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
                     if (!r || r.width < 80 || r.height < 80 || r.width > maxCardW || r.height > maxCardH) continue;
                     if (el.closest && el.closest(QR_SKIP_WATCH)) continue;
-
-                    var tag = el.tagName ? String(el.tagName).toLowerCase() : "";
-                    var cls = typeof el.className === "string" ? el.className : "";
-                    var idom = el.getAttribute ? (el.getAttribute("idomkey") || "") : "";
-                    var src = (el.getAttribute ? (el.getAttribute("src") || "") : "") + " " +
-                        (el.style && el.style.backgroundImage ? el.style.backgroundImage : "");
-                    var explicitQr = tag.indexOf("qr") !== -1 || QR_URL_RE.test(cls + " " + idom + " " + src);
-
-                    if (!explicitQr) {
-                        // Match square white QR boxes or cards with a QR/Scan/↗ label
-                        var isSquare = Math.abs(r.width - r.height) <= 28 && r.width >= 90 && r.width <= 380;
-                        if (!isSquare) continue;
-                        var cs = window.getComputedStyle ? window.getComputedStyle(el) : null;
-                        var bg = cs ? String(cs.backgroundColor || "") : "";
-                        var parentBg = "";
-                        if (el.parentElement && window.getComputedStyle) {
-                            parentBg = String(window.getComputedStyle(el.parentElement).backgroundColor || "");
-                        }
-                        var isWhiteBox = bg.indexOf("255, 255, 255") !== -1 || parentBg.indexOf("255, 255, 255") !== -1;
-                        var parentTxt = el.parentElement ? String(el.parentElement.textContent || "").trim() : "";
-                        if (!isWhiteBox && !(parentTxt.length <= 80 && QR_TEXT_RE.test(parentTxt))) continue;
-                    }
+                    if (!looksLikeQrCard(el, r)) continue;
 
                     hideQrCard(el, maxCardW, maxCardH, Infinity, 6);
                 }
@@ -343,6 +336,19 @@
             return typeof window.birdyIsShortsPlayerActive === "function" && !!window.birdyIsShortsPlayerActive();
         }
 
+        // The video that is on screen: the largest visible one. A hidden player of the previous clip can stay in
+        // the DOM ahead of it, and seeking that one skips nothing.
+        function activeVideo() {
+            var vids = document.getElementsByTagName ? document.getElementsByTagName("video") : document.querySelectorAll("video");
+            var best = null, bestArea = 0;
+            for (var vi = 0; vi < vids.length; vi++) {
+                var vr = vids[vi].getBoundingClientRect ? vids[vi].getBoundingClientRect() : null;
+                var area = vr ? vr.width * vr.height : 0;
+                if (area > bestArea) { best = vids[vi]; bestArea = area; }
+            }
+            return best || vids[0] || null;
+        }
+
         setInterval(function () {
             if (document.hidden) return;
             var adsOn = !!(adsFeature && adsFeature.enabled());
@@ -354,7 +360,7 @@
                 if (isShortNow) {
                     lastQrScanAt = tickAt;
                     hideShortsLeftQrCards();
-                } else if (/watch/i.test(String(location.hash || ""))) {
+                } else if (isWatchPage()) {
                     lastQrScanAt = tickAt;
                     hideWatchQrCards();
                 }
@@ -372,7 +378,7 @@
             lastSkipAt = Date.now();
             youtv.report("ads: skipping active Shorts ad");
             fireDownKey();
-            var video = document.querySelector("video");
+            var video = activeVideo();
             if (video && isFinite(video.duration) && video.duration > 0) {
                 try { video.currentTime = video.duration; } catch (e2) {}
             }

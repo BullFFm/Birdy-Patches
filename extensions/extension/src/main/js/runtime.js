@@ -13,6 +13,8 @@
 //     settings: [{ key: "x", title: "...", summary: "...", default: false }],  // optional extra switches
 //     onResponse: function (response, settings, text) { ... }  // every parsed InnerTube response, only while
 // });                                                    // enabled; settings.get("x") reads an extra
+// A feature that has a treeFilter (see response-tree.js) is served by the shared tree pass and gets no onResponse:
+// the two are alternatives.
 (function () {
     if (location.hostname !== "www.youtube.com" || window.youtv) return;
 
@@ -185,7 +187,8 @@
     // - "Compras y membresias" (itemId MANAGE_PURCHASES_AND_MEMBERSHIPS*) is removed;
     // - the "Obtener YouTube Premium" card (itemId PREMIUM_LANDING_PAGE*) is removed.
     // "Acerca de": "Ayuda" (ABOUT_HELP) and "Enviar comentarios" (the action item whose command
-    // is a feedback one) are removed, and two items about the bundle and its author go first.
+    // is a feedback one) are removed. Nothing is added to this category: items of the bundle (FAROTV_*, BIRDY_*) that
+    // an earlier build put there are taken out again.
     var GSTATIC_PICTURE = "https://www.gstatic.com/ytlr/img/autoplay.png?birdy=";
 
     function adjustAbout(category) {
@@ -288,8 +291,6 @@
             feature: id,
             key: settingKey(id),
             title: definition.name || id,
-            titleKey: definition.nameKey,
-            summaryKey: definition.summaryKey,
             summary: definition.summary,
             defaultValue: definition.defaultEnabled !== false,
             restart: !!definition.restart
@@ -302,8 +303,6 @@
                 extra: extra.key,
                 key: settingKey(id, extra.key),
                 title: extra.title || extra.key,
-                titleKey: extra.titleKey,
-                summaryKey: extra.summaryKey,
                 summary: extra.summary,
                 defaultValue: !!extra.default,
                 restart: !!extra.restart
@@ -388,7 +387,8 @@
                 }
             } catch (e) { report(feature.id + ": prepare failed: " + e); }
         }
-        var visited = active.length ? youtv.applyTreeFilters(response, active) : 0;
+        // response-tree.js defines applyTreeFilters; without it (failed to load) the filters are skipped quietly
+        var visited = active.length && typeof youtv.applyTreeFilters === "function" ? youtv.applyTreeFilters(response, active) : 0;
         for (var k = 0; k < active.length; k++) {
             if (active[k].removed && active[k].rule.report) active[k].rule.report(active[k].removed);
         }
@@ -491,7 +491,10 @@
         // a long text is several times faster than one indexOf per marker when there are many.
         mentions: function (text, markers) {
             if (!text) return true;
-            if (typeof markers.test === "function") return markers.test(text);
+            if (typeof markers.test === "function") {
+                markers.lastIndex = 0;      // a g or y flag would carry the position of the previous text over
+                return markers.test(text);
+            }
             for (var i = 0; i < markers.length; i++) {
                 if (text.indexOf(markers[i]) !== -1) return true;
             }
