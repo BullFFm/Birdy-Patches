@@ -50,6 +50,9 @@
 > **MicroG-RE is optional.** By default, **Change package name** lets BirdyTV run side-by-side with stock YouTube TV and sign in via QR code / `yt.be/activate` without MicroG. If you prefer GmsCore integration, enable the optional **GmsCore support** patch and install [MicroG-RE](https://github.com/MorpheApp/MicroG-RE/releases).
 
 > [!NOTE]
+> **MicroG 8 (new package name).** Morphe MicroG 8.0 is installed as `app.morphe.android.gms` (MicroG-RE 7.x was `app.revanced.android.gms`); the two can be installed side by side. **GmsCore support** has the option **GmsCore vendor group ID**: `app.morphe` (default, MicroG 8 or newer) or `app.revanced` (MicroG-RE 7.x). The install prompt in the app downloads the release that fits the option. An app patched before this change keeps asking for MicroG-RE 7.x; re-patch it to use MicroG 8.
+
+> [!NOTE]
 > This repository does **not** distribute YouTube APKs, neither original nor modified.  
 > Tested on **YouTube TV 8.03.302**, **8.02.300 (armeabi-v7a)**, and **7.32.300**.
 
@@ -204,7 +207,7 @@ Customize the app name, launcher icon, and Android TV banner directly inside **M
 ## 🩹 Patches
 
 <!-- PATCHES_START EXPANDED -->
-> **[v2.11.1](https://github.com/BullFFm/Birdy-Patches/releases/tag/v2.11.1)**&nbsp;&nbsp;•&nbsp;&nbsp;`main`&nbsp;&nbsp;•&nbsp;&nbsp;8 patches total
+> **[v2.10.0](https://github.com/BIRDY141/Birdy-Patches/releases/tag/v2.10.0)**&nbsp;&nbsp;•&nbsp;&nbsp;`main`&nbsp;&nbsp;•&nbsp;&nbsp;8 patches total
 <details open>
 <summary>📦 YouTube for Android TV&nbsp;&nbsp;•&nbsp;&nbsp;7 patches</summary>
 <br>
