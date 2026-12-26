@@ -46,7 +46,8 @@ import javax.net.ssl.SSLSocketFactory;
 @SuppressWarnings("unused")
 public final class GmsCoreSupportPatch {
     private static final String TAG = "TvPatches";
-    private static final String RELEASES_API = "https://api.github.com/repos/MorpheApp/MicroG-RE/releases/latest";
+    // The list, not ".../latest": "latest" is the newest line (MicroG 8), but an app patched for MicroG-RE 7.x needs 7.x.
+    private static final String RELEASES_API = "https://api.github.com/repos/MorpheApp/MicroG-RE/releases?per_page=30";
     private static final String INSTALL_ACTION = "app.tvpatches.MICROG_INSTALL_RESULT";
 
     private static boolean dialogShown;
@@ -58,9 +59,9 @@ public final class GmsCoreSupportPatch {
         return null;
     }
 
-    /** Replaced by the patch with the GmsCore vendor id ("app.revanced"). */
+    /** Replaced by the patch with the GmsCore vendor id ("app.morphe" for MicroG 8, "app.revanced" for 7.x). */
     private static String getGmsCoreVendorGroupId() {
-        return "app.revanced";
+        return "app.morphe";
     }
 
     private static String getGmsCorePackageName() {
@@ -248,8 +249,18 @@ public final class GmsCoreSupportPatch {
 
     /** Returns {fileName, downloadUrl} of the APK that fits this device. */
     private static String[] findAsset() throws Exception {
-        JSONObject release = new JSONObject(readText(RELEASES_API));
-        JSONArray assets = release.getJSONArray("assets");
+        JSONArray releases = new JSONArray(readText(RELEASES_API));
+        String[] tags = new String[releases.length()];
+        boolean[] usable = new boolean[releases.length()];
+        for (int i = 0; i < tags.length; i++) {
+            JSONObject r = releases.getJSONObject(i);
+            tags[i] = r.optString("tag_name", "");
+            usable[i] = !r.optBoolean("draft", false) && !r.optBoolean("prerelease", false);
+        }
+        int chosen = MicroGRelease.pick(getGmsCoreVendorGroupId(), tags, usable);
+        if (chosen < 0) throw new IllegalStateException(I18n.text("microg.noApk", "abi", Build.SUPPORTED_ABIS[0]));
+        Log.i(TAG, "MicroG release " + tags[chosen] + " for " + getGmsCorePackageName());
+        JSONArray assets = releases.getJSONObject(chosen).getJSONArray("assets");
         // Preferred: the split APK for the device's ABI, with launcher icon. Fallback: universal.
         for (String abi : Build.SUPPORTED_ABIS) {
             for (int i = 0; i < assets.length(); i++) {
