@@ -267,7 +267,8 @@
                     var at = formats[i] && formats[i].audioTrack;
                     if (!at || !at.id) continue;
                     var dn = String(at.displayName || "").toLowerCase();
-                    if (dn.indexOf("original") !== -1) {
+                    // "original" in the display name (English screens) or the ".4" the id of an original track ends in
+                    if (dn.indexOf("original") !== -1 || /\.4$/.test(String(at.id))) {
                         return String(at.id).split(".")[0];
                     }
                     if (!fallbackId && at.audioIsDefault) {
@@ -286,16 +287,26 @@
         return "";
     }
 
+    // The spoken language of the videos opened lately, vid -> language code (read when the captions follow the
+    // video's language). The oldest are forgotten, so a long session does not collect every video it ever played.
+    var VIDEO_LANG_LIMIT = 200;
+    var videoLangOrder = [];
+    function rememberVideoLang(vid, lang) {
+        var map = window._birdyVideoLangByVid = window._birdyVideoLangByVid || {};
+        if (!Object.prototype.hasOwnProperty.call(map, vid)) {
+            videoLangOrder.push(vid);
+            if (videoLangOrder.length > VIDEO_LANG_LIMIT) delete map[videoLangOrder.shift()];
+        }
+        map[vid] = lang;
+    }
+
     function applyCaptionsToResponse(response, captionLang, moreAutoTranslate) {
         var cap = response && response.captions && response.captions.playerCaptionsTracklistRenderer;
         if (!cap || !Array.isArray(cap.captionTracks) || !cap.captionTracks.length) return;
 
         var vid = response && response.videoDetails && response.videoDetails.videoId;
         var videoLang = detectVideoLanguage(response, cap);
-        if (vid && videoLang) {
-            window._birdyVideoLangByVid = window._birdyVideoLangByVid || {};
-            window._birdyVideoLangByVid[vid] = videoLang;
-        }
+        if (vid && videoLang) rememberVideoLang(vid, videoLang);
 
         if (moreAutoTranslate || (captionLang && captionLang !== "auto" && captionLang !== "video")) {
             for (var i = 0; i < cap.captionTracks.length; i++) {
@@ -891,6 +902,9 @@
     }
 
     function enforceCaptions(player, isShort, vid, forceNow) {
+        // A hand-made caption choice belongs to the video it was made on: on another video (and on this one when
+        // it is opened again) the setting applies.
+        if (vid && manualCaptionVid && manualCaptionVid !== vid) manualCaptionVid = null;
         var forceCaptionsOn = getBoolSetting(isShort ? SHORTS_CAPTIONS_ON_KEY : VIDEO_CAPTIONS_ON_KEY, false);
         var rawLang = getStringSetting(isShort ? SHORTS_CAPTION_KEY : VIDEO_CAPTION_KEY, "auto");
 
@@ -1678,10 +1692,12 @@
         var items = document.querySelectorAll("ytlr-button, ytlr-button-renderer, ytlr-menu-item-renderer, [role='menuitem'], [role='button']");
         for (var i = 0; i < items.length; i++) {
             var it = items[i];
-            if (!it || (it.closest && it.closest("#birdy-custom-speed-drawer, .birdy-speed-drawer, #birdytv-settings-hub, #birdy-dim-drawer, ytlr-transport-controls"))) continue;
+            if (!it) continue;
             var text = (it.textContent || "").trim();
             if (!text || text.length > 60) continue;
             if (SPEED_WORD_RE.test(text) && !SPEED_VIDEO_TITLE_RE.test(text)) {
+                // The ancestor test is the costly one: only the rows that are about speed are asked.
+                if (it.closest && it.closest("#birdy-custom-speed-drawer, .birdy-speed-drawer, #birdytv-settings-hub, #birdy-dim-drawer, ytlr-transport-controls")) continue;
                 var subs = it.querySelectorAll("ytlr-formatted-string, yt-formatted-string, span, div, p");
                 for (var s = 0; s < subs.length; s++) {
                     var el = subs[s];
@@ -2024,13 +2040,15 @@
         if (!text) return null;
         var t = text.trim().toLowerCase();
         if (!t) return null;
+        // The exact name first, then the name the text starts with (the longest one: "Malayalam" is not "Malay").
+        var best = null, bestLength = 0;
         for (var i = 0; i < TRANSLATION_LANGUAGES.length; i++) {
             var tl = TRANSLATION_LANGUAGES[i];
-            if (t === tl.name.toLowerCase() || t.indexOf(tl.name.toLowerCase()) === 0) {
-                return tl;
-            }
+            var name = tl.name.toLowerCase();
+            if (t === name) return tl;
+            if (name.length > bestLength && t.indexOf(name) === 0) { best = tl; bestLength = name.length; }
         }
-        return null;
+        return best;
     }
 
     function syncVisibleAutoTranslateLabel(langObj) {

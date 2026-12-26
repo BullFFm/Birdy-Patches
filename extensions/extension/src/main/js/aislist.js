@@ -78,8 +78,8 @@
         return count;
     }
 
+    // The callers (the player step, the settings sync, the start-up timer) have just refreshed the prefs.
     function ensureListsLoaded(retryNow) {
-        refreshPrefs(false);
         if (cachedMode === "off") return;
         if (typeof youtv.request !== "function") return;
         if (retryNow) blockRetryAt = warnRetryAt = 0;
@@ -122,6 +122,13 @@
         return null;
     }
 
+    // "@handle" of a channel URL ("/@handle", "https://www.youtube.com/@handle/videos", "/@handle?x"), lower-cased.
+    var HANDLE_IN_URL_RE = /\/(@[^\/?#]+)/;
+    function handleOf(url) {
+        var m = typeof url === "string" ? HANDLE_IN_URL_RE.exec(url) : null;
+        return m ? m[1].toLowerCase() : "";
+    }
+
     var TILE_KEYS = ["tileRenderer", "gridVideoRenderer", "videoRenderer", "compactVideoRenderer", "lockupViewModel", "reelItemRenderer"];
     function tileOf(item) {
         for (var i = 0; i < TILE_KEYS.length; i++) {
@@ -155,7 +162,8 @@
         if (be && typeof be === "object") {
             if (typeof be.browseId === "string") checkId(be.browseId);
             var cbu = be.canonicalBaseUrl;
-            if (scanWarn && found === 0 && typeof cbu === "string" && cbu.indexOf("/@") === 0 && warnHandles.has(cbu.slice(1).toLowerCase())) found = 1;
+            // "/@handle" as well as "/@handle/videos", "/@handle/" and "/@handle?...": the handle ends at / ? or #.
+            if (scanWarn && found === 0 && typeof cbu === "string" && cbu.indexOf("/@") === 0 && warnHandles.has(handleOf(cbu))) found = 1;
         }
         if (typeof node.channelId === "string") checkId(node.channelId);
         if (typeof node.externalChannelId === "string") checkId(node.externalChannelId);
@@ -264,7 +272,8 @@
             warningTimer = setTimeout(function () {
                 if (warningEl) {
                     warningEl.style.opacity = "0";
-                    setTimeout(hidePlayerWarning, 300);
+                    // Kept in warningTimer: a pill shown in these 300 ms clears it instead of being removed by it.
+                    warningTimer = setTimeout(hidePlayerWarning, 300);
                 }
             }, 8000);
         } catch (e) {}
@@ -272,6 +281,18 @@
 
     function listsHaveEntries() {
         return blockIds.size > 0 || warnIds.size > 0 || warnHandles.size > 0;
+    }
+
+    // The owner named by the player's microformat: its channel id, or (a warnlist channel listed by @handle only)
+    // the handle in the profile URL.
+    function matchPlayerOwner(microformat) {
+        var mf = microformat && microformat.playerMicroformatRenderer;
+        if (!mf || typeof mf !== "object") return null;
+        var status = matchChannelId(mf.externalChannelId);
+        if (status) return status;
+        if (!cachedWarnlist || !warnHandles.size) return null;
+        var handle = handleOf(mf.ownerProfileUrl);
+        return handle && warnHandles.has(handle) ? "warn" : null;
     }
 
     // The player response: watching an AI channel always shows a clear warning.
@@ -283,7 +304,7 @@
         if (!response || typeof response !== "object") return;
         if (response.videoDetails && typeof response.videoDetails === "object") {
             var vd = response.videoDetails;
-            var pStatus = matchChannelId(vd.channelId);
+            var pStatus = matchChannelId(vd.channelId) || matchPlayerOwner(response.microformat);
             if (pStatus) {
                 var pTag = "\u26A0 [AI] ";
                 if (typeof vd.title === "string" && vd.title.indexOf(pTag) !== 0) {
@@ -329,8 +350,10 @@
         defaultEnabled: true,
         beforeTree: beforeTree,
         treeFilter: {
-            // Responses that name no channel (no "UC" id, no "/@" handle) hold nothing to match.
-            markers: /UC|\/@/,
+            // Responses that name no channel hold nothing to match: a channel id is a whole string value ("UC" and
+            // 22 more characters; the lists hold nothing shorter than 20), a handle is a "/@" path. A bare "UC"
+            // is in nearly every response (base64 tracking and continuation tokens).
+            markers: /"UC[0-9A-Za-z_-]{18,}"|\/@/,
             eligible: function (response) {
                 return cachedMode !== "off" && listsHaveEntries() && !!response && typeof response === "object";
             },

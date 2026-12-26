@@ -395,13 +395,7 @@
             ["line", { x1: "9", y1: "8", x2: "15", y2: "8" }],
             ["line", { x1: "17", y1: "16", x2: "23", y2: "16" }]
         ],
-        appearance: [
-            ["circle", { cx: "13.5", cy: "6.5", r: "0.7", fill: "currentColor" }],
-            ["circle", { cx: "17.5", cy: "10.5", r: "0.7", fill: "currentColor" }],
-            ["circle", { cx: "8.5", cy: "7.5", r: "0.7", fill: "currentColor" }],
-            ["circle", { cx: "6.5", cy: "12.5", r: "0.7", fill: "currentColor" }],
-            ["path", { d: "M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z" }]
-        ],
+        appearance: null, // the same shapes as seekbar (set below)
         ryd: [
             ["path", { d: "M17 14V2" }],
             ["path", { d: "M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22h0a3.13 3.13 0 0 1-3-3.88Z" }]
@@ -417,6 +411,7 @@
             ["line", { x1: "12", y1: "8", x2: "12.01", y2: "8" }]
         ]
     };
+    ICONS.appearance = ICONS.seekbar;
 
     function createSvgIcon(shapes) {
         var svg = document.createElementNS(SVG_NS, "svg");
@@ -2274,6 +2269,12 @@
         if (e.stopImmediatePropagation) e.stopImmediatePropagation();
     }
 
+    // BACK: 27 (Escape), 8 (Backspace), 4 (Android Back), 10009 (Tizen Back); the hub has no text fields to type into.
+    function isBackKey(e, code) {
+        return code === 27 || code === 8 || code === 4 || code === 10009 ||
+            e.key === "Escape" || e.key === "GoBack" || e.key === "BrowserBack";
+    }
+
     function onKeyDown(e) {
         if (!isHubOpen()) return;
         var code = e.keyCode || e.which;
@@ -2283,8 +2284,7 @@
 
         if (activeSidebarOrderModal) {
             var so = activeSidebarOrderModal.state;
-            if (code === 27 || code === 4 || code === 10009 ||
-                e.key === "Escape" || e.key === "GoBack" || e.key === "BrowserBack") {
+            if (isBackKey(e, code)) {
                 stopEvent(e);
                 if (so.grabbed) {
                     so.grabbed = false;
@@ -2342,8 +2342,7 @@
 
         if (activeColorPicker) {
             var st = activeColorPicker.state;
-            if (code === 27 || code === 4 || code === 10009 ||
-                e.key === "Escape" || e.key === "GoBack" || e.key === "BrowserBack") {
+            if (isBackKey(e, code)) {
                 stopEvent(e);
                 closeColorPicker(false);
             } else if (code === 38) { // UP
@@ -2400,8 +2399,7 @@
         }
 
         if (activeDropdown) {
-            if (code === 27 || code === 4 || code === 10009 || code === 37 ||
-                e.key === "Escape" || e.key === "GoBack" || e.key === "BrowserBack") {
+            if (isBackKey(e, code) || code === 37) {
                 stopEvent(e);
                 closeDropdown();
             } else if (code === 38) { // UP
@@ -2424,8 +2422,7 @@
             return;
         }
 
-        // BACK: 27 (Escape), 4 (Android Back), 10009 (Tizen Back)
-        if (code === 27 || code === 4 || code === 10009 || e.key === "Escape" || e.key === "GoBack" || e.key === "BrowserBack") {
+        if (isBackKey(e, code)) {
             stopEvent(e);
             if (focusArea === "content") {
                 focusArea = "sidebar";
@@ -2513,8 +2510,11 @@
         return !!(screenEl && screenEl.classList.contains("show"));
     }
 
+    var keyupTimer = 0;
+
     function openHub(initialTab) {
         createScreen();
+        if (keyupTimer) { clearTimeout(keyupTimer); keyupTimer = 0; } // the delayed release of a hub closed just now must not touch this one
         if (initialTab) {
             for (var i = 0; i < TABS.length; i++) {
                 if (TABS[i].key === initialTab) {
@@ -2540,11 +2540,14 @@
 
     function closeHub() {
         closeDropdown();
+        closeColorPicker(false);
         closeSidebarOrderModal();
         if (!screenEl) return;
         screenEl.classList.remove("show");
         window.removeEventListener("keydown", onKeyDown, true);
-        setTimeout(function () {
+        if (keyupTimer) clearTimeout(keyupTimer);
+        keyupTimer = setTimeout(function () {
+            keyupTimer = 0;
             window.removeEventListener("keyup", stopEvent, true);
         }, 250);
         youtv.report("settings-hub: closed");

@@ -21,7 +21,7 @@
             if (saved !== null) {
                 if (saved !== lastSaved) {
                     var parsed = JSON.parse(saved);
-                    lastSavedValue = typeof parsed === "string" ? parsed : (parsed && parsed.data);
+                    lastSavedValue = typeof parsed === "string" ? parsed : (parsed && typeof parsed.data === "string" ? parsed.data : "");
                     lastSaved = saved;
                 }
                 if (lastSavedValue && lastSavedValue !== "auto") return lastSavedValue;
@@ -32,19 +32,24 @@
         try {
             if (window.ytcfg && typeof window.ytcfg.get === "function") {
                 var hl = window.ytcfg.get("HL");
-                var context = window.ytcfg.get("INNERTUBE_CONTEXT");
                 if (hl) return hl;
+                var context = window.ytcfg.get("INNERTUBE_CONTEXT");
                 if (context && context.client && context.client.hl) return context.client.hl;
             }
         } catch (ignored) {}
-        var html = document.documentElement;
-        return (html && html.lang) || navigator.language || "en";
+        var html = typeof document !== "undefined" ? document.documentElement : null;
+        return (html && html.lang) || (typeof navigator !== "undefined" && navigator.language) || "en";
     }
 
     function resolveLanguage(requested) {
         var wanted = String(requested).toLowerCase().replace(/_/g, "-");
-        var language = has.call(catalogs, wanted) ? wanted : wanted.split("-")[0];
-        return has.call(catalogs, language) ? language : "en";
+        // zh-hant-tw -> zh-hant -> zh: the longest tag the catalogs have.
+        for (var tag = wanted; tag; ) {
+            if (has.call(catalogs, tag)) return tag;
+            var cut = tag.lastIndexOf("-");
+            tag = cut > 0 ? tag.slice(0, cut) : "";
+        }
+        return "en";
     }
 
     function locale() {
@@ -61,7 +66,9 @@
         }
         if (lastLanguage !== language) {
             lastLanguage = language;
-            if (listener) listener(language);
+            if (listener) {
+                try { listener(language); } catch (ignored) {} // a failing subscriber must not take the texts down with it
+            }
         }
         return language;
     }
@@ -83,7 +90,8 @@
         onChange: function (callback) { listener = callback; lastLanguage = null; locale(); },
         setLanguage: function (lang) {
             try {
-                localStorage.setItem(LANGUAGE_KEY, JSON.stringify(String(lang)));
+                if (lang === null || lang === undefined) localStorage.removeItem(LANGUAGE_KEY); // back to the language of the screen
+                else localStorage.setItem(LANGUAGE_KEY, JSON.stringify(String(lang)));
             } catch (e) {}
             lastLanguage = null;
             locale();

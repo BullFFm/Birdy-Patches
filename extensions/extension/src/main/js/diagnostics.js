@@ -53,27 +53,35 @@
     }
     observe("resource", resource);
     observe("longtask", function (entry) {
-        longTasks.count++; longTasks.ms += entry.duration;
-        longTasks.maxMs = Math.max(longTasks.maxMs, entry.duration);
+        var duration = Number(entry.duration) || 0; // a missing duration must not turn the totals into NaN
+        longTasks.count++; longTasks.ms += duration;
+        longTasks.maxMs = Math.max(longTasks.maxMs, duration);
     });
     try {
         if (performance.getEntriesByType) performance.getEntriesByType("resource").forEach(resource);
     } catch (ignored) {}
 
     setInterval(function () {
-        var snapshot = { supported: supported, runtime: youtv.performanceSnapshot(), resources: resources, longTasks: longTasks };
+        var text;
         try {
-            var sheets = document.adoptedStyleSheets;
-            snapshot.styles = { adopted: sheets.length };
-        } catch (ignored) {}
-        if (window.__farotvBrandingPerformance) {
-            var branding = window.__farotvBrandingPerformance;
-            snapshot.branding = { passes: branding.passes, slices: branding.slices,
-                rules: branding.rules, ms: branding.ms, maxSliceMs: branding.maxSliceMs };
+            var snapshot = { supported: supported, runtime: typeof youtv.performanceSnapshot === "function" ? youtv.performanceSnapshot() : undefined,
+                resources: resources, longTasks: longTasks };
+            try {
+                var sheets = document.adoptedStyleSheets;
+                snapshot.styles = { adopted: sheets.length };
+            } catch (ignored) {}
+            if (window.__farotvBrandingPerformance) {
+                var branding = window.__farotvBrandingPerformance;
+                snapshot.branding = { passes: branding.passes, slices: branding.slices,
+                    rules: branding.rules, ms: branding.ms, maxSliceMs: branding.maxSliceMs };
+            }
+            text = JSON.stringify(snapshot, function (key, value) {
+                return typeof value === "number" ? Math.round(value * 100) / 100 : value;
+            });
+        } catch (ignored) {
+            return; // what was collected stays for the next report
         }
         resources = {}; longTasks = { count: 0, ms: 0, maxMs: 0 };
-        youtv.report("perf " + JSON.stringify(snapshot, function (key, value) {
-            return typeof value === "number" ? Math.round(value * 100) / 100 : value;
-        }));
+        youtv.report("perf " + text);
     }, 15000);
 })();

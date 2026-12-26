@@ -54,11 +54,13 @@
 
     // ---- accent colour ------------------------------------------------------------------------
     // YouTube TV's red accent is maintained and unified into Birdy Red.
-    var RED = /rgba?\(225, 0, 45(?:, [0-9.]+)?\)|rgb\(255, 0, 51\)|rgb\(255, 0, 0\)|rgb\(255, 39, 145\)|#ff0033\b|#f03\b|#ff0000\b|#f00\b|#ff2791\b/gi;
+    // The browser writes "rgb(255, 0, 51)" for ordinary properties, but a custom property (--x: rgb(255,0,51)) keeps the
+    // spacing of the stylesheet, so the commas may or may not have spaces around them.
+    var RED = /rgba?\(\s*225\s*,\s*0\s*,\s*45\s*(?:,\s*[0-9.]+\s*)?\)|rgb\(\s*255\s*,\s*0\s*,\s*51\s*\)|rgb\(\s*255\s*,\s*0\s*,\s*0\s*\)|rgb\(\s*255\s*,\s*39\s*,\s*145\s*\)|#ff0033\b|#f03\b|#ff0000\b|#f00\b|#ff2791\b/gi;
     // The same colours without the g flag: test() on it keeps no position between calls.
     var HAS_RED = new RegExp(RED.source, "i");
-    var PINK_RE = /39, 145|2791/i;
-    var ALPHA_RE = /225, 0, 45, ([0-9.]+)/;
+    var PINK_RE = /39\s*,\s*145|2791/i;
+    var ALPHA_RE = /225\s*,\s*0\s*,\s*45\s*,\s*([0-9.]+)/;
     function recolorMatch(m) {
         if (PINK_RE.test(m)) return "#FF3741";
         var alpha = ALPHA_RE.exec(m);
@@ -75,7 +77,9 @@
     var pendingRules = [];
     var scanning = false;
     var rescan = false;
-    var lastSheetCount = -1;
+    // How many rules each sheet had when it was last queued (-1: it cannot be read). A new sheet, a sheet put in the
+    // place of another one or a sheet that got more rules is scanned; a sheet that did not change is not walked again.
+    var scannedLength = new WeakMap();
     var metrics = window.__farotvDiagnostics ? { passes: 0, slices: 0, rules: 0, ms: 0, maxSliceMs: 0 } : null;
     if (metrics) window.__farotvBrandingPerformance = metrics;
     var hasPerfNow = !!(window.performance && typeof performance.now === "function");
@@ -121,6 +125,7 @@
         var count = 0;
         while (pendingRules.length && count < SLICE_RULES && (count === 0 || (count & 15) !== 0 || now() - started < SLICE_MS)) {
             var frame = pendingRules[pendingRules.length - 1];
+            var indexBefore = frame.index;
             try {
                 if (frame.index >= frame.rules.length) { pendingRules.pop(); continue; }
                 var rule = frame.rules[frame.index++];
@@ -134,7 +139,11 @@
                     if (GROUP_RE.test(head)) continue;
                     pendingRules.push({ rules: rule.cssRules, index: 0, wrap: head ? frame.wrap.concat([head]) : frame.wrap });
                 }
-            } catch (ignored) { pendingRules.pop(); }
+            } catch (ignored) {
+                // One rule that cannot be read is skipped; the rest of its list is still scanned. When the list itself
+                // cannot be read (the index did not move), it is dropped.
+                if (frame.index === indexBefore) pendingRules.pop();
+            }
         }
         if (pendingRules.length) { recordSlice(started, count); setTimeout(scanSlice, 0); return; }
         if (accentRules.length !== rulesBeforeScan) {
@@ -149,13 +158,22 @@
     }
     function recolor() {
         var sheets = document.styleSheets;
-        if (sheets.length === lastSheetCount) return;
+        var changed = [], lengths = [];
+        for (var i = sheets.length - 1; i >= 0; i--) { // backwards: rules keep their original cascade order
+            var sh = sheets[i];
+            var seen = scannedLength.get(sh);
+            if (seen === -1) continue;
+            var length = -1;
+            try { length = sh.cssRules.length; } catch (ignored) {}
+            if (length === seen) continue;
+            changed.push(sh); lengths.push(length);
+        }
+        if (!changed.length) return;
         if (scanning) { rescan = true; return; }
-        lastSheetCount = sheets.length;
         rulesBeforeScan = accentRules.length;
-        // Push backwards so rules retain their original cascade order.
-        for (var i = sheets.length - 1; i >= 0; i--) {
-            try { pendingRules.push({ rules: sheets[i].cssRules, index: 0, wrap: [] }); } catch (ignored) {}
+        for (var k = 0; k < changed.length; k++) {
+            scannedLength.set(changed[k], lengths[k]);
+            if (lengths[k] >= 0) pendingRules.push({ rules: changed[k].cssRules, index: 0, wrap: [] });
         }
         scanning = true;
         if (metrics) metrics.passes++;

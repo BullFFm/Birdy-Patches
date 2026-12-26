@@ -27,6 +27,15 @@
         return -1;
     }
 
+    // The first key rule that matches, as its index in keyFilters (-1: none). A throwing rule counts as no match,
+    // for the same reason as above: the exception would leave the arrays on the way down half compacted.
+    function matchingKeyRule(key) {
+        for (var f = 0; f < keyRules.length; f++) {
+            try { if (keyRules[f].key(key)) return f; } catch (e) {}
+        }
+        return -1;
+    }
+
     function walk(node, depth) {
         if (!node || typeof node !== "object" || depth > 30) return;
         visited++;
@@ -48,13 +57,10 @@
         }
         for (var key in node) {
             if (!hasOwn.call(node, key)) continue;
-            var removed = false;
-            for (var f = 0; f < keyRules.length; f++) {
-                if (keyRules[f].key(key)) {
-                    delete node[key]; keyFilters[f].removed++; removed = true; break;
-                }
-            }
-            if (!removed && SKIP_BRANCHES[key] !== true) {
+            var hitKey = keyRules.length ? matchingKeyRule(key) : -1;
+            if (hitKey !== -1) {
+                delete node[key]; keyFilters[hitKey].removed++;
+            } else if (SKIP_BRANCHES[key] !== true) {
                 var child = node[key];
                 if (child && typeof child === "object") walk(child, depth + 1);
             }

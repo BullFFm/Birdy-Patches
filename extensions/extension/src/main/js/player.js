@@ -67,16 +67,19 @@
     var lastCssKey = "";
     var currentPlayerCss = "";
     var currentThemeCss = "";
+    // True when the rules are in the page's sheet; false when they could not be put there (the callers try again).
     function flushPlayerSheet() {
         try {
             if (!sheet && typeof CSSStyleSheet === "function" && document && document.adoptedStyleSheets) {
                 sheet = new CSSStyleSheet();
                 document.adoptedStyleSheets = document.adoptedStyleSheets.concat([sheet]);
             }
-            if (!sheet) return;
+            if (!sheet) return false;
             sheet.replaceSync(currentThemeCss ? (currentPlayerCss + " " + currentThemeCss) : currentPlayerCss);
+            return true;
         } catch (e) {
             youtv.report("player: stylesheet failed: " + e);
+            return false;
         }
     }
     function applyPlayerCss(hideRelated, hideEndscreen, hideWatermark) {
@@ -87,8 +90,7 @@
         if (hideEndscreen) parts.push("ytlr-endscreen-renderer, .ytp-ce-element, .html5-endscreen, .ytp-endscreen-content { display: none !important; }");
         if (hideWatermark) parts.push(".branding-img-container, .iv-branding, .annotation-type-custom, ytlr-channel-watermark-renderer { display: none !important; }");
         currentPlayerCss = parts.join(" ");
-        flushPlayerSheet();
-        lastCssKey = key;
+        if (flushPlayerSheet()) lastCssKey = key;
     }
 
     var toastEl = null;
@@ -169,33 +171,44 @@
         try { localStorage.setItem(BOOST_STATE_KEY, JSON.stringify({ data: volumeBoostActive })); } catch (e) {}
         youtv.report("@boost " + (volumeBoostActive ? "1" : "0"));
         var msg = volumeBoostActive
-            ? (youtv.t("player.boost.on") || "Volume Boost: +100%")
-            : (youtv.t("player.boost.off") || "Volume Boost: Off");
+            ? T("player.boost.on", "Volume Boost: +100%")
+            : T("player.boost.off", "Volume Boost: Off");
         showPlayerToast(msg);
         syncPlayerButtonStates();
     }
 
-    function injectBoostButton(controls) {
+    // The list a Birdy button goes into (the engagement row, else the settings row); null when there is none or the
+    // button is already there.
+    function controlTargetList(controls, itemId) {
         var targetList = Array.isArray(controls.engagementActions) ? controls.engagementActions
             : (Array.isArray(controls.settingActions) ? controls.settingActions : null);
-        if (!targetList) return;
+        if (!targetList) return null;
         for (var i = 0; i < targetList.length; i++) {
             var br = targetList[i] && targetList[i].button && targetList[i].button.buttonRenderer;
-            if (br && br.itemId === "BIRDY_BOOST_BUTTON") return;
+            if (br && br.itemId === itemId) return null;
         }
-        targetList.push({
-            type: "TRANSPORT_CONTROLS_BUTTON_TYPE_UNKNOWN",
-            button: {
-                buttonRenderer: {
-                    itemId: "BIRDY_BOOST_BUTTON",
-                    icon: { iconType: "HISTORY" },
-                    text: { runs: [{ text: boostText() }] },
-                    tooltip: "Volume Boost",
-                    accessibility: { label: "Volume Boost" },
-                    accessibilityData: { accessibilityData: { label: "Volume Boost" } }
-                }
-            }
-        });
+        return targetList;
+    }
+    function pushControlButton(targetList, itemId, iconType, text, tooltip, label, endpoint) {
+        var renderer = {
+            itemId: itemId,
+            icon: { iconType: iconType },
+            text: { runs: [{ text: text }] },
+            tooltip: tooltip,
+            accessibility: { label: label },
+            accessibilityData: { accessibilityData: { label: label } }
+        };
+        if (endpoint) {
+            renderer.serviceEndpoint = endpoint;
+            renderer.command = endpoint;
+        }
+        targetList.push({ type: "TRANSPORT_CONTROLS_BUTTON_TYPE_UNKNOWN", button: { buttonRenderer: renderer } });
+    }
+
+    function injectBoostButton(controls) {
+        var targetList = controlTargetList(controls, "BIRDY_BOOST_BUTTON");
+        if (!targetList) return;
+        pushControlButton(targetList, "BIRDY_BOOST_BUTTON", "HISTORY", boostText(), "Volume Boost", "Volume Boost");
     }
 
     // The key or click is ours: nothing below (the app) gets to see it.
@@ -301,38 +314,21 @@
             sleepDeadline = Date.now() + nextMins * 60 * 1000;
             saveSleepState();
             youtv.report("player: sleep timer set for " + nextMins + " min");
-            showPlayerToast((youtv.t("player.sleep_timer.set") || "Sleep Timer: {minutes} min").replace("{minutes}", String(nextMins)));
+            showPlayerToast(T("player.sleep_timer.set", "Sleep Timer: {minutes} min", { minutes: String(nextMins) }));
         } else {
             sleepDeadline = 0;
             saveSleepState();
             youtv.report("player: sleep timer cancelled");
-            showPlayerToast(youtv.t("player.sleep_timer.off_toast") || "Sleep Timer: Off");
+            showPlayerToast(T("player.sleep_timer.off_toast", "Sleep Timer: Off"));
         }
         syncPlayerButtonStates();
     }
 
     function injectSleepButton(controls) {
-        var targetList = Array.isArray(controls.engagementActions) ? controls.engagementActions
-            : (Array.isArray(controls.settingActions) ? controls.settingActions : null);
+        var targetList = controlTargetList(controls, "BIRDY_SLEEP_BUTTON");
         if (!targetList) return;
-        for (var i = 0; i < targetList.length; i++) {
-            var br = targetList[i] && targetList[i].button && targetList[i].button.buttonRenderer;
-            if (br && br.itemId === "BIRDY_SLEEP_BUTTON") return;
-        }
         var labelText = sleepText((sleepPresetMins > 0 && sleepDeadline > Date.now()) ? (sleepPresetMins + "m") : "");
-        targetList.push({
-            type: "TRANSPORT_CONTROLS_BUTTON_TYPE_UNKNOWN",
-            button: {
-                buttonRenderer: {
-                    itemId: "BIRDY_SLEEP_BUTTON",
-                    icon: { iconType: "HISTORY" },
-                    text: { runs: [{ text: labelText }] },
-                    tooltip: "Sleep Timer",
-                    accessibility: { label: "Sleep Timer" },
-                    accessibilityData: { accessibilityData: { label: "Sleep Timer" } }
-                }
-            }
-        });
+        pushControlButton(targetList, "BIRDY_SLEEP_BUTTON", "HISTORY", labelText, "Sleep Timer", "Sleep Timer");
     }
 
     var SLEEP_LABEL_RE = /^Sleep(\s+\d+(m|:\d\d))?$/;
@@ -449,10 +445,10 @@
         saveDimSession();
         applyDimOverlay();
         if (dimActive) {
-            showPlayerToast((youtv.t("player.dim.on_toast") || "Screen Dimming: {percent}%").replace("{percent}", String(sessionDimLevel)));
+            showPlayerToast(T("player.dim.on_toast", "Screen Dimming: {percent}%", { percent: String(sessionDimLevel) }));
             youtv.report("player: screen dim ON (" + sessionDimLevel + "%)");
         } else {
-            showPlayerToast(youtv.t("player.dim.off_toast") || "Screen Dimming: Off");
+            showPlayerToast(T("player.dim.off_toast", "Screen Dimming: Off"));
             youtv.report("player: screen dim OFF");
         }
         syncPlayerButtonStates();
@@ -463,11 +459,11 @@
         if (pct > 0) {
             sessionDimLevel = pct;
             dimActive = true;
-            showPlayerToast((youtv.t("player.dim.on_toast") || "Screen Dimming: {percent}%").replace("{percent}", String(pct)));
+            showPlayerToast(T("player.dim.on_toast", "Screen Dimming: {percent}%", { percent: String(pct) }));
             youtv.report("player: screen dim set to " + pct + "%");
         } else {
             dimActive = false;
-            showPlayerToast(youtv.t("player.dim.off_toast") || "Screen Dimming: Off");
+            showPlayerToast(T("player.dim.off_toast", "Screen Dimming: Off"));
             youtv.report("player: screen dim set to Off");
         }
         saveDimSession();
@@ -554,7 +550,7 @@
         drawer.setAttribute("data-birdy-drawer", "true");
         drawer.setAttribute("role", "dialog");
         drawer.setAttribute("aria-modal", "true");
-        drawer.setAttribute("aria-label", youtv.t("player.dim.menu_title") || "Screen Dimming");
+        drawer.setAttribute("aria-label", T("player.dim.menu_title", "Screen Dimming"));
         drawer.style.cssText =
             "position:fixed !important;top:0 !important;right:0 !important;width:680px !important;" +
             "height:100vh !important;background:#0f0f0f !important;" +
@@ -563,7 +559,7 @@
             "display:flex !important;flex-direction:column !important;outline:none !important;";
 
         var title = document.createElement("div");
-        title.textContent = youtv.t("player.dim.menu_title") || "Screen Dimming";
+        title.textContent = T("player.dim.menu_title", "Screen Dimming");
         title.style.cssText =
             "font-size:38px !important;font-weight:700 !important;color:#ffffff !important;" +
             "margin-bottom:26px !important;padding-left:4px !important;" +
@@ -600,7 +596,7 @@
                     "outline:none !important;box-sizing:border-box !important;flex-shrink:0 !important;" +
                     "transition:background 0.12s,color 0.12s !important;";
                 var lbl = document.createElement("span");
-                lbl.textContent = pct === 0 ? (youtv.t("player.dim.off_label") || "Off") : (pct + "%");
+                lbl.textContent = pct === 0 ? T("player.dim.off_label", "Off") : (pct + "%");
                 row.appendChild(lbl);
                 row.appendChild(createDimCheckSvg(isSelected));
                 if (isSelected) dimDrawerFocusIdx = idx;
@@ -621,26 +617,9 @@
     }
 
     function injectDimToggleButton(controls) {
-        var targetList = Array.isArray(controls.engagementActions) ? controls.engagementActions
-            : (Array.isArray(controls.settingActions) ? controls.settingActions : null);
+        var targetList = controlTargetList(controls, "BIRDY_DIM_BUTTON");
         if (!targetList) return;
-        for (var i = 0; i < targetList.length; i++) {
-            var br = targetList[i] && targetList[i].button && targetList[i].button.buttonRenderer;
-            if (br && br.itemId === "BIRDY_DIM_BUTTON") return;
-        }
-        targetList.push({
-            type: "TRANSPORT_CONTROLS_BUTTON_TYPE_UNKNOWN",
-            button: {
-                buttonRenderer: {
-                    itemId: "BIRDY_DIM_BUTTON",
-                    icon: { iconType: "HISTORY" },
-                    text: { runs: [{ text: dimText() }] },
-                    tooltip: "Screen Dimming Toggle",
-                    accessibility: { label: "Screen Dimming Toggle" },
-                    accessibilityData: { accessibilityData: { label: "Screen Dimming Toggle" } }
-                }
-            }
-        });
+        pushControlButton(targetList, "BIRDY_DIM_BUTTON", "HISTORY", dimText(), "Screen Dimming Toggle", "Screen Dimming Toggle");
     }
 
     var dimSettingsRowFocused = false;
@@ -668,7 +647,7 @@
         }
         var sub = row.querySelector("[data-birdy-dim-sub]");
         if (sub) {
-            sub.textContent = dimActive ? (sessionDimLevel + "%") : (youtv.t("player.dim.off_label") || "Off");
+            sub.textContent = dimActive ? (sessionDimLevel + "%") : T("player.dim.off_label", "Off");
         }
         row.style.background = dimSettingsRowFocused ? "#ffffff" : "rgba(255,255,255,0.1)";
         row.style.color = dimSettingsRowFocused ? "#0f0f0f" : "#f1f1f1";
@@ -682,7 +661,7 @@
             var br = targetList[i] && targetList[i].button && targetList[i].button.buttonRenderer;
             if (br && br.itemId === "BIRDY_DIM_MENU") return;
         }
-        var label = youtv.t("player.dim.menu_title") || "Screen Dimming";
+        var label = T("player.dim.menu_title", "Screen Dimming");
         targetList.push({
             type: "TRANSPORT_CONTROLS_BUTTON_TYPE_STATS_FOR_NERDS",
             button: {
@@ -707,8 +686,8 @@
         var hash = (typeof location !== "undefined" && location.hash) ? location.hash : "";
         if (hash && hash.indexOf("watch") === -1) return;
         ensureCtrlUiSheet();
-        var label = (youtv.t("player.dim.menu_title") || "Screen Dimming").toLowerCase();
-        var valText = (dimActive ? (sessionDimLevel + "%") : (youtv.t("player.dim.off_label") || "Off")) + "  ›";
+        var label = T("player.dim.menu_title", "Screen Dimming").toLowerCase();
+        var valText = (dimActive ? (sessionDimLevel + "%") : T("player.dim.off_label", "Off")) + "  ›";
         var btns = document.querySelectorAll("ytlr-button, ytlr-button-renderer, ytlr-menu-item-renderer, [aria-label='Screen Dimming Menu']");
         for (var i = 0; i < btns.length; i++) {
             var b = btns[i];
@@ -751,7 +730,7 @@
     function isDimMenuElement(el) {
         if (!el) return false;
         if (el.closest && el.closest("#birdytv-settings-hub, #birdy-dim-drawer, #birdy-custom-speed-drawer")) return false;
-        var label = (youtv.t("player.dim.menu_title") || "Screen Dimming").toLowerCase();
+        var label = T("player.dim.menu_title", "Screen Dimming").toLowerCase();
         var cur = el;
         while (cur && cur !== document.documentElement) {
             if (cur.getAttribute && cur.getAttribute("aria-label") === "Screen Dimming Menu") return true;
@@ -769,26 +748,9 @@
     }
 
     function injectQueueButton(controls) {
-        var targetList = Array.isArray(controls.engagementActions) ? controls.engagementActions
-            : (Array.isArray(controls.settingActions) ? controls.settingActions : null);
+        var targetList = controlTargetList(controls, "BIRDY_QUEUE_BUTTON");
         if (!targetList) return;
-        for (var i = 0; i < targetList.length; i++) {
-            var br = targetList[i] && targetList[i].button && targetList[i].button.buttonRenderer;
-            if (br && br.itemId === "BIRDY_QUEUE_BUTTON") return;
-        }
-        targetList.push({
-            type: "TRANSPORT_CONTROLS_BUTTON_TYPE_UNKNOWN",
-            button: {
-                buttonRenderer: {
-                    itemId: "BIRDY_QUEUE_BUTTON",
-                    icon: { iconType: "HISTORY" },
-                    text: { runs: [{ text: queueText(0) }] },
-                    tooltip: "Video Queue",
-                    accessibility: { label: "Video Queue" },
-                    accessibilityData: { accessibilityData: { label: "Video Queue" } }
-                }
-            }
-        });
+        pushControlButton(targetList, "BIRDY_QUEUE_BUTTON", "HISTORY", queueText(0), "Video Queue", "Video Queue");
     }
 
     // ---- Video Chapters (Player Button + Chapters Navigation Drawer) --------------------------
@@ -1054,26 +1016,9 @@
     }
 
     function injectChaptersButton(controls) {
-        var targetList = Array.isArray(controls.engagementActions) ? controls.engagementActions
-            : (Array.isArray(controls.settingActions) ? controls.settingActions : null);
+        var targetList = controlTargetList(controls, "BIRDY_CHAPTERS_BUTTON");
         if (!targetList) return;
-        for (var i = 0; i < targetList.length; i++) {
-            var br = targetList[i] && targetList[i].button && targetList[i].button.buttonRenderer;
-            if (br && br.itemId === "BIRDY_CHAPTERS_BUTTON") return;
-        }
-        targetList.push({
-            type: "TRANSPORT_CONTROLS_BUTTON_TYPE_UNKNOWN",
-            button: {
-                buttonRenderer: {
-                    itemId: "BIRDY_CHAPTERS_BUTTON",
-                    icon: { iconType: "HISTORY" },
-                    text: { runs: [{ text: chaptersText() }] },
-                    tooltip: "Chapters",
-                    accessibility: { label: "Video Chapters" },
-                    accessibilityData: { accessibilityData: { label: "Video Chapters" } }
-                }
-            }
-        });
+        pushControlButton(targetList, "BIRDY_CHAPTERS_BUTTON", "HISTORY", chaptersText(), "Chapters", "Video Chapters");
     }
 
     function getActiveChapterIndex(chapters) {
@@ -1192,7 +1137,7 @@
         if (typeof document === "undefined") return;
         var chapters = getActiveVideoChapters();
         if (!chapters || !chapters.length) {
-            showPlayerToast(youtv.t("player.chapters.none") || "No chapters in this video");
+            showPlayerToast(T("player.chapters.none", "No chapters in this video"));
             return;
         }
         activeChaptersList = chapters;
@@ -1222,7 +1167,7 @@
         drawer.setAttribute("data-birdy-drawer", "true");
         drawer.setAttribute("role", "dialog");
         drawer.setAttribute("aria-modal", "true");
-        drawer.setAttribute("aria-label", youtv.t("player.chapters.title") || "Chapters");
+        drawer.setAttribute("aria-label", T("player.chapters.title", "Chapters"));
         drawer.style.cssText =
             "position:fixed !important;top:0 !important;right:0 !important;width:720px !important;" +
             "height:100vh !important;background:#0f0f0f !important;" +
@@ -1235,7 +1180,7 @@
             "display:flex !important;align-items:baseline !important;justify-content:space-between !important;" +
             "margin-bottom:24px !important;padding:0 4px !important;flex-shrink:0 !important;";
         var title = document.createElement("div");
-        title.textContent = youtv.t("player.chapters.title") || "Chapters";
+        title.textContent = T("player.chapters.title", "Chapters");
         title.style.cssText =
             "font-size:38px !important;font-weight:700 !important;color:#ffffff !important;" +
             "font-family:Roboto,'YouTube Sans',sans-serif !important;";
@@ -1322,7 +1267,7 @@
                 if (isPlaying) {
                     var now = document.createElement("span");
                     now.setAttribute("data-birdy-ch-now", "1");
-                    now.textContent = youtv.t("player.chapters.playing") || "Now playing";
+                    now.textContent = T("player.chapters.playing", "Now playing");
                     now.style.cssText =
                         "font-size:16px !important;font-weight:700 !important;padding:2px 10px !important;" +
                         "border-radius:8px !important;background:rgba(255,255,255,0.22);color:#ffffff;";
@@ -1514,7 +1459,7 @@
             var clone = JSON.parse(JSON.stringify(sampleTab));
             var tr = clone.tabRenderer;
             if (!tr) return null;
-            var label = youtv.t("subs.search.button") || "Search channels";
+            var label = T("subs.search.button", "Search channels");
             tr.birdySubSearch = true;
             tr.selected = false;
             tr.tabIdentifier = "BIRDY_SUB_SEARCH_TAB";
@@ -1700,7 +1645,7 @@
             subSearchQueryEl.textContent = subSearchQuery;
             subSearchQueryEl.style.color = "#ffffff";
         } else {
-            subSearchQueryEl.textContent = youtv.t("subs.search.placeholder") || "Search subscribed channels...";
+            subSearchQueryEl.textContent = T("subs.search.placeholder", "Search subscribed channels...");
             subSearchQueryEl.style.color = "rgba(255,255,255,0.48)";
         }
     }
@@ -1892,8 +1837,8 @@
         if (!subSearchFiltered.length) {
             var empty = document.createElement("div");
             empty.textContent = total === 0
-                ? (youtv.t("subs.search.no_channels") || "Scroll Subscriptions to load your channels")
-                : (youtv.t("subs.search.empty") || "No matching channels found");
+                ? T("subs.search.no_channels", "Scroll Subscriptions to load your channels")
+                : T("subs.search.empty", "No matching channels found");
             empty.style.cssText =
                 "padding:40px 20px !important;text-align:center !important;font-size:22px !important;" +
                 "color:rgba(255,255,255,0.6) !important;font-family:Roboto,'YouTube Sans',sans-serif !important;";
@@ -1995,7 +1940,7 @@
         container.setAttribute("data-birdy-drawer", "true");
         container.setAttribute("role", "dialog");
         container.setAttribute("aria-modal", "false");
-        container.setAttribute("aria-label", youtv.t("subs.search.button") || "Search channels");
+        container.setAttribute("aria-label", T("subs.search.button", "Search channels"));
         container.style.cssText =
             "display:flex !important;gap:24px !important;width:100% !important;" +
             "height:100% !important;box-sizing:border-box !important;outline:none !important;";
@@ -2117,7 +2062,7 @@
         if (!el) return false;
         if (el.closest && el.closest("#birdytv-settings-hub, #birdy-sub-search-drawer")) return false;
         var cur = el;
-        var label = (youtv.t("subs.search.button") || "Search channels").toLowerCase();
+        var label = T("subs.search.button", "Search channels").toLowerCase();
         while (cur && cur !== document.documentElement) {
             if (cur.getAttribute && cur.getAttribute("aria-label") === "Search subscribed channels") return true;
             // The text of a shelf or a page (tens of kilobytes) was lower-cased here on every focus move and key
@@ -2908,39 +2853,20 @@
             syncButtonsSoon();
             syncDimMenuSoon();
             syncSubSearchSoon();
-            kickQuickNavTracking(420);
+            kickQuickNavTracking();
             syncQuickNavSoon();
         }, true);
     }
 
     function injectPipButton(controls) {
-        var targetList = Array.isArray(controls.engagementActions) ? controls.engagementActions
-            : (Array.isArray(controls.settingActions) ? controls.settingActions : null);
+        var targetList = controlTargetList(controls, "BIRDY_PIP_BUTTON");
         if (!targetList) return;
-        for (var i = 0; i < targetList.length; i++) {
-            var br = targetList[i] && targetList[i].button && targetList[i].button.buttonRenderer;
-            if (br && br.itemId === "BIRDY_PIP_BUTTON") return;
-        }
         var pipAction = {
             setClientSettingEndpoint: {
                 settingDatas: [{ clientSettingEnum: { item: "BIRDY_ENTER_PIP_REQUEST" }, boolValue: true }]
             }
         };
-        targetList.push({
-            type: "TRANSPORT_CONTROLS_BUTTON_TYPE_UNKNOWN",
-            button: {
-                buttonRenderer: {
-                    itemId: "BIRDY_PIP_BUTTON",
-                    icon: { iconType: "OPEN_IN_NEW" },
-                    text: { runs: [{ text: "PiP" }] },
-                    tooltip: "Picture-in-Picture",
-                    accessibility: { label: "Picture-in-Picture" },
-                    accessibilityData: { accessibilityData: { label: "Picture-in-Picture" } },
-                    serviceEndpoint: pipAction,
-                    command: pipAction
-                }
-            }
-        });
+        pushControlButton(targetList, "BIRDY_PIP_BUTTON", "OPEN_IN_NEW", "PiP", "Picture-in-Picture", "Picture-in-Picture", pipAction);
     }
 
     // OK on the PiP button produces a keydown AND a click, and the app handles the key too: ask the native
@@ -3622,7 +3548,7 @@
             if (settings.get("show_pip")) injectPipButton(controls);
             if (settings.get("show_boost")) injectBoostButton(controls);
             if (settings.get("show_sleep")) injectSleepButton(controls);
-            if (settings.get("show_dim_menu")) injectDimMenuItem(controls, response);
+            if (settings.get("show_dim_menu")) injectDimMenuItem(controls);
             if (settings.get("show_dim_btn")) injectDimToggleButton(controls);
             if (settings.get("show_queue")) injectQueueButton(controls);
             if (settings.get("show_chapters")) injectChaptersButton(controls);
@@ -3671,7 +3597,7 @@
                 if (video && !video.paused) {
                     try { video.pause(); } catch (e) {}
                 }
-                showPlayerToast(youtv.t("player.sleep_timer.paused") || "Sleep Timer: Playback paused");
+                showPlayerToast(T("player.sleep_timer.paused", "Sleep Timer: Playback paused"));
                 youtv.report("player: sleep timer paused playback");
                 syncPlayerButtonStates();
             }
@@ -3739,15 +3665,18 @@
     var BG_PLAY_KEY = "yt.leanback.default::YOUTV_VIDEO_BACKGROUND_PLAY";
     var SEEK_STEP_KEY = "yt.leanback.default::YOUTV_VIDEO_SEEK_STEP";
 
+    var seekStepRaw = null, seekStepValue = 0;
     function readSeekStepSeconds() {
         try {
             var raw = localStorage.getItem(SEEK_STEP_KEY);
             if (!raw) return 0;
+            if (raw === seekStepRaw) return seekStepValue;
             var p = JSON.parse(raw);
             var val = typeof p === "string" ? p : (p && typeof p.data === "string" ? p.data : "");
-            if (!val || val === "default") return 0;
-            var n = parseInt(val, 10);
-            return (n > 0 && n <= 120) ? n : 0;
+            var n = (!val || val === "default") ? 0 : parseInt(val, 10);
+            seekStepValue = (n > 0 && n <= 120) ? n : 0;
+            seekStepRaw = raw;
+            return seekStepValue;
         } catch (e) { return 0; }
     }
 
@@ -3865,12 +3794,16 @@
         }, true);
     }
     var backgroundPlayReported = null;
+    var bgPlayRaw = null, bgPlayValue = false;
     function readBgPlayEnabled() {
         try {
             var raw = localStorage.getItem(BG_PLAY_KEY);
             if (!raw) return false;
+            if (raw === bgPlayRaw) return bgPlayValue;
             var p = JSON.parse(raw);
-            return p === true || (p && p.data === true);
+            bgPlayValue = p === true || (p && p.data === true);
+            bgPlayRaw = raw;
+            return bgPlayValue;
         } catch (e) { return false; }
     }
     function syncBgPlaySetting() {

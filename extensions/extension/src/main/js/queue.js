@@ -363,8 +363,8 @@
             }
         }
         if (playIdx === -1 || !hasOtherAction || !playVid) return false;
-        var playNextLabel = youtv.t("queue.action.play_next") || "Play next";
-        var addEndLabel = youtv.t("queue.action.add") || "Add to queue";
+        var playNextLabel = tOr("queue.action.play_next", "Play next");
+        var addEndLabel = tOr("queue.action.add", "Add to queue");
         var playNextBtn = makeNativeMenuClone(arr[playIdx], playNextLabel, "BIRDY_QUEUE_PLAY_NEXT");
         var addEndBtn = makeNativeMenuClone(arr[playIdx], addEndLabel, "BIRDY_QUEUE_ADD_END");
         arr.splice(playIdx + 1, 0, playNextBtn, addEndBtn);
@@ -708,7 +708,7 @@
         queue.unshift({ videoId: item.videoId, title: item.title || item.videoId, channel: item.channel || "" });
         if (queue.length > MAX_QUEUE) queue.length = MAX_QUEUE;
         saveQueue(queue);
-        notifyToast(youtv.t("queue.toast.play_next") || "Added to play next");
+        notifyToast(tOr("queue.toast.play_next", "Added to play next"));
         youtv.report("queue: play next " + item.videoId + " (size=" + queue.length + ")");
     }
 
@@ -717,13 +717,13 @@
         queue = queue.filter(function (q) { return q.videoId !== item.videoId; });
         // A full queue used to take the new item and then cut it off again, while the toast said "Added".
         if (queue.length >= MAX_QUEUE) {
-            notifyToast((youtv.t("queue.toast.full")).replace("{count}", String(queue.length)));
+            notifyToast(tOr("queue.toast.full", "Queue is full ({count})", { count: String(queue.length) }));
             youtv.report("queue: full, not added " + item.videoId);
             return;
         }
         queue.push({ videoId: item.videoId, title: item.title || item.videoId, channel: item.channel || "" });
         saveQueue(queue);
-        notifyToast((youtv.t("queue.toast.added") || "Added to queue ({count})").replace("{count}", String(queue.length)));
+        notifyToast(tOr("queue.toast.added", "Added to queue ({count})", { count: String(queue.length) }));
         youtv.report("queue: added " + item.videoId + " (size=" + queue.length + ")");
     }
 
@@ -731,8 +731,13 @@
         if (!queue.length) return false;
         var next = queue.shift();
         saveQueue(queue);
+        if (queueBackdrop) { // the queue drawer is open over the player: show the queue as it is now
+            var focusWas = queueFocusIdx;
+            openQueueDrawer();
+            updateQueueDrawerFocus(focusWas);
+        }
         youtv.report("queue: auto-playing next " + next.videoId + " (remaining=" + queue.length + ")");
-        notifyToast((youtv.t("queue.toast.playing_next") || "Playing next: {title}").replace("{title}", next.title || next.videoId));
+        notifyToast(tOr("queue.toast.playing_next", "Playing next: {title}", { title: next.title || next.videoId }));
         setTimeout(function () {
             playVideoItem(next);
         }, 120);
@@ -833,13 +838,13 @@
             "font-family:Roboto,'YouTube Sans',Arial,sans-serif;";
 
         var title = document.createElement("div");
-        title.textContent = (youtv.t("queue.drawer.title") || "Queue") + (queue.length ? (" (" + queue.length + ")") : "");
+        title.textContent = tOr("queue.drawer.title", "Queue") + (queue.length ? (" (" + queue.length + ")") : "");
         title.style.cssText = "font-size:32px;font-weight:700;color:#ffffff;padding:0 6px;flex-shrink:0;";
         drawer.appendChild(title);
 
         if (queue.length) {
             var hint = document.createElement("div");
-            hint.textContent = youtv.t("queue.drawer.hint") || "OK: Play now  •  Right: Remove";
+            hint.textContent = tOr("queue.drawer.hint", "OK: Play now  •  Right: Remove");
             hint.style.cssText = "font-size:16px;color:rgba(255,255,255,0.5);padding:0 6px 6px;flex-shrink:0;";
             drawer.appendChild(hint);
         }
@@ -851,7 +856,7 @@
         queueRows = [];
         if (!queue.length) {
             var empty = document.createElement("div");
-            empty.textContent = youtv.t("queue.drawer.empty") || "Queue is empty. Hold OK on any video under More videos to add it.";
+            empty.textContent = tOr("queue.drawer.empty", "Queue is empty. Hold OK on any video under More videos to add it.");
             empty.style.cssText = "font-size:20px;color:rgba(255,255,255,0.6);padding:24px 8px;line-height:1.5;";
             list.appendChild(empty);
         } else {
@@ -887,7 +892,7 @@
             }
 
             var clearBtn = document.createElement("div");
-            clearBtn.textContent = youtv.t("queue.drawer.clear") || "Clear queue";
+            clearBtn.textContent = tOr("queue.drawer.clear", "Clear queue");
             clearBtn.style.cssText =
                 "display:flex;align-items:center;justify-content:center;min-height:66px;padding:0 24px;" +
                 "margin-top:8px;border-radius:16px;font-size:21px;font-weight:600;cursor:pointer;flex-shrink:0;" +
@@ -896,7 +901,7 @@
             clearBtn.addEventListener("click", function () {
                 queue = [];
                 saveQueue(queue);
-                notifyToast(youtv.t("queue.toast.cleared") || "Queue cleared");
+                notifyToast(tOr("queue.toast.cleared", "Queue cleared"));
                 closeQueueDrawer();
             });
             list.appendChild(clearBtn);
@@ -2127,8 +2132,8 @@
         if (el.closest && el.closest("#birdytv-settings-hub, #birdy-queue-drawer, #birdy-browse-overlay-drawer, #birdy-queue-action-backdrop, #birdy-dim-drawer, #birdy-custom-speed-drawer")) {
             return null;
         }
-        var playNextLabel = (youtv.t("queue.action.play_next") || "Play next").trim().toLowerCase();
-        var addEndLabel = (youtv.t("queue.action.add") || "Add to queue").trim().toLowerCase();
+        var playNextLabel = tOr("queue.action.play_next", "Play next").trim().toLowerCase();
+        var addEndLabel = tOr("queue.action.add", "Add to queue").trim().toLowerCase();
         var cur = el;
         var steps = 0;
         while (cur && cur !== document.documentElement && steps < 6) {
@@ -2205,7 +2210,8 @@
         while (cur && cur !== document.documentElement && steps < 6) {
             var aria = (cur.getAttribute && cur.getAttribute("aria-label") || "").trim().toLowerCase();
             if (aria === "next" || aria === "next video" || aria === "siguiente" || aria === "siguiente video" ||
-                aria === "التالي" || aria === "الفيديو التالي" || aria === "suivant" || aria === "vidéo suivante") {
+                aria === "التالي" || aria === "الفيديو التالي" || aria === "suivant" || aria === "vidéo suivante" ||
+                aria === "далее" || aria === "следующее" || aria === "следующее видео") {
                 return true;
             }
             var idom = (cur.getAttribute && (cur.getAttribute("idomkey") || cur.getAttribute("data-idomkey")) || "").toLowerCase();
@@ -2455,7 +2461,7 @@
                         if (row._kind === "clear") {
                             queue = [];
                             saveQueue(queue);
-                            notifyToast(youtv.t("queue.toast.cleared") || "Queue cleared");
+                            notifyToast(tOr("queue.toast.cleared", "Queue cleared"));
                             closeQueueDrawer();
                         } else if (row._kind === "video") {
                             var picked = takeFromQueueById(row._vid);

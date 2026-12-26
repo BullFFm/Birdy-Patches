@@ -8,6 +8,7 @@
     var TOPIC_KEYS = ["gaming", "music", "news", "sports", "podcasts", "movies"];
     var HIDE_KEYS = TOPIC_KEYS.map(function (key) { return "hide_" + key; });
     var TOPIC_PREFIX = "FEtopics_";
+    var PREFIX_LEN = TOPIC_PREFIX.length;
 
     var topicSettings = TOPIC_KEYS.map(function (key, i) {
         return {
@@ -57,10 +58,10 @@
         var browse = renderer && renderer.navigationEndpoint && renderer.navigationEndpoint.browseEndpoint;
         var browseId = browse && browse.browseId;
         // "FEtopics_" and at least one character after it (a line terminator does not count).
-        if (typeof browseId !== "string" || browseId.length <= 9 || browseId.indexOf(TOPIC_PREFIX) !== 0) return false;
-        var c = browseId.charCodeAt(9);
+        if (typeof browseId !== "string" || browseId.length <= PREFIX_LEN || browseId.indexOf(TOPIC_PREFIX) !== 0) return false;
+        var c = browseId.charCodeAt(PREFIX_LEN);
         if (c === 10 || c === 13 || c === 0x2028 || c === 0x2029) return false;
-        var suffix = browseId.slice(9).toLowerCase();
+        var suffix = browseId.slice(PREFIX_LEN).toLowerCase();
         for (var i = 0; i < TOPIC_KEYS.length; i++) {
             if (suffix.indexOf(TOPIC_KEYS[i]) === 0) {
                 return feature && feature.settings ? feature.settings.get(HIDE_KEYS[i]) !== false : true;

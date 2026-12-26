@@ -49,6 +49,7 @@
         if (r.style === "TILE_STYLE_YTLR_SHORTS" || r.contentType === "TILE_CONTENT_TYPE_SHORTS") return true;
         var nav = r.navigationEndpoint || r.onSelectCommand;
         if (nav && nav.reelWatchEndpoint) return true;
+        if (r.command && r.command.reelWatchEndpoint) return true;
         var cmd = r.rendererContext && r.rendererContext.commandContext &&
             r.rendererContext.commandContext.onTap && r.rendererContext.commandContext.onTap.innertubeCommand;
         if (cmd && cmd.reelWatchEndpoint) return true;
@@ -79,8 +80,15 @@
         }
     }
 
+    // Asked once per response by the tree pass: the stored value is parsed at most every two seconds (a switch
+    // flipped in the settings hub applies to the next response after that).
+    var everywhereOn = false, everywhereCheckedAt = 0;
     function isHideEverywhereEnabled() {
-        return readSwitch("YOUTV_SHORTS_EVERYWHERE");
+        var now = Date.now();
+        if (everywhereCheckedAt && now - everywhereCheckedAt < 2000) return everywhereOn;
+        everywhereCheckedAt = now;
+        everywhereOn = readSwitch("YOUTV_SHORTS_EVERYWHERE");
+        return everywhereOn;
     }
 
     youtv.feature({
@@ -106,7 +114,9 @@
         // so "true" here only made YouTube's own settings list show ON for a filter that did nothing.
         defaultEnabled: false,
         treeFilter: {
-            markers: /reelWatchEndpoint|SHORTS|reelItemRenderer|reelShelfRenderer|shortsLockupViewModel/,
+            // "SHORTS" as a whole value (TILE_STYLE_YTLR_SHORTS, TILE_CONTENT_TYPE_SHORTS, ..._TYPE_SHORTS, style
+            // "SHORTS"): every check of isShortItemAnywhere that reads a value ends with the closing quote.
+            markers: /reelWatchEndpoint|SHORTS"|reelItemRenderer|reelShelfRenderer|shortsLockupViewModel/,
             eligible: function (response) {
                 return !!response && typeof response === "object" && isHideEverywhereEnabled();
             },
