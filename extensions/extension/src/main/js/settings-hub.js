@@ -18,8 +18,12 @@
         { key: "intro", titleKey: "sponsor.intro.title", color: "#00E5FF" },
         { key: "outro", titleKey: "sponsor.outro.title", color: "#304FFE" },
         { key: "preview", titleKey: "sponsor.preview.title", color: "#00B0FF" },
+        { key: "hook", titleKey: "sponsor.hook.title", color: "#A1887F" },
         { key: "music_offtopic", titleKey: "sponsor.music_offtopic.title", color: "#FF6D00" },
-        { key: "filler", titleKey: "sponsor.filler.title", color: "#9C27B0" }
+        { key: "filler", titleKey: "sponsor.filler.title", color: "#9C27B0" },
+        { key: "poi_highlight", titleKey: "sponsor.poi_highlight.title", color: "#FF1684" },
+        { key: "exclusive_access", titleKey: "sponsor.exclusive_access.title", color: "#00BFA5", labelOnly: true, noSeekbar: true },
+        { key: "chapter", titleKey: "sponsor.chapter.title", color: "#26C6DA", labelOnly: true, seekbarTitleKey: "sponsor.chapter.seekbar.title" }
     ];
 
     var PLAYER_EXTRA_BUTTONS = [
@@ -801,7 +805,9 @@
                 }
             ));
             for (var i = 0; i < CATEGORIES.length; i++) {
-                var sbRow = createThreeWayRow(CATEGORIES[i]);
+                var sbRow = CATEGORIES[i].labelOnly
+                    ? createToggleRow(t(CATEGORIES[i].titleKey), t("sponsor." + CATEGORIES[i].key + ".summary"), "YOUTV_SPONSORBLOCK_" + CATEGORIES[i].key.toUpperCase(), false, false, CATEGORIES[i].color)
+                    : createThreeWayRow(CATEGORIES[i]);
                 setRowDisabled(sbRow, !sbEnabled);
                 sbChildRows.push(sbRow);
                 appendRow(frag, sbRow);
@@ -816,6 +822,42 @@
             setRowDisabled(sbTimeoutRow, !sbEnabled);
             sbChildRows.push(sbTimeoutRow);
             appendRow(frag, sbTimeoutRow);
+            var sbMuteRow = createToggleRow(
+                t("sponsor.mute_segments.title"),
+                t("sponsor.mute_segments.summary"),
+                "YOUTV_SPONSORBLOCK_MUTE_SEGMENTS",
+                true
+            );
+            setRowDisabled(sbMuteRow, !sbEnabled);
+            sbChildRows.push(sbMuteRow);
+            appendRow(frag, sbMuteRow);
+            var sbFullRow = createToggleRow(
+                t("sponsor.full_labels.title"),
+                t("sponsor.full_labels.summary"),
+                "YOUTV_SPONSORBLOCK_FULL_LABELS",
+                true
+            );
+            setRowDisabled(sbFullRow, !sbEnabled);
+            sbChildRows.push(sbFullRow);
+            appendRow(frag, sbFullRow);
+            var sbUndoRow = createToggleRow(
+                t("sponsor.undo_skip.title"),
+                t("sponsor.undo_skip.summary"),
+                "YOUTV_SPONSORBLOCK_UNDO_SKIP",
+                false
+            );
+            setRowDisabled(sbUndoRow, !sbEnabled);
+            sbChildRows.push(sbUndoRow);
+            appendRow(frag, sbUndoRow);
+            var sbNoticeRow = createToggleRow(
+                t("sponsor.hide_notice.title"),
+                t("sponsor.hide_notice.summary"),
+                "YOUTV_SPONSORBLOCK_HIDE_NOTICE",
+                false
+            );
+            setRowDisabled(sbNoticeRow, !sbEnabled);
+            sbChildRows.push(sbNoticeRow);
+            appendRow(frag, sbNoticeRow);
             appendSubsec(frag, t("hub.tab.seekbar"));
 
             seekbarMasterRow = createToggleRow(
@@ -834,10 +876,11 @@
             appendRow(frag, seekbarMasterRow);
             for (var j = 0; j < CATEGORIES.length; j++) {
                 var cat = CATEGORIES[j];
+                if (cat.noSeekbar) continue;
                 var key = "YOUTV_SPONSORBLOCK_COLORS_" + cat.key.toUpperCase() + "_SEEKBAR";
                 var def = cat.key === "sponsor" || cat.key === "selfpromo" || cat.key === "interaction";
                 var colorRow = createToggleRow(
-                    t(cat.titleKey),
+                    t(cat.seekbarTitleKey || cat.titleKey),
                     t("sponsor." + cat.key + ".seekbar.summary"),
                     key,
                     def,

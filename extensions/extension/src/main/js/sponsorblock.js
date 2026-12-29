@@ -12,9 +12,27 @@
         { key: "intro", titleKey: "sponsor.intro.title", labelKey: "sponsor.intro.label", actionKey: "sponsor.intro.action", default: false },
         { key: "outro", titleKey: "sponsor.outro.title", labelKey: "sponsor.outro.label", actionKey: "sponsor.outro.action", default: false },
         { key: "preview", titleKey: "sponsor.preview.title", labelKey: "sponsor.preview.label", actionKey: "sponsor.preview.action", default: false },
+        { key: "hook", titleKey: "sponsor.hook.title", labelKey: "sponsor.hook.label", actionKey: "sponsor.hook.action", default: false },
         { key: "music_offtopic", titleKey: "sponsor.music_offtopic.title", labelKey: "sponsor.music_offtopic.label", actionKey: "sponsor.music_offtopic.action", default: false },
-        { key: "filler", titleKey: "sponsor.filler.title", labelKey: "sponsor.filler.label", actionKey: "sponsor.filler.action", default: false }
+        { key: "filler", titleKey: "sponsor.filler.title", labelKey: "sponsor.filler.label", actionKey: "sponsor.filler.action", default: false },
+        // A point, not a range (actionType "poi", start = end): skipping goes to it from the start of the video.
+        { key: "poi_highlight", titleKey: "sponsor.poi_highlight.title", labelKey: "sponsor.poi_highlight.label", actionKey: "sponsor.poi_highlight.action", default: false },
+        // Only ever a label for the whole video (actionType "full"): nothing to skip, nothing on the seekbar, one switch.
+        { key: "exclusive_access", titleKey: "sponsor.exclusive_access.title", labelKey: "sponsor.exclusive_access.label", fullOnly: true, default: false },
+        // The titles of the chapters the community made (actionType "chapter"): the title is shown when a chapter starts.
+        { key: "chapter", titleKey: "sponsor.chapter.title", chapters: true, default: false }
     ];
+    var CHAPTER_CATEGORY = "chapter";
+    var CHAPTER_TITLE_MAX = 60;
+    // The dividers between chapters on the progress bar: a dark stripe this wide (percent of the bar) at every boundary.
+    var CHAPTER_DIVIDER_PCT = 0.2;
+    var CHAPTER_DIVIDER_COLOR = "rgba(0, 0, 0, 0.85)";
+    var POI_CATEGORY = "poi_highlight";
+    // The highlight is offered, or jumped to, only at the start of the video: the first 10 s, and only when it is at
+    // least 5 s further on (a highlight that close is where playback is anyway).
+    var POI_WINDOW = 10;
+    var POI_MIN_AHEAD = 5;
+    function poiEnd(s) { return Math.min(POI_WINDOW, s.start - POI_MIN_AHEAD); }
 
     var CATEGORY_COLORS = {
         sponsor: "#00D400",       // Green
@@ -23,13 +41,16 @@
         intro: "#00E5FF",         // Cyan
         outro: "#304FFE",         // Blue
         preview: "#00B0FF",       // Light Blue
+        hook: "#A1887F",          // Brown
         music_offtopic: "#FF6D00",// Orange
-        filler: "#9C27B0"         // Purple
+        filler: "#9C27B0",        // Purple
+        poi_highlight: "#FF1684"  // Pink (the colour SponsorBlock itself uses for the highlight)
     };
 
     var CATEGORY_KEYS = [];
     var CAT_INDEX = Object.create(null);   // category key -> bit number, for the seekbar mask
     var LABELS = Object.create(null);
+    var FULL_ONLY = Object.create(null);   // categories that exist only as a whole-video label
     var ACTIONS = Object.create(null);
     var MODE_KEYS = Object.create(null);   // category key -> localStorage key of its mode
     var STORAGE_PREFIX = "yt.leanback.default::YOUTV_SPONSORBLOCK_";
@@ -38,12 +59,17 @@
         CAT_INDEX[c.key] = i;
         LABELS[c.key] = c.labelKey;
         ACTIONS[c.key] = c.actionKey;
+        if (c.fullOnly) FULL_ONLY[c.key] = true;
         MODE_KEYS[c.key] = STORAGE_PREFIX + c.key.toUpperCase() + "_MODE";
     });
 
     // 1. Feature: SponsorBlock skipping (1 setting per category in list, 3 options on its page: On, Prompt to skip, Off)
     var featureSettings = [
-        { key: "prompt_all", titleKey: "sponsor.prompt_all.title", summaryKey: "sponsor.prompt_all.summary", default: false }
+        { key: "prompt_all", titleKey: "sponsor.prompt_all.title", summaryKey: "sponsor.prompt_all.summary", default: false },
+        { key: "hide_notice", titleKey: "sponsor.hide_notice.title", summaryKey: "sponsor.hide_notice.summary", default: false },
+        { key: "mute_segments", titleKey: "sponsor.mute_segments.title", summaryKey: "sponsor.mute_segments.summary", default: true },
+        { key: "full_labels", titleKey: "sponsor.full_labels.title", summaryKey: "sponsor.full_labels.summary", default: true },
+        { key: "undo_skip", titleKey: "sponsor.undo_skip.title", summaryKey: "sponsor.undo_skip.summary", default: false }
     ];
     CATEGORIES.forEach(function (c) {
         featureSettings.push({ key: c.key, titleKey: c.titleKey, default: c.default });
@@ -61,6 +87,7 @@
     // 2. Feature: SponsorBlock seekbar colors (Dedicated setting entry with per-category toggles)
     var seekbarSettings = [];
     CATEGORIES.forEach(function (c) {
+        if (c.fullOnly) return;   // no segments to draw
         seekbarSettings.push({
             key: c.key + "_seekbar",
             titleKey: "sponsor." + c.key + ".seekbar.title",
@@ -80,9 +107,20 @@
     var videoId = null;
     var segments = [];      // { start, end, category, label, actionKey, skipped, prompted }
     var segVersion = 0;     // bumped whenever `segments` is replaced: the seekbar redraws only when it changes
+    var fullCats = [];      // categories that label the whole video (the notice at the start of it)
+    var fullShownId = null; // the video the notice was shown for
+    var chapters = [];      // { start, end, title } by start, for the chapter titles
+    var chapterIdx = -1;    // the chapter whose title was shown last (-1: none)
+    var undoState = null;   // { seg, from, until, id }: an automatic skip that OK can still take back
+    var UNDO_WINDOW_MS = 5000;
+    var chapterHoldUntil = 0;   // the whole-video note was just shown: a chapter title waits until it is gone
+    var hasMute = false;    // some segment of the list has to be muted, not skipped
     function setSegments(list) {
+        releaseMute();      // another list (or none): a sound muted for the old one comes back
         segments = list;
         segVersion++;
+        hasMute = false;
+        for (var m = 0; m < list.length; m++) if (list[m].mute) { hasMute = true; break; }
     }
 
     // The tick asks every 400 ms; the address changes a few times per session.
@@ -138,7 +176,10 @@
         var barOn = !!(seekbarFeature && seekbarFeature.enabled());
         for (var i = 0; i < CATEGORY_KEYS.length; i++) {
             var key = CATEGORY_KEYS[i];
-            if (getCategoryMode(key) !== "off" || (barOn && seekbarFeature.settings.get(key + "_seekbar"))) keys.push(key);
+            if (FULL_ONLY[key]) {
+                // only ever answers with a whole-video label: asked for when those labels are wanted
+                if (fullOn() && getCategoryMode(key) !== "off") keys.push(key);
+            } else if (getCategoryMode(key) !== "off" || (barOn && seekbarFeature.settings.get(key + "_seekbar"))) keys.push(key);
         }
         return keys;
     }
@@ -171,8 +212,12 @@
     var loadFailedAt = 0;
     var loadRetries = 0;
     var lastKeyCheckAt = 0;
+    // What a request is for: the categories, and whether mute segments are asked for too.
+    function requestKey(keys) {
+        return keys.join(",") + (muteOn() ? "+mute" : "") + (fullOn() ? "+full" : "");
+    }
     function categoriesKey() {
-        return enabledKeys().join(",");
+        return requestKey(enabledKeys());
     }
 
     var loadSeq = 0;
@@ -180,14 +225,24 @@
         var mySeq = ++loadSeq;
         setSegments([]);
         var keys = enabledKeys();
-        var newKey = keys.join(",");
+        var newKey = requestKey(keys);
         // Another set of categories is a new request with its own retries (the count belongs to what was asked).
         if (newKey !== loadedKey) loadRetries = 0;
         loadedKey = newKey;
         loadFailedAt = 0;
+        fullCats = [];
+        chapters = [];
+        chapterIdx = -1;
         if (!keys.length) return;
         var url = "https://sponsor.ajay.app/api/skipSegments?videoID=" + id +
             "&categories=" + encodeURIComponent(JSON.stringify(keys));
+        // Only a type other than "skip" is named: a mute segment (if wanted), a highlight (a "poi" segment).
+        var types = ["skip"];
+        if (muteOn()) types.push("mute");
+        if (fullOn()) types.push("full");
+        if (keys.indexOf(POI_CATEGORY) !== -1) types.push("poi");
+        if (keys.indexOf(CHAPTER_CATEGORY) !== -1) types.push("chapter");
+        if (types.length > 1) url += "&actionTypes=" + encodeURIComponent(JSON.stringify(types));
         requestSegments(url, function (status, body) {
             if (id !== videoId || mySeq !== loadSeq) return; // other video, or superseded by a newer load
             if (status !== 200) {
@@ -201,12 +256,34 @@
             try { list = youtv.rawParse(body); } catch (e) { return; }
             if (!Array.isArray(list)) return;
             var found = [];
+            var wantMute = muteOn();   // read once for the list; with the switch off a mute segment is no segment at all
+            var wantFull = fullOn();
+            var foundFull = [];
+            var foundChapters = [];
             for (var i = 0; i < list.length; i++) {
                 var s = list[i];
-                if (!(s && Array.isArray(s.segment) && (s.actionType || "skip") === "skip" && s.segment[1] > s.segment[0])) continue;
+                if (!(s && Array.isArray(s.segment))) continue;
+                var type = s.actionType || "skip";
+                // A label for the whole video ("full"): no segment to skip, only a note that the video is that category.
+                if (type === "full") {
+                    if (wantFull && LABELS[s.category] && s.category !== POI_CATEGORY) foundFull.push(s.category);
+                    continue;
+                }
+                // A chapter: only its title and range, never a segment to skip.
+                if (s.category === CHAPTER_CATEGORY) {
+                    var ch = type === "chapter" ? chapterOf(s) : null;
+                    if (ch) foundChapters.push(ch);
+                    continue;
+                }
+                if (FULL_ONLY[s.category]) continue;   // not a category with segments
+                var isPoi = type === "poi" && s.category === POI_CATEGORY && typeof s.segment[0] === "number" && isFinite(s.segment[0]) && s.segment[0] > 0;
+                var isMute = type === "mute" && wantMute && typeof s.segment[0] === "number" && typeof s.segment[1] === "number" && s.segment[1] > s.segment[0];
+                if (!isPoi && !isMute && !(type === "skip" && s.segment[1] > s.segment[0])) continue;
                 found.push({
                     start: s.segment[0],
-                    end: s.segment[1],
+                    end: isPoi ? s.segment[0] : s.segment[1],
+                    poi: isPoi,
+                    mute: isMute,
                     category: s.category,
                     label: LABELS[s.category] || s.category,
                     actionKey: ACTIONS[s.category] || "sponsor.prompt.action",
@@ -215,6 +292,9 @@
                 });
             }
             setSegments(found);
+            fullCats = foundFull;
+            foundChapters.sort(function (a, b) { return a.start - b.start; });
+            chapters = foundChapters;
             youtv.report("sponsorblock: " + segments.length + " segment(s) for " + id);
             updateSeekbarMarkers(feature.enabled(), !!(seekbarFeature && seekbarFeature.enabled()));
         });
@@ -241,6 +321,8 @@
             "[dir='rtl'] .birdy-skip-notice, [dir='rtl'] .farotv-skip-notice," +
             "[dir='rtl'] .birdy-skip-prompt, [dir='rtl'] .farotv-skip-prompt { right: auto; left: 4.5rem; }" +
             ".birdy-skip-notice b, .farotv-skip-notice b { color: #ffffff; font-weight: 500; margin-left: 0.3rem; }" +
+            ".birdy-skip-notice i, .farotv-skip-notice i { font-style: normal; opacity: 0.7; margin-left: 0.8rem; }" +
+            "[dir='rtl'] .birdy-skip-notice i, [dir='rtl'] .farotv-skip-notice i { margin-left: 0; margin-right: 0.8rem; }" +
             ".birdy-skip-icon { width: 1.4rem; height: 1.4rem; fill: #ffffff; margin-left: 0.6rem; vertical-align: middle; flex-shrink: 0; }" +
             "[dir='rtl'] .birdy-skip-icon { margin-left: 0; margin-right: 0.6rem; transform: scaleX(-1); }");
         document.adoptedStyleSheets = document.adoptedStyleSheets.concat([sheet]);
@@ -319,8 +401,19 @@
         return i18n && typeof i18n.direction === "function" ? i18n.direction() : "ltr";
     }
 
-    function showNotice(label) {
+    // undoHint: "OK - undo" is offered (the pill stays a little longer, see armUndo).
+    // rawLabel: the text is not a key of the texts (a chapter title from the community): shown as it is.
+    function showNotice(label, prefixKey, undoHint, rawLabel) {
+        if (!undoHint) clearUndo();   // another note replaces the one with the hint: nothing invisible stays armed
         if (!document.body) return;
+        // "Hide the skip notice": the jump itself is unchanged, only the pill is left out (one already up goes away).
+        if (feature.settings.get("hide_notice")) {
+            if (notice) {
+                clearTimeout(noticeTimer);
+                notice.className = "birdy-skip-notice farotv-skip-notice";
+            }
+            return;
+        }
         if (!notice) {
             notice = document.createElement("div");
             notice.className = "birdy-skip-notice farotv-skip-notice";
@@ -330,12 +423,18 @@
         notice.textContent = "";
 
         var prefixSpan = document.createElement("span");
-        prefixSpan.textContent = youtv.t("sponsor.skipped");
+        prefixSpan.textContent = youtv.t(prefixKey || "sponsor.skipped");
         notice.appendChild(prefixSpan);
 
         var labelSpan = document.createElement("b");
-        labelSpan.textContent = youtv.t(label);
+        labelSpan.textContent = rawLabel ? label : youtv.t(label);
         notice.appendChild(labelSpan);
+
+        if (undoHint) {
+            var hintSpan = document.createElement("i");
+            hintSpan.textContent = youtv.t("sponsor.undo.hint");
+            notice.appendChild(hintSpan);
+        }
 
         var icon = createSkipIcon();
         if (icon && notice.appendChild) notice.appendChild(icon);
@@ -344,7 +443,138 @@
         clearTimeout(noticeTimer);
         noticeTimer = setTimeout(function () {
             notice.className = "birdy-skip-notice farotv-skip-notice";
-        }, 2500);
+        }, undoHint ? UNDO_WINDOW_MS : 2500);
+    }
+
+    // ---- mute: the sound is off while the playhead is inside a segment of type "mute" ----------------
+    var muteActive = false;     // the sound is off because of a segment
+    var mutedByUs = false;      // ... and it was on before: only then it is turned on again (never override the viewer)
+    var muteVideoEl = null;
+    function muteOn() { return feature.settings.get("mute_segments") !== false; }
+    function fullOn() { return feature.settings.get("full_labels") !== false; }
+    function releaseMute() {
+        if (!muteActive) return;
+        var v = muteVideoEl;
+        muteActive = false;
+        muteVideoEl = null;
+        try { if (mutedByUs && v && v.muted) v.muted = false; } catch (e) {}
+        mutedByUs = false;
+    }
+    // The segment to be muted at time t: a category in "skip" mode mutes by itself, one in "prompt" mode after OK.
+    function updateMute(video, t) {
+        var want = null;
+        if (muteOn()) {
+            for (var i = 0; i < segments.length; i++) {
+                var s = segments[i];
+                if (!s.mute || t < s.start || t >= s.end) continue;
+                var mode = modeOf(s.category);
+                if (mode === "skip" || (mode === "prompt" && s.muteAccepted)) { want = s; break; }
+            }
+        }
+        if (!want) { releaseMute(); return; }
+        if (muteActive) {
+            // the viewer turned the sound on inside the segment: what is off afterwards is their doing, not ours
+            if (mutedByUs && !video.muted) mutedByUs = false;
+            return;
+        }
+        muteActive = true;
+        muteVideoEl = video;
+        mutedByUs = !video.muted;
+        if (mutedByUs) video.muted = true;
+        if (!undoState) showNotice(want.label, "sponsor.muted");   // not over the undo hint: the sound is off all the same
+        youtv.report("sponsorblock: muted " + want.label + " " + want.start.toFixed(1) + "-" + want.end.toFixed(1));
+    }
+
+    // { start, end, title } of a "chapter" item of the list, or null when it is no usable chapter.
+    function chapterOf(s) {
+        var a = s.segment[0], b = s.segment[1];
+        if (typeof a !== "number" || typeof b !== "number" || !isFinite(a) || !isFinite(b) || a < 0 || !(b > a)) return null;
+        var title = typeof s.description === "string" ? s.description.replace(/\s+/g, " ").trim() : "";
+        if (!title) return null;
+        if (title.length > CHAPTER_TITLE_MAX) {
+            title = title.slice(0, CHAPTER_TITLE_MAX - 1);
+            var lastUnit = title.charCodeAt(title.length - 1);
+            if (lastUnit >= 0xD800 && lastUnit <= 0xDBFF) title = title.slice(0, -1);   // not half of an emoji
+            title += "\u2026";
+        }
+        return { start: a, end: b, title: title };
+    }
+
+    // The player still shows the video that was on before the address changed?
+    function playerIsOtherVideo() {
+        var player = typeof document.getElementById === "function" ? document.getElementById("movie_player") : null;
+        var data = player && typeof player.getVideoData === "function" ? player.getVideoData() : null;
+        return !!(data && data.video_id && data.video_id !== videoId);
+    }
+
+    // The title of the chapter that playback is in, once each time a chapter is entered (playing a chapter, or a jump into one).
+    function showChapterTitle() {
+        var v = findVideo();
+        if (!v || v.paused || !isFinite(v.duration)) return;
+        if (undoState || Date.now() < chapterHoldUntil) return;   // the undo hint / the whole-video note is up: later
+        if (modeOf(CHAPTER_CATEGORY) === "off" || playerIsOtherVideo()) return;
+        var t = v.currentTime, idx = -1;
+        for (var i = 0; i < chapters.length; i++) {
+            if (chapters[i].start <= t && t < chapters[i].end) { idx = i; break; }
+        }
+        if (idx === chapterIdx) return;
+        chapterIdx = idx;
+        if (idx < 0) return;
+        showNotice(chapters[idx].title, "sponsor.chapter", false, true);
+        youtv.report("sponsorblock: chapter " + (idx + 1) + "/" + chapters.length + " for " + videoId);
+    }
+
+    // The note for a video that is labelled as a whole ("Whole video: sponsor"): once per video, when it plays, for the
+    // first category that is not switched off.
+    function showFullLabel() {
+        var v = findVideo();
+        if (!v || v.paused || !isFinite(v.duration)) return;
+        if (undoState || playerIsOtherVideo()) return;   // the undo hint is up / still the previous video: later
+        for (var i = 0; i < fullCats.length; i++) {
+            if (modeOf(fullCats[i]) === "off") continue;
+            fullShownId = videoId;
+            chapterHoldUntil = Date.now() + 2600;
+            showNotice(LABELS[fullCats[i]], "sponsor.full");
+            youtv.report("sponsorblock: full-video label " + fullCats[i] + " for " + videoId);
+            return;
+        }
+    }
+
+    // Undo: after an automatic skip, OK within UNDO_WINDOW_MS jumps back to where the skip started; that segment is not
+    // skipped again. Only with the setting on and the notice (which carries the hint) not hidden. A prompt on screen
+    // owns OK, and a player control that has the focus keeps it.
+    function undoOn() { return !!feature.settings.get("undo_skip") && !feature.settings.get("hide_notice"); }
+
+    function clearUndo() {
+        if (!undoState) return;
+        undoState = null;
+        window.removeEventListener("keydown", onUndoKeyDown, true);
+    }
+
+    function armUndo(seg, from) {
+        clearUndo();
+        undoState = { seg: seg, from: from, until: Date.now() + UNDO_WINDOW_MS, id: videoId };
+        window.addEventListener("keydown", onUndoKeyDown, true);
+    }
+
+    function onUndoKeyDown(e) {
+        if (!undoState) return;
+        if (Date.now() >= undoState.until || undoState.id !== currentVideoId() || !undoOn()) { clearUndo(); return; }   // the address, not the last tick's video: the tick may not have seen a change yet
+        if (isPromptShowing() || !isVideoPlayerFocused()) return;
+        var code = e.keyCode || e.which;
+        if (!(code === 13 || code === 23 || e.key === "Enter" || e.key === "Select")) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+        var u = undoState;
+        clearUndo();
+        var video = findVideo();
+        if (!video || !isFinite(video.duration)) return;
+        u.seg.skipped = true;   // inside the segment now: it stays as it is
+        u.seg.undone = true;    // and the viewer said no: not jumped over again in this video, whatever is rewound
+        video.currentTime = u.from;
+        showNotice(u.seg.label, "sponsor.undone");
+        youtv.report("sponsorblock: undid the skip of " + u.seg.label + " " + u.seg.start.toFixed(1) + "-" + u.seg.end.toFixed(1));
     }
 
     // Manual Skip Prompt: sleek dark pill with "Skip sponsor |>" shown for the entire segment
@@ -392,6 +622,16 @@
     // Jumps to the end of a segment chosen from the prompt (OK on the remote, or a click).
     function skipPromptTarget(target, logIt) {
         var video = findVideo();
+        if (target.mute) {
+            // OK on a mute prompt: the sound goes off until the segment ends
+            if (video) {
+                target.skipped = true;
+                target.muteAccepted = true;
+                updateMute(video, video.currentTime);
+                if (logIt) youtv.report("sponsorblock: prompt-muted " + target.label + " " + target.start.toFixed(1) + "-" + target.end.toFixed(1));
+            }
+            return;
+        }
         if (video && isFinite(video.duration)) {
             target.skipped = true;
             video.currentTime = Math.min(target.end, video.duration - 0.1);
@@ -419,7 +659,9 @@
         prompt.textContent = "";
 
         var actionText = youtv.t(activePromptSegment.actionKey);
-        if (!actionText || actionText === activePromptSegment.actionKey) {
+        if (activePromptSegment.mute) {
+            actionText = youtv.t("sponsor.mute.action") + youtv.t(activePromptSegment.label);
+        } else if (!actionText || actionText === activePromptSegment.actionKey) {
             actionText = youtv.t("sponsor.prompt.action") + youtv.t(activePromptSegment.label);
         }
 
@@ -868,7 +1110,35 @@
         return out;
     }
 
-    function buildGradient(activeSegs, duration) {
+    // Where the chapters meet, in percent of the bar (not at the very ends, and not twice at one place).
+    function chapterDividers(duration) {
+        var all = [];
+        for (var i = 0; i < chapters.length; i++) {
+            all.push(chapters[i].start / duration * 100, chapters[i].end / duration * 100);
+        }
+        all.sort(function (a, b) { return a - b; });
+        var out = [];
+        for (var j = 0; j < all.length; j++) {
+            if (all[j] <= 0.3 || all[j] >= 99.7) continue;
+            if (out.length && all[j] - out[out.length - 1] < CHAPTER_DIVIDER_PCT * 1.5) continue;   // two stripes never touch
+            out.push(Math.round(all[j] * 100) / 100);
+        }
+        return out;
+    }
+
+    function dividerLayer(dividers) {
+        var half = CHAPTER_DIVIDER_PCT / 2;
+        var stops = ["transparent 0%"];
+        for (var i = 0; i < dividers.length; i++) {
+            var a = (dividers[i] - half).toFixed(2) + "%", b = (dividers[i] + half).toFixed(2) + "%";
+            stops.push("transparent " + a, CHAPTER_DIVIDER_COLOR + " " + a, CHAPTER_DIVIDER_COLOR + " " + b, "transparent " + b);
+        }
+        stops.push("transparent 100%");
+        return "linear-gradient(to right, " + stops.join(", ") + ")";
+    }
+
+    // dividers: percent positions of the chapter dividers (a second layer on top of the coloured pieces), or none.
+    function buildGradient(activeSegs, duration, dividers) {
         var sorted = activeSegs.slice().sort(function (a, b) { return a.start - b.start; });
         var pieces = [];
         var cursor = 0;
@@ -877,13 +1147,15 @@
             var color = CATEGORY_COLORS[seg.category];
             if (!color) continue;
             var startPct = Math.max(cursor, Math.max(0, Math.min(100, (seg.start / duration) * 100)));
-            var endPct = Math.max(startPct, Math.max(0, Math.min(100, (seg.end / duration) * 100)));
+            // A highlight is one moment: drawn as a marker 0.4 % of the video wide.
+            var endPct = Math.max(startPct, Math.max(0, Math.min(100, ((seg.poi ? seg.start + duration * 0.004 : seg.end) / duration) * 100)));
             if (endPct - startPct <= 0.05) continue;
             pieces.push([startPct, endPct, color]);
             cursor = endPct;
         }
         if (barGaps.length) pieces = cutPieces(pieces, barGaps);
-        if (!pieces.length) return "none";
+        var top = dividers && dividers.length ? dividerLayer(dividers) : "";
+        if (!pieces.length) return top || "none";
         var stops = ["transparent 0%"];
         for (var k = 0; k < pieces.length; k++) {
             var sStr = pieces[k][0].toFixed(2) + "%";
@@ -894,7 +1166,7 @@
             stops.push("transparent " + eStr);
         }
         stops.push("transparent 100%");
-        return "linear-gradient(to right, " + stops.join(", ") + ")";
+        return (top ? top + ", " : "") + "linear-gradient(to right, " + stops.join(", ") + ")";
     }
 
     // The first <video> of the page (what querySelector("video") finds); the tag collection is kept by the engine.
@@ -906,8 +1178,10 @@
     var SEEKBAR_KEYS = CATEGORY_KEYS.map(function (k) { return k + "_seekbar"; });
 
     function updateSeekbarMarkers(sbOn, barOn) {
-        // Most videos have no segments: do not search for the progress bar every tick for nothing.
-        if (!sbOn || !barOn || !segments.length) {
+        // Most videos have no segments: do not search for the progress bar every tick for nothing. The dividers between
+        // chapters (their own switch) are drawn on the same strip.
+        var chapterBar = barOn && chapters.length > 0 && !!seekbarFeature.settings.get("chapter_seekbar");
+        if (!sbOn || !barOn || (!segments.length && !chapterBar)) {
             clearSeekbarMarkers();
             return;
         }
@@ -930,12 +1204,20 @@
             seen |= 1 << bit;
             if (seekbarFeature.settings.get(SEEKBAR_KEYS[bit]) !== false) mask |= 1 << bit;
         }
-        if (!mask) {
+        if (!mask && !chapterBar) {
             clearSeekbarMarkers();
             return;
         }
 
         ensureBarRule(bar, now);
+
+        // A video that has chapters of its own already shows its dividers (they are what barGaps are): not drawn twice.
+        var dividers = chapterBar && !barGaps.length ? chapterDividers(duration) : [];
+        if (!mask && !dividers.length) {
+            clearSeekbarMarkers();
+            return;
+        }
+        if (dividers.length) mask |= 1 << CAT_INDEX[CHAPTER_CATEGORY];
 
         var rounded = Math.round(duration);
         if (drawnVideoId === videoId && drawnDuration === rounded && drawnVersion === segVersion && drawnMask === mask) return;
@@ -951,10 +1233,10 @@
         }
         var markersKey = (videoId || "") + ":" + rounded + ":" + barGapsKey + ":" + activeSegs.map(function (a) {
             return a.category + ":" + a.start.toFixed(1) + "-" + a.end.toFixed(1);
-        }).join(",");
+        }).join(",") + "|" + dividers.join(",");
 
         if (markersKey !== lastMarkersKey) {
-            var grad = buildGradient(activeSegs, duration);
+            var grad = buildGradient(activeSegs, duration, dividers);
             try {
                 if (document && document.documentElement && document.documentElement.style) {
                     document.documentElement.style.setProperty("--birdy-sb-gradient", grad);
@@ -996,6 +1278,8 @@
         var id = (sbOn || barOn) ? currentVideoId() : null;
         if (id !== videoId) {
             videoId = id;
+            clearUndo();
+            fullCats = []; fullShownId = null; chapters = []; chapterIdx = -1; chapterHoldUntil = 0;   // a video opened again is labelled again
             setSegments([]);
             loadRetries = 0;
             hidePrompt();
@@ -1004,6 +1288,7 @@
         }
 
         if (!videoId) return;
+        if (undoState && Date.now() >= undoState.until) clearUndo();
         var tickNow = Date.now();
         if (loadFailedAt && loadRetries < 2 && tickNow - loadFailedAt >= 5000) {
             loadRetries++;
@@ -1015,9 +1300,13 @@
         updateSeekbarMarkers(sbOn, barOn);
         if (isPromptShowing()) syncPromptPosition();
 
+        if (fullCats.length && sbOn && fullShownId !== videoId) showFullLabel();
+        if (chapters.length && sbOn) showChapterTitle();
+
         if (!segments.length || !sbOn) {
             // switched off (or the list emptied) while a prompt is up: the prompt and its OK handler must go too
             if (isPromptShowing()) hidePrompt();
+            releaseMute();
             return;
         }
         var video = findVideo();
@@ -1032,9 +1321,11 @@
         if (tickData && tickData.video_id && tickData.video_id !== videoId) return;
         var t = video.currentTime;
         var promptTimeoutSec = 0; // read from the storage only while a prompt is up
+        var muteEnabled = hasMute && muteOn();
+        if (hasMute) updateMute(video, t);
 
         // Dismiss prompt if playback moves outside the active segment range or exceeds auto-hide timeout
-        if (activePromptSegment && (t < activePromptSegment.start || t >= activePromptSegment.end)) {
+        if (activePromptSegment && (activePromptSegment.poi ? t >= poiEnd(activePromptSegment) : (t < activePromptSegment.start || t >= activePromptSegment.end))) {
             hidePrompt();
         } else if (activePromptSegment && activePromptSegment.promptShownAt && isPromptShowing() && (promptTimeoutSec = getPromptTimeoutSec()) > 0 && (Date.now() - activePromptSegment.promptShownAt) >= promptTimeoutSec * 1000) {
             activePromptSegment.promptTimedOut = true;
@@ -1043,28 +1334,35 @@
 
         for (var i = 0; i < segments.length; i++) {
             var s = segments[i];
+            if (s.mute && !muteEnabled) continue;
             // the last 0.5 s of a segment are left alone (the jump lands there), a shorter segment keeps a quarter of itself
             var tail = s.end - s.start < 2 ? (s.end - s.start) * 0.25 : 0.5;
-            var inRange = t >= s.start && t < s.end - tail;
+            // A highlight is in range at the start of the video, before the point itself.
+            var inRange = s.poi ? t < poiEnd(s) : (t >= s.start && t < s.end - tail);
             if (!inRange && !s.skipped && !s.promptTimedOut) continue;
             var mode = modeOf(s.category);
-            if (mode === "prompt" && (s.skipped || s.promptTimedOut) && (t < s.start - 0.5 || t >= s.end)) {
+            if (mode === "prompt" && (s.skipped || s.promptTimedOut) && (s.poi ? t >= poiEnd(s) : (t < s.start - 0.5 || t >= s.end))) {
                 s.skipped = false;
                 s.promptTimedOut = false;
+                s.muteAccepted = false;
             }
             // Replay or rewind to before an already skipped segment: skip it again (prompt mode re-arms above).
-            if (mode === "skip" && s.skipped && t < s.start - 0.5) {
+            // The highlight is jumped to once: rewinding to the start to watch it from there is left alone.
+            if (mode === "skip" && s.skipped && !s.poi && t < s.start - 0.5) {
                 s.skipped = false;
             }
             if (inRange) {
                 if (mode === "off") continue;
 
                 if (mode === "skip") {
-                    if (s.skipped) continue;
+                    if (s.mute) continue;   // muted by updateMute(), not jumped over
+                    if (s.skipped || s.undone) continue;
                     s.skipped = true;
                     if (activePromptSegment === s) hidePrompt();
                     video.currentTime = Math.min(s.end, video.duration - 0.1);
-                    showNotice(s.label);
+                    var canUndo = undoOn();
+                    showNotice(s.label, null, canUndo);
+                    if (canUndo) armUndo(s, t);
                     youtv.report("sponsorblock: skipped " + s.label + " " + s.start.toFixed(1) + "-" + s.end.toFixed(1));
                     return;
                 }
