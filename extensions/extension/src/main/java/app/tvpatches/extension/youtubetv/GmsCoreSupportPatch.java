@@ -88,7 +88,7 @@ public final class GmsCoreSupportPatch {
                 keepGmsCoreAlive(activity, gmsCore);
             } catch (PackageManager.NameNotFoundException e) {
                 Log.w(TAG, "GmsCore not installed: " + gmsCore);
-                showMissingDialog(activity, gmsCore);
+                showMissingDialog(activity, onlyLegacyInstalled(pm));
             }
         } catch (Exception ex) {
             Log.e(TAG, "checkGmsCore failure", ex);
@@ -140,14 +140,26 @@ public final class GmsCoreSupportPatch {
         }
     }
 
-    private static void showMissingDialog(Activity activity, String gmsCore) {
+    /** MicroG 8 is a separate app: true when only the older MicroG line (7.x) is on the device. */
+    private static boolean onlyLegacyInstalled(PackageManager pm) {
+        String legacy = MicroGRelease.legacyPackage(getGmsCoreVendorGroupId());
+        if (legacy == null) return false;
+        try {
+            pm.getPackageInfo(legacy, 0);
+            return true;
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
+        }
+    }
+
+    private static void showMissingDialog(Activity activity, boolean legacyInstalled) {
         if (dialogShown) return;
         dialogShown = true;
         activity.runOnUiThread(() -> {
             try {
                 TvDialog.show(activity,
                         I18n.text("microg.missing.title"),
-                        I18n.text("microg.missing.message"),
+                        I18n.text(legacyInstalled ? "microg.old.message" : "microg.missing.message"),
                         null,
                         new String[]{I18n.text("microg.install"), I18n.text("microg.later")},
                         true,

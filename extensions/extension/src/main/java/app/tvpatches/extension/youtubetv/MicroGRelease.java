@@ -33,6 +33,15 @@ final class MicroGRelease {
     }
 
     /**
+     * The package of the previous MicroG line that a user of this vendor may still have installed, or null.
+     * MicroG 8 is installed next to 7.x instead of replacing it, so "only the old one is installed" is a
+     * common state after a patched app moves to MicroG 8, and the install prompt should say why.
+     */
+    static String legacyPackage(String vendor) {
+        return "app.morphe".equals(vendor) ? "app.revanced.android.gms" : null;
+    }
+
+    /**
      * The newest usable release for the vendor. The lists are in the order of GitHub's answer (newest first);
      * a draft or a pre-release is never taken. Returns -1 when there is none.
      */
