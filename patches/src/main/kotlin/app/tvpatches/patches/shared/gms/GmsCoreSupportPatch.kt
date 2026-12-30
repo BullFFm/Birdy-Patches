@@ -274,7 +274,7 @@ fun gmsCoreSupportResourcePatch(
             }
             // GmsCore presence detection.
             application.appendChild("meta-data") {
-                setAttribute("android:name", "app.revanced.MICROG_PACKAGE_NAME")
+                setAttribute("android:name", "$vendor.MICROG_PACKAGE_NAME")
                 setAttribute("android:value", "$vendor.android.gms")
             }
         }
