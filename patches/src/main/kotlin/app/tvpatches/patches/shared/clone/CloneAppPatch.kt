@@ -65,6 +65,13 @@ fun setOrGetFallbackPackageName(fallbackPackageName: String): String {
 }
 
 /**
+ * Replaces the package name chosen so far (for a name another patch had to fix, such as the prefix MicroG needs).
+ */
+fun setPackageName(packageName: String) {
+    packageNameOption.value = packageName
+}
+
+/**
  * Selectively changes usage of Context.getPackageName() to the original package name.
  */
 private fun applyGetPackageName(oldPackageName: String, classToChange: String) {
