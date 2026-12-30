@@ -17,30 +17,36 @@
         return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
     }
 
-    // The BirdyTV mark (branding/birdy-mark.svg), reduced.
-    var MARK =
-        '<defs><clipPath id="r"><rect width="512" height="512" rx="116"/></clipPath>' +
-        '<linearGradient id="s" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#12070A"/><stop offset="1" stop-color="#24080E"/></linearGradient>' +
-        '<radialGradient id="g" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#FF1A35" stop-opacity="0.35"/><stop offset="1" stop-color="#FF1A35" stop-opacity="0"/></radialGradient>' +
+    var BIRD_DEFS =
         '<linearGradient id="t" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#8C0014"/><stop offset="1" stop-color="#C62328"/></linearGradient>' +
         '<linearGradient id="k" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#A50A19"/><stop offset="1" stop-color="#D7232D"/></linearGradient>' +
         '<linearGradient id="w" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#E10F23"/><stop offset="1" stop-color="#FF3741"/></linearGradient>' +
         '<linearGradient id="y" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#D70F1E"/><stop offset="1" stop-color="#FF1E2D"/></linearGradient>' +
-        '<linearGradient id="b" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFC107"/><stop offset="1" stop-color="#FF9800"/></linearGradient></defs>' +
-        '<g clip-path="url(#r)"><rect width="512" height="512" fill="url(#s)"/>' +
-        '<circle cx="256" cy="256" r="190" fill="url(#g)"/>' +
+        '<linearGradient id="b" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFC107"/><stop offset="1" stop-color="#FF9800"/></linearGradient>';
+
+    var BIRD_SHAPES =
         '<polygon points="120,310 65,385 125,360 95,425 175,350 150,310" fill="url(#t)"/>' +
         '<polygon points="150,310 220,120 310,180 240,280" fill="url(#k)"/>' +
         '<polygon points="200,280 315,95 375,160 280,270" fill="url(#w)"/>' +
         '<polygon points="180,345 230,355 335,285 370,195 375,140 325,155 270,230 180,345" fill="url(#y)"/>' +
         '<polygon points="365,145 435,170 360,190" fill="url(#b)"/>' +
-        '<circle cx="335" cy="160" r="5" fill="#FFFFFF"/>' +
+        '<circle cx="335" cy="160" r="5" fill="#FFFFFF"/>';
+
+    // The BirdyTV mark (branding/birdy-mark.svg), reduced.
+    var MARK =
+        '<defs><clipPath id="r"><rect width="512" height="512" rx="116"/></clipPath>' +
+        '<linearGradient id="s" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#12070A"/><stop offset="1" stop-color="#24080E"/></linearGradient>' +
+        '<radialGradient id="g" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#FF1A35" stop-opacity="0.35"/><stop offset="1" stop-color="#FF1A35" stop-opacity="0"/></radialGradient>' +
+        BIRD_DEFS + '</defs>' +
+        '<g clip-path="url(#r)"><rect width="512" height="512" fill="url(#s)"/>' +
+        '<circle cx="256" cy="256" r="190" fill="url(#g)"/>' +
+        BIRD_SHAPES +
         '<polygon points="248,198 338,259 248,320" fill="rgba(80,0,10,0.4)"/>' +
         '<polygon points="245,195 335,256 245,317" fill="#FFFFFF"/></g>';
 
-    // The square app icon, for the card that replaces "Obtener YouTube Premium" (see runtime.js).
+    // Bird mark without background or play button, for the settings hub entry (see runtime.js).
     var iconUrl = "data:image/svg+xml," + encodeURIComponent(
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">' + MARK + '</svg>');
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="45 75 410 370"><defs>' + BIRD_DEFS + '</defs>' + BIRD_SHAPES + '</svg>');        
 
     var width = 64 + Math.round(name.length * 24);
     var svg =
@@ -206,8 +212,8 @@
             " transform: scale(1.2); transform-origin: left center; }\n" +
             "ytlr-logo-entity ytlr-thumbnail-details, ytlr-logo-entity " + WORDMARK + " {" + image +
             " background-position: right center !important; transform: none; }\n" +
-            // The Premium card keeps its gstatic thumbnail URL (a data: URL there is not drawn).
-            '[style*="yt_logo_premium_landing_page"], [style*="farotv=brand"] { background-image: url("' + iconUrl + '") !important;' +
+            // The settings hub entry keeps its gstatic thumbnail URL (a data: URL there is not drawn).
+            '[style*="yt_logo_premium_landing_page"], [style*="birdy=brand"] { background-image: url("' + iconUrl + '") !important;' +
             " background-size: contain !important; background-repeat: no-repeat !important;" +
             " background-position: center !important; background-color: transparent !important; }");
         document.adoptedStyleSheets = document.adoptedStyleSheets.concat([sheet]);
