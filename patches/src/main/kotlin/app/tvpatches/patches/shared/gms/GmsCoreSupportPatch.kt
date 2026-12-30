@@ -272,10 +272,12 @@ fun gmsCoreSupportResourcePatch(
                 setAttribute("android:name", "$vendor.android.gms.SPOOFED_PACKAGE_SIGNATURE")
                 setAttribute("android:value", spoofedPackageSignature)
             }
-            // GmsCore presence detection.
-            application.appendChild("meta-data") {
-                setAttribute("android:name", "$vendor.MICROG_PACKAGE_NAME")
-                setAttribute("android:value", "$vendor.android.gms")
+            // GmsCore presence detection for MicroG-RE 7.x only.
+            if (vendor == GMS_CORE_VENDOR_REVANCED) {
+                application.appendChild("meta-data") {
+                    setAttribute("android:name", "$vendor.MICROG_PACKAGE_NAME")
+                    setAttribute("android:value", "$vendor.android.gms")
+                }
             }
         }
 
