@@ -293,7 +293,7 @@
 
         // The TV app keeps its pages under #/watch; the poll below and the scan use this one test.
         function isWatchPage() {
-            return /watch/i.test(String(location.hash || ""));
+            return /^#?\/?watch/i.test(String(location.hash || ""));   // "#/watch?v=...", not a browse page that has "watch" in its id (FEwhat_to_watch)
         }
 
         function hideWatchQrCards() {

@@ -127,6 +127,9 @@
 
     // One way per attempt: a click and an Enter press in the same tick could pick the account and then press OK
     // on whatever the first one had already opened. 1st attempt: click, 2nd: the Enter key, later: both.
+    // Our own Enter press travels through the document like a real one: the listener below must not take it for the
+    // viewer's pick (it would save whichever tile has the focus class, which need not be the one we chose).
+    var pressingOurselves = false;
     function triggerSelect(el, attempt) {
         try {
             if (typeof el.focus === "function") el.focus();
@@ -137,11 +140,13 @@
             } catch (e) {}
         }
         if (attempt !== 1) {
+            pressingOurselves = true;
             try {
                 ["keydown", "keyup"].forEach(function (type) {
                     el.dispatchEvent(new KeyboardEvent(type, { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true }));
                 });
             } catch (e) {}
+            pressingOurselves = false;
         }
     }
 
@@ -225,7 +230,7 @@
     // Track manual account picks whenever the user intentionally switches accounts later
     if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
         document.addEventListener("keydown", function (e) {
-            if (ENTER_KEYS[e.keyCode || e.which] !== true) return;
+            if (pressingOurselves || ENTER_KEYS[e.keyCode || e.which] !== true) return;
             if (!isWhoIsWatchingScreen()) return;
             var active = document.activeElement;
             var foc = document.querySelector(".focused, [focused]");
