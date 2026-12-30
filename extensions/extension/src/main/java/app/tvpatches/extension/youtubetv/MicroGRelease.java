@@ -51,4 +51,19 @@ final class MicroGRelease {
         }
         return -1;
     }
+
+    /**
+     * Same, but when no stable release fits, the newest pre-release that fits is taken instead. MicroG 8 has been
+     * published as a pre-release (8.0.0-dev.N) for a while before a stable 8.x exists, and the patched app cannot
+     * work without it; a stable release, once there is one, always wins over a pre-release, even an older one.
+     * A draft is never taken. {@code preview[i]} is true for a published pre-release.
+     */
+    static int pick(String vendor, String[] tags, boolean[] usable, boolean[] preview) {
+        int stable = pick(vendor, tags, usable);
+        if (stable >= 0) return stable;
+        for (int i = 0; i < tags.length; i++) {
+            if (preview[i] && fits(vendor, tags[i])) return i;
+        }
+        return -1;
+    }
 }

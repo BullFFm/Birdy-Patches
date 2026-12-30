@@ -264,12 +264,16 @@ public final class GmsCoreSupportPatch {
         JSONArray releases = new JSONArray(readText(RELEASES_API));
         String[] tags = new String[releases.length()];
         boolean[] usable = new boolean[releases.length()];
+        boolean[] preview = new boolean[releases.length()];
         for (int i = 0; i < tags.length; i++) {
             JSONObject r = releases.getJSONObject(i);
             tags[i] = r.optString("tag_name", "");
-            usable[i] = !r.optBoolean("draft", false) && !r.optBoolean("prerelease", false);
+            boolean draft = r.optBoolean("draft", false), pre = r.optBoolean("prerelease", false);
+            usable[i] = !draft && !pre;
+            preview[i] = !draft && pre;
         }
-        int chosen = MicroGRelease.pick(getGmsCoreVendorGroupId(), tags, usable);
+        // A stable release wins; MicroG 8 only exists as a pre-release for now, so that is taken when nothing else fits.
+        int chosen = MicroGRelease.pick(getGmsCoreVendorGroupId(), tags, usable, preview);
         if (chosen < 0) throw new IllegalStateException(I18n.text("microg.noApk", "abi", Build.SUPPORTED_ABIS[0]));
         Log.i(TAG, "MicroG release " + tags[chosen] + " for " + getGmsCorePackageName());
         JSONArray assets = releases.getJSONObject(chosen).getJSONArray("assets");
