@@ -18,15 +18,18 @@ import app.morphe.patcher.StringComparisonType
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
+import app.morphe.patcher.patch.Option
 import app.morphe.patcher.patch.Patch
 import app.morphe.patcher.patch.PatchDefinition
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.patch.resourceXml
+import app.morphe.patcher.patch.stringOption
 import app.morphe.patcher.string
 import app.morphe.patcher.util.matchAllMethodIndicesForEach
 import app.morphe.patcher.util.returnEarly
 import app.tvpatches.patches.shared.clone.cloneAppPatch
 import app.tvpatches.patches.shared.clone.setOrGetFallbackPackageName
+import app.tvpatches.patches.shared.clone.setPackageName
 import app.tvpatches.patches.shared.gms.Constants.ACTIONS
 import app.tvpatches.patches.shared.gms.Constants.AUTHORITIES
 import app.tvpatches.patches.shared.gms.Constants.PERMISSIONS
@@ -36,14 +39,38 @@ import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.reference.StringReference
 import com.android.tools.smali.dexlib2.immutable.reference.ImmutableStringReference
+import java.util.logging.Logger
 
 internal const val EXTENSION_CLASS =
     "Lapp/tvpatches/extension/youtubetv/GmsCoreSupportPatch;"
 
+private lateinit var gmsCoreVendorOption: Option<String>
+
+/** The vendor id chosen for this run (valid once the patches are being executed). */
+internal fun gmsCoreVendorGroupId(): String = gmsCoreVendorOption.value!!
+
+private val packageNameLogger = Logger.getLogger("GmsCoreSupportPatch")
+
 /**
- * Vendor id used by MicroG-RE (kept as "app.revanced" for backwards compatibility).
+ * The package name of the patched app: the one from "Clone app" or [toPackageNameDefault], with the prefix MicroG needs
+ * (see [fixMicroGPackageName]). When the name had to be fixed, the fixed name is stored back in "Clone app", so every
+ * patch of the run, and the cloning itself, use the same name.
  */
-internal const val GMS_CORE_VENDOR_GROUP_ID = "app.revanced"
+internal fun getMicroGPackageName(fromPackageName: String, toPackageNameDefault: String): String {
+    val packageName = setOrGetFallbackPackageName(toPackageNameDefault)
+    // The vendor option belongs to the GmsCore patch; without it nothing is known about MicroG.
+    if (!::gmsCoreVendorOption.isInitialized) return packageName
+
+    val fixed = fixMicroGPackageName(packageName, fromPackageName, gmsCoreVendorGroupId())
+    if (fixed != packageName) {
+        packageNameLogger.info(
+            "Package name \"$packageName\" does not start with \"${gmsCoreVendorGroupId()}.\", which MicroG requires. " +
+                "Using \"$fixed\" instead."
+        )
+        setPackageName(fixed)
+    }
+    return fixed
+}
 
 /**
  * Makes every known MicroG / GMS variant visible to the package manager (Android 11+).
@@ -55,6 +82,7 @@ private val gmsCorePackageQueriesPatch = patch {
             val queries = manifest.elements("queries").firstOrNull() ?: manifest.root.appendChild("queries")
 
             listOf(
+                "app.morphe.android.gms",
                 "app.revanced.android.gms",
                 "com.mgoogle.android.gms",
                 "org.microg.gms"
@@ -142,6 +170,20 @@ fun gmsCoreSupportPatch(
             "Optional: without this patch, Change package name still prevents Google Play Services crashes so you can sign in via QR code with no MicroG popup.",
     default = false,
 ) {
+    gmsCoreVendorOption = stringOption(
+        key = "gmsCoreVendorGroupId",
+        default = GMS_CORE_VENDOR_MORPHE,
+        values = mapOf(
+            "Morphe MicroG (8 or newer)" to GMS_CORE_VENDOR_MORPHE,
+            "MicroG-RE 7.x (app.revanced)" to GMS_CORE_VENDOR_REVANCED,
+        ),
+        title = "GmsCore vendor group ID",
+        description = "Which MicroG the patched app uses. \"app.morphe\" is Morphe MicroG 8 and newer " +
+            "(package app.morphe.android.gms); \"app.revanced\" is MicroG-RE 7.x (package app.revanced.android.gms). " +
+            "The two can be installed side by side, and the install prompt downloads the one that fits.",
+        required = true,
+    )
+
     dependsOn(
         cloneAppPatch,
         playServicesBypassPatch,
@@ -150,11 +192,11 @@ fun gmsCoreSupportPatch(
     )
 
     execute {
-        setOrGetFallbackPackageName(toPackageNameDefault)
+        getMicroGPackageName(fromPackageName, toPackageNameDefault)
 
         // playServicesBypassPatch already isolated GMS strings onto NO_GMS_VENDOR_GROUP_ID;
-        // point them to MicroG-RE (GMS_CORE_VENDOR_GROUP_ID) now.
-        rewriteGmsStrings(NO_GMS_VENDOR_GROUP_ID, GMS_CORE_VENDOR_GROUP_ID)
+        // point them to the chosen MicroG now.
+        rewriteGmsStrings(NO_GMS_VENDOR_GROUP_ID, gmsCoreVendorGroupId())
 
         // Tell the extension the original package name.
         OriginalPackageNameExtensionFingerprint.method.returnEarly(fromPackageName)
@@ -167,7 +209,7 @@ fun gmsCoreSupportPatch(
         )
 
         // Vendor of GmsCore used by the extension.
-        GmsCoreSupportFingerprint.method.returnEarly(GMS_CORE_VENDOR_GROUP_ID)
+        GmsCoreSupportFingerprint.method.returnEarly(gmsCoreVendorGroupId())
 
         executeBlock()
     }
@@ -191,14 +233,16 @@ fun gmsCoreSupportResourcePatch(
     )
 
     execute {
-        val toPackageName = setOrGetFallbackPackageName(toPackageNameDefault)
+        val toPackageName = getMicroGPackageName(fromPackageName, toPackageNameDefault)
+
+        val vendor = gmsCoreVendorGroupId()
 
         // Replaced wherever an attribute value has them.
         val transformations = mapOf(
             "$fromPackageName.permission.C2D_MESSAGE" to "$toPackageName.permission.C2D_MESSAGE",
             "$fromPackageName.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" to "$toPackageName.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
-            "com.google.android.c2dm" to "$GMS_CORE_VENDOR_GROUP_ID.android.c2dm",
-            "$NO_GMS_VENDOR_GROUP_ID.android.c2dm" to "$GMS_CORE_VENDOR_GROUP_ID.android.c2dm",
+            "com.google.android.c2dm" to "$vendor.android.c2dm",
+            "$NO_GMS_VENDOR_GROUP_ID.android.c2dm" to "$vendor.android.c2dm",
         )
 
         resourceXml("AndroidManifest.xml").use { manifest ->
@@ -221,17 +265,17 @@ fun gmsCoreSupportResourcePatch(
 
             // Spoof package name and signature for GmsCore.
             application.appendChild("meta-data") {
-                setAttribute("android:name", "$GMS_CORE_VENDOR_GROUP_ID.android.gms.SPOOFED_PACKAGE_NAME")
+                setAttribute("android:name", "$vendor.android.gms.SPOOFED_PACKAGE_NAME")
                 setAttribute("android:value", fromPackageName)
             }
             application.appendChild("meta-data") {
-                setAttribute("android:name", "$GMS_CORE_VENDOR_GROUP_ID.android.gms.SPOOFED_PACKAGE_SIGNATURE")
+                setAttribute("android:name", "$vendor.android.gms.SPOOFED_PACKAGE_SIGNATURE")
                 setAttribute("android:value", spoofedPackageSignature)
             }
             // GmsCore presence detection.
             application.appendChild("meta-data") {
                 setAttribute("android:name", "app.revanced.MICROG_PACKAGE_NAME")
-                setAttribute("android:value", "$GMS_CORE_VENDOR_GROUP_ID.android.gms")
+                setAttribute("android:value", "$vendor.android.gms")
             }
         }
 

@@ -24,7 +24,6 @@ import app.morphe.patcher.string
 import app.morphe.patcher.util.matchAllMethodIndicesForEach
 import app.morphe.patcher.util.returnEarly
 import app.tvpatches.patches.shared.clone.cloneAppPatch
-import app.tvpatches.patches.shared.clone.setOrGetFallbackPackageName
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction21c
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
@@ -59,7 +58,7 @@ fun playServicesBypassPatch(
     dependsOn(cloneAppPatch)
 
     execute {
-        val toPackageName = setOrGetFallbackPackageName(toPackageNameDefault)
+        val toPackageName = getMicroGPackageName(fromPackageName, toPackageNameDefault)
 
         // "Is Google Play Services available?" -> always "yes" (ConnectionResult.SUCCESS).
         GooglePlayUtilityFingerprint.method.returnEarly(0)
@@ -86,7 +85,7 @@ fun playServicesBypassPatch(
 
         // Isolate Google Play Services IPC (DroidGuard, Phenotype, etc.) onto a dummy vendor id so
         // stock Google Play Services never rejects the renamed/re-signed package with a fatal crash.
-        // If "GmsCore support" is also enabled, it rewrites NO_GMS_VENDOR_GROUP_ID -> app.revanced.
+        // If "GmsCore support" is also enabled, it rewrites NO_GMS_VENDOR_GROUP_ID -> the chosen vendor (app.morphe or app.revanced).
         rewriteGmsStrings("com.google", NO_GMS_VENDOR_GROUP_ID)
 
         arrayOf(
