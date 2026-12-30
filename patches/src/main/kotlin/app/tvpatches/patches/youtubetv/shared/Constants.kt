@@ -8,8 +8,8 @@ import app.morphe.patcher.patch.SupportedAbi
 internal object Constants {
     const val YOUTUBE_TV_PACKAGE_NAME = "com.google.android.youtube.tv"
 
-    // Package name used when the app is cloned to run with MicroG (GmsCore). MicroG 8 (Morphe) wants the "app.morphe." prefix.
-    const val PATCHED_YOUTUBE_TV_PACKAGE_NAME = "app.morphe.birdytv.android.youtube.tv"
+    // Package name used when the app is cloned to run with MicroG (GmsCore). MicroG 8 (Morphe) wants the "app.morphe.android" prefix.
+    const val PATCHED_YOUTUBE_TV_PACKAGE_NAME = "app.morphe.android.birdytv.youtube.tv"
 
     // SHA-1 of the original signing certificate (CN=ytandroidtv, O=Google Inc.).
     // This is the value GmsCore support needs as "spoofedPackageSignature".
