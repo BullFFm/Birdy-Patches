@@ -122,7 +122,7 @@
             if (mostlyUpper || (isAllUpper && bare.length >= 4)) {
                 changed = true;
                 var lower = word.toLowerCase();
-                if (w > 0 && w < words.length - 1 && SMALL_WORDS[bare.toLowerCase()]) {
+                if (w > 0 && w < words.length - 1 && hasOwn.call(SMALL_WORDS, bare.toLowerCase())) {
                     words[w] = lower;
                 } else {
                     words[w] = capitalizeFirst(lower);

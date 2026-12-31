@@ -1339,11 +1339,13 @@
                 for (var i = 0; i < arr.length; i++) {
                     var c = arr[i];
                     if (c && c.browseId && c.title) {
-                        subChannelsById[c.browseId] = {
-                            browseId: c.browseId,
-                            title: c.title,
-                            thumbUrl: c.thumbUrl || ""
-                        };
+                        // The key the entry had when it was read: a tab without a channel id of its own (the id could
+                        // not be taken from its address) is kept by its title, not under "FEsubscriptions" where all
+                        // of them would be one entry and its params, the only way to open it, would be lost.
+                        var cKey = isChannelBrowseId(c.browseId) ? c.browseId : ("subtab:" + String(c.title).trim().toLowerCase());
+                        var cached = { browseId: c.browseId, title: c.title, thumbUrl: c.thumbUrl || "" };
+                        if (typeof c.params === "string" && c.params) cached.params = c.params;
+                        subChannelsById[cKey] = cached;
                     }
                 }
             }
@@ -2063,14 +2065,22 @@
         if (el.closest && el.closest("#birdytv-settings-hub, #birdy-sub-search-drawer")) return false;
         var cur = el;
         var label = T("subs.search.button", "Search channels").toLowerCase();
+        var textTooLong = false;
         while (cur && cur !== document.documentElement) {
             if (cur.getAttribute && cur.getAttribute("aria-label") === "Search subscribed channels") return true;
             // The text of a shelf or a page (tens of kilobytes) was lower-cased here on every focus move and key
             // press to be compared with a two-word label: a text that long is not the label.
-            var raw = cur.textContent;
-            if (raw && raw.length <= MAX_LABEL_TEXT) {
-                var t = raw.trim().toLowerCase().replace(/^[^\w\u0600-\u06FF\u0400-\u04FF]+/, "").trim();
-                if (t === label || t === "search channels") return true;
+            // The text of an element holds the text of all it contains: once one is too long, so are the texts of
+            // every element above it, and they are not read at all (building the text of each ancestor of a tile
+            // up to the page walked the whole document on every focus move).
+            if (!textTooLong) {
+                var raw = cur.textContent;
+                if (raw && raw.length <= MAX_LABEL_TEXT) {
+                    var t = raw.trim().toLowerCase().replace(/^[^\w\u0600-\u06FF\u0400-\u04FF]+/, "").trim();
+                    if (t === label || t === "search channels") return true;
+                } else if (raw) {
+                    textTooLong = true;
+                }
             }
             cur = cur.parentElement;
         }
