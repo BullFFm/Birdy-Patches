@@ -238,6 +238,26 @@
             return values && Object.prototype.hasOwnProperty.call(values, name) ? String(values[name]) : token;
         });
     }
+    // The settings hub (settings-hub.js) is on screen. It is modal and covers the page, so what only the page shows
+    // (the state of the player buttons, the clock, the preview of the channel search) is not worked out while it is.
+    function settingsHubOpen() {
+        try {
+            var hub = window.birdyTvSettingsHub;
+            return !!(hub && typeof hub.isOpen === "function" && hub.isOpen());
+        } catch (e) {
+            return false;
+        }
+    }
+
+    // The first <ytlr-pivot> of the page, as document.querySelector("ytlr-pivot") gives it. A live collection by tag
+    // name is kept by the browser, while querySelector walks the whole document each time it finds nothing (on every
+    // key press and tick, on every page that has no list of other videos).
+    function firstPivot() {
+        if (typeof document.getElementsByTagName !== "function") return document.querySelector("ytlr-pivot");
+        var list = document.getElementsByTagName("ytlr-pivot");
+        return list.length ? list[0] : null;
+    }
+
     // What the controls say. The aria-labels ("Volume Boost", "Sleep Timer", ...) are not text for the screen:
     // the code finds the buttons by them, so they stay as they are.
     function boostText() { return T("player.btn.boost", "Boost"); }
@@ -2049,6 +2069,7 @@
     function syncSubSearchPreviewForFocus() {
         if (typeof document === "undefined") return;
         if (subSearchActive) return;
+        if (settingsHubOpen()) return;
         var onSearchTab = isSubSearchElement(document.activeElement) || focusedSubSearchTab();
         if (onSearchTab) {
             if (!subSearchBackdrop) openSubSearchDrawer(false);
@@ -2208,7 +2229,7 @@
     }
 
     function restoreNativeFocusVisuals() {
-        var pv = typeof document !== "undefined" ? document.querySelector("ytlr-pivot") : null;
+        var pv = typeof document !== "undefined" ? firstPivot() : null;
         for (var i = 0; i < quickNavHiddenFocus.length; i++) {
             var rec = quickNavHiddenFocus[i];
             try {
@@ -2523,7 +2544,7 @@
         if (quickNavPivot && quickNavPivot.isConnected === true && at - quickNavPivotAt < 400 && at >= quickNavPivotAt) {
             return quickNavPivot;
         }
-        quickNavPivot = document.querySelector("ytlr-pivot");
+        quickNavPivot = firstPivot();
         quickNavPivotAt = at;
         return quickNavPivot;
     }
@@ -2562,7 +2583,7 @@
 
     function ensureQuickNavBar(pivot) {
         if (typeof document === "undefined") return null;
-        var mount = pivot || document.querySelector("ytlr-pivot");
+        var mount = pivot || firstPivot();
         if (!mount) return null;
         if (quickNavEl) {
             if (quickNavEl.parentNode !== mount) {
@@ -2638,7 +2659,7 @@
         if (document.documentElement && document.documentElement.classList) {
             document.documentElement.classList.add("birdy-has-quick-nav");
         }
-        var pivot = document.querySelector("ytlr-pivot");
+        var pivot = firstPivot();
         if (!pivot) {
             hideQuickNavBar(true);
             return;
@@ -2803,6 +2824,7 @@
 
     function syncPlayerButtonStates() {
         if (typeof document !== "undefined" && document.hidden) return;
+        if (settingsHubOpen()) return;
         var hash = (typeof location !== "undefined" && location.hash) ? location.hash : "";
         if (hash && hash.indexOf("watch") === -1) return;
         if (anyControlButtonPresent()) {
@@ -2854,7 +2876,12 @@
             syncPlayerButtonStates();
             syncSubSearchPreviewForFocus();
         }, true);
-        window.addEventListener("focusout", syncPlayerButtonStates, true);
+        // The focus is going to another element (relatedTarget): its focusin comes at once, in the same task, and
+        // does the same work, so this one would only be overwritten before anything is drawn.
+        window.addEventListener("focusout", function (e) {
+            if (e && e.relatedTarget) return;
+            syncPlayerButtonStates();
+        }, true);
         var syncButtonsSoon = coalesce(syncPlayerButtonStates, 30);
         var syncDimMenuSoon = coalesce(syncDimInsideSettingsMenu, 120);
         var syncSubSearchSoon = coalesce(syncSubSearchPreviewForFocus, 45);
@@ -3023,7 +3050,7 @@
                 } else if (code === 27 || code === 8 || code === 4) {
                     quickNavPivotDepth = 0;
                 } else if (code === 40 && !quickNavBypassDown) {
-                    var pv = document.querySelector("ytlr-pivot");
+                    var pv = firstPivot();
                     var qRectD = quickNavEl && quickNavEl.getBoundingClientRect ? quickNavEl.getBoundingClientRect() : null;
                     var vhD = window.innerHeight || 1080;
                     var vwD = window.innerWidth || 1920;
@@ -3089,7 +3116,7 @@
                         }
                     }
                 } else if (code === 38 && !quickNavBypassUp) {
-                    var pvUp = document.querySelector("ytlr-pivot");
+                    var pvUp = firstPivot();
                     var pivFoc = pvUp ? pvUp.querySelector(".zylon-focus, .focused, [focused]") : null;
                     var aeUp = document.activeElement;
                     var focUpNode = pivFoc || (aeUp && pvUp && pvUp.contains(aeUp) ? aeUp : null);
@@ -4031,7 +4058,7 @@
             // On video playback: show ONLY when player controls or suggested videos or native menu are visible
             var tc = document.querySelector("ytlr-transport-controls, ytlr-transport-controls-renderer");
             if (tc && isElementTreeVisible(tc)) return true;
-            var pv = document.querySelector("ytlr-pivot");
+            var pv = firstPivot();
             if (pv && isElementTreeVisible(pv)) return true;
             var panel = document.querySelector("ytlr-overlay-panel, ytlr-dialog, ytlr-dialog-renderer, ytlr-engagement-panel-section-list-renderer, ytlr-multi-page-menu-renderer");
             if (panel && isElementTreeVisible(panel)) return true;
@@ -4070,7 +4097,7 @@
             if (isSearchVisibleNow() || quickNavFocused) return true;
             var tc = document.querySelector("ytlr-transport-controls, ytlr-transport-controls-renderer");
             if (tc && isElementTreeVisible(tc)) return true;
-            var pv = document.querySelector("ytlr-pivot");
+            var pv = firstPivot();
             if (pv && isElementTreeVisible(pv)) return true;
             var panel = document.querySelector("ytlr-overlay-panel, ytlr-dialog, ytlr-dialog-renderer, ytlr-engagement-panel-section-list-renderer, ytlr-multi-page-menu-renderer");
             if (panel && isElementTreeVisible(panel)) return true;
@@ -4128,6 +4155,8 @@
     function syncBirdyClock(forceRefresh) {
         if (forceRefresh) clockSettingsDirty = true;
         if (typeof document !== "undefined" && document.hidden && !forceRefresh) return;
+        // The hub covers both clocks; they catch up on the first tick after it is closed.
+        if (!forceRefresh && settingsHubOpen()) return;
 
         var mainVis = false;
         if (!isClockEnabled()) {
@@ -4580,6 +4609,8 @@
 
     var lastThemeStateKey = "";
     var lastSurfaceClearAt = 0;
+    // The theme, colour and route the page was last painted for ("" when it is not painted, or was painted for a preview).
+    var pagePaintedFor = "";
 
     function syncBirdyTheme(previewOverride) {
         if (typeof document === "undefined" || typeof document.createElement !== "function") return;
@@ -4598,7 +4629,8 @@
             ? document.querySelector(".birdy-yt-screen")
             : null;
         var hubVisible = !!(hubScreen && hubScreen.classList && hubScreen.classList.contains("show"));
-        var stateKey = theme + "|" + hsl.join(",") + "|" + (inVideo ? "1" : "0") + "|" + (hubVisible ? "1" : "0");
+        var paintKey = theme + "|" + hsl.join(",") + "|" + (inVideo ? "1" : "0");
+        var stateKey = paintKey + "|" + (hubVisible ? "1" : "0");
 
         if (!previewOverride && stateKey === lastThemeStateKey) {
             if (theme !== "default" && !inVideo) {
@@ -4621,6 +4653,7 @@
 
         // Default theme = zero CSS / zero overhead
         if (theme === "default") {
+            pagePaintedFor = "";
             if (styleEl) styleEl.textContent = "";
             if (currentThemeCss) {
                 currentThemeCss = "";
@@ -4644,6 +4677,7 @@
         // CRITICAL for Cobalt: hardware <video> renders BEHIND the webview via punch-through transparency!
         // Never paint an opaque background on html/body/ytlr-app while fullscreen video/Shorts playback is active.
         if (inVideo) {
+            pagePaintedFor = "";
             if (styleEl) styleEl.textContent = "";
             if (currentThemeCss) {
                 currentThemeCss = "";
@@ -4653,6 +4687,11 @@
             clearPageThemeStyles([document.body, document.documentElement, ytApp]);
             return;
         }
+
+        // Only the hub came or went: the page behind it is painted as it should be (the clear-up of the app's own
+        // panels, which asks the page what lies at five points of the screen, runs every 3 s anyway), so just the
+        // hub, styled above, had to be done. Opening the hub no longer waits for that.
+        if (!previewOverride && pagePaintedFor === paintKey && styleEl && styleEl.parentNode) return;
 
         if (!styleEl) {
             styleEl = document.createElement("style");
@@ -4698,6 +4737,7 @@
             currentThemeCss = css;
             flushPlayerSheet();
         }
+        pagePaintedFor = previewOverride ? "" : paintKey;
     }
 
     // ---- Transport Controls Pill Carousel (fixed-width glass window for right action buttons) --
@@ -4814,18 +4854,25 @@
         return false;
     }
 
+    // The buttons of a row share their parents, so within one pass (gen) the verdict on each element is kept on it
+    // and the style of a shared parent is read once, not once per button. The reads are the same, in the same order.
     function isVisibleElement(el) {
         if (!el || !window.getComputedStyle) return false;
         var cur = el;
         var steps = 0;
         while (cur && cur !== document.body && steps < 6) {
-            var cs = window.getComputedStyle(cur);
-            if (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity) < 0.08) return false;
+            if (cur._birdyVisGen !== tcVisGen) {
+                var cs = window.getComputedStyle(cur);
+                cur._birdyVisPass = !(cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity) < 0.08);
+                cur._birdyVisGen = tcVisGen;
+            }
+            if (!cur._birdyVisPass) return false;
             cur = cur.parentElement;
             steps++;
         }
         return true;
     }
+    var tcVisGen = 0;
 
     var TC_BUTTON_TAGS = ["ytlr-button", "ytlr-button-renderer", "ytlr-toggle-button-renderer",
         "ytlr-subscribe-button-renderer", "ytlr-like-button-renderer", "ytlr-channel-button-renderer"];
@@ -4841,6 +4888,7 @@
         var total = 0;
         for (var t = 0; t < TC_BUTTON_TAGS.length; t++) total += document.getElementsByTagName(TC_BUTTON_TAGS[t]).length;
         if (total < 5) return null;
+        tcVisGen++;
         var rawBtns = document.querySelectorAll(TC_BUTTON_SELECTOR);
         var candidates = [];
         for (var i = 0; i < rawBtns.length; i++) {

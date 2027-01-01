@@ -530,4 +530,23 @@
     if (typeof setInterval === "function") {
         setInterval(syncDomThumbnails, 1500);
     }
+
+    // The app draws tiles again as the list moves (new tiles, recycled nodes) and draws the original thumbnail of a
+    // video whose replacement we already hold. That waited for the next 1.5 s pass; now a key press or a move of the
+    // focus asks for a pass at once (one scan shortly after, one more when the tiles have settled). Nothing to do
+    // while no thumbnail has been replaced.
+    var lateSyncTimer = null;
+    function syncAfterMove() {
+        if (!appliedThumbs.size || typeof setTimeout !== "function") return;
+        scheduleDomSync();
+        if (lateSyncTimer !== null) return;
+        lateSyncTimer = setTimeout(function () {
+            lateSyncTimer = null;
+            scheduleDomSync();
+        }, 300);
+    }
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+        document.addEventListener("keydown", syncAfterMove, true);
+        document.addEventListener("focusin", syncAfterMove, true);
+    }
 })();
