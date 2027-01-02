@@ -1376,11 +1376,19 @@
 
     function isSettingsHubActive() {
         if (typeof document === "undefined") return false;
+        var hubApi = window.birdyTvSettingsHub;
+        var hubApiAnswered = false;
         try {
-            if (window.birdyTvSettingsHub && typeof window.birdyTvSettingsHub.isOpen === "function" && window.birdyTvSettingsHub.isOpen()) {
-                return true;
+            if (hubApi && typeof hubApi.isOpen === "function") {
+                if (hubApi.isOpen()) return true;
+                hubApiAnswered = true;
             }
         } catch (e) {}
+        // The hub that answered is the only settings screen there is (settings-hub.js makes the one .birdy-yt-screen; nothing
+        // makes #birdytv-settings-hub or .farotv-hub-screen): its "closed" stands. The page is searched only when
+        // there is no such answer. Searching by class name rebuilt the live lists after every class change of the page,
+        // i.e. on every focus move.
+        if (hubApiAnswered) return false;
         // Same elements as ".birdy-yt-screen.show, #birdytv-settings-hub, .farotv-hub-screen".
         if (document.getElementById("birdytv-settings-hub")) return true;
         if (document.getElementsByClassName("farotv-hub-screen").length > 0) return true;

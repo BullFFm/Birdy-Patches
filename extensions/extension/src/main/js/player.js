@@ -711,10 +711,12 @@
         var btns = document.querySelectorAll("ytlr-button, ytlr-button-renderer, ytlr-menu-item-renderer, [aria-label='Screen Dimming Menu']");
         for (var i = 0; i < btns.length; i++) {
             var b = btns[i];
-            if (!b || (b.closest && b.closest("#birdytv-settings-hub, #birdy-dim-drawer, ytlr-transport-controls"))) continue;
+            if (!b) continue;
             var txt = (b.textContent || "").trim().toLowerCase();
             if ((b.getAttribute && b.getAttribute("aria-label") === "Screen Dimming Menu") ||
                 (txt && txt.length < 60 && (txt === label || txt.indexOf(label) === 0 || txt.indexOf("screen dimming") === 0))) {
+                // The ancestor test is the costly one, and the rows are excluded only if they are the menu row: it is asked of them alone.
+                if (b.closest && b.closest("#birdytv-settings-hub, #birdy-dim-drawer, ytlr-transport-controls")) continue;
                 if (b.classList) {
                     b.classList.add("birdy-dim-menu-row");
                     b.classList.toggle("birdy-dim-menu-on", !!dimActive);
@@ -1461,10 +1463,12 @@
         var epBid = ep && typeof ep.browseId === "string" ? ep.browseId : "";
         var params = ep && typeof ep.params === "string" ? ep.params : "";
         var thumbUrl = pickChapterThumb(tr.thumbnail);
-        var fromParams = extractChannelIdFromParams(params);
-        var browseId = isChannelBrowseId(epBid) ? epBid
-            : (isChannelBrowseId(tabId) ? tabId
-            : (isChannelBrowseId(fromParams) ? fromParams : ""));
+        // The id inside the params (base64 + a pattern match) is looked for only when neither of the two plain ones is a channel id.
+        var browseId = isChannelBrowseId(epBid) ? epBid : (isChannelBrowseId(tabId) ? tabId : "");
+        if (!browseId) {
+            var fromParams = extractChannelIdFromParams(params);
+            if (isChannelBrowseId(fromParams)) browseId = fromParams;
+        }
         if (!browseId && !(thumbUrl && epBid === "FEsubscriptions" && params)) return null;
         var key = browseId || ("subtab:" + title.toLowerCase());
         return {
@@ -1478,7 +1482,22 @@
 
     function makeSubSearchTabEntry(sampleTab) {
         try {
-            var clone = JSON.parse(JSON.stringify(sampleTab));
+            // The copy is made without the tab's page (content): it is thrown away below, and on the tab that is open
+            // it holds the whole grid of videos, which was serialized and parsed again for nothing.
+            var shallow = sampleTab;
+            var srcTr = sampleTab && sampleTab.tabRenderer;
+            if (srcTr && typeof srcTr === "object" && srcTr.content) {
+                var trCopy = {};
+                var trKeys = Object.keys(srcTr);
+                for (var tk = 0; tk < trKeys.length; tk++) {
+                    if (trKeys[tk] !== "content") trCopy[trKeys[tk]] = srcTr[trKeys[tk]];
+                }
+                shallow = {};
+                var tabKeys = Object.keys(sampleTab);
+                for (var sk = 0; sk < tabKeys.length; sk++) shallow[tabKeys[sk]] = sampleTab[tabKeys[sk]];
+                shallow.tabRenderer = trCopy;
+            }
+            var clone = JSON.parse(JSON.stringify(shallow));
             var tr = clone.tabRenderer;
             if (!tr) return null;
             var label = T("subs.search.button", "Search channels");
@@ -2327,12 +2346,25 @@
     var searchReturnTimer = null;
     var quickNavPivotDepth = 0;
 
+    // Asking the page whether any element of a few tags exists: the live lists by tag name are kept by the browser
+    // and answer at once, while a selector list that matches nothing walks the whole document on every call.
+    // Without the lists (a fake page) the answer is "maybe", and the caller goes on to its selector.
+    var SEARCH_TAGS = ["ytlr-search-page", "ytlr-search-container", "ytlr-search-text-box", "ytlr-keyboard", "ytlr-search-keyboard"];
+    function anyTagOnPage(tags) {
+        if (typeof document.getElementsByTagName !== "function") return true;
+        for (var i = 0; i < tags.length; i++) {
+            if (document.getElementsByTagName(tags[i]).length > 0) return true;
+        }
+        return false;
+    }
+
     function isSearchVisibleNow() {
         try {
             var h = String(location.hash || "").toLowerCase();
             if (h && h.indexOf("search") !== -1) return true;
             var vw = window.innerWidth || 1920;
             var vh = window.innerHeight || 1080;
+            if (!anyTagOnPage(SEARCH_TAGS)) return false;
             var els = document.querySelectorAll("ytlr-search-page, ytlr-search-container, ytlr-search-text-box, ytlr-keyboard, ytlr-search-keyboard");
             for (var i = 0; i < els.length; i++) {
                 var r = els[i].getBoundingClientRect();
@@ -2781,9 +2813,22 @@
         return false;
     }
 
+    // The four/five buttons are looked up by one query per pass of syncPlayerButtonStates (ours, sorted by label),
+    // not by one page-wide query each. Null outside a pass: a call from anywhere else asks the page itself.
+    var ctrlButtonBuckets = null;
+    function bucketControlButtons() {
+        var buckets = {};
+        var all = document.querySelectorAll(CONTROL_BUTTONS_SELECTOR);
+        for (var i = 0; i < all.length; i++) {
+            var label = all[i].getAttribute("aria-label");
+            (buckets[label] || (buckets[label] = [])).push(all[i]);
+        }
+        return buckets;
+    }
+
     function updateControlButtonDom(ariaLabel, kind, isActive, activeText, inactiveText, countdownText) {
         if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return;
-        var els = document.querySelectorAll("[aria-label='" + ariaLabel + "']");
+        var els = ctrlButtonBuckets ? (ctrlButtonBuckets[ariaLabel] || []) : document.querySelectorAll("[aria-label='" + ariaLabel + "']");
         if (!els || !els.length) return;
         ensureCtrlUiSheet();
         var wantText = isActive ? activeText : inactiveText;
@@ -2828,44 +2873,47 @@
         var hash = (typeof location !== "undefined" && location.hash) ? location.hash : "";
         if (hash && hash.indexOf("watch") === -1) return;
         if (anyControlButtonPresent()) {
-            updateControlButtonDom("Volume Boost", "boost", volumeBoostActive, boostText(), boostText(), "");
-            var rem = sleepDeadline - Date.now();
-            var sleepOn = sleepPresetMins > 0 && rem > 0;
-            var remStr = sleepOn ? formatRemaining(rem) : "";
-            updateControlButtonDom(
-                "Sleep Timer",
-                "sleep",
-                sleepOn,
-                sleepText(remStr),
-                sleepText(""),
-                remStr
-            );
-            updateControlButtonDom(
-                "Screen Dimming Toggle",
-                "dim",
-                dimActive,
-                dimText(),
-                dimText(),
-                ""
-            );
-            var qCount = (window.birdyQueue && typeof window.birdyQueue.count === "function") ? window.birdyQueue.count() : 0;
-            updateControlButtonDom(
-                "Video Queue",
-                "queue",
-                qCount > 0,
-                queueText(qCount),
-                queueText(0),
-                qCount > 0 ? String(qCount) : ""
-            );
-            var chList = getActiveVideoChapters();
-            updateControlButtonDom(
-                "Video Chapters",
-                "chapters",
-                chList.length > 0,
-                chaptersText(),
-                chaptersText(),
-                ""
-            );
+            ctrlButtonBuckets = bucketControlButtons();
+            try {
+                updateControlButtonDom("Volume Boost", "boost", volumeBoostActive, boostText(), boostText(), "");
+                var rem = sleepDeadline - Date.now();
+                var sleepOn = sleepPresetMins > 0 && rem > 0;
+                var remStr = sleepOn ? formatRemaining(rem) : "";
+                updateControlButtonDom(
+                    "Sleep Timer",
+                    "sleep",
+                    sleepOn,
+                    sleepText(remStr),
+                    sleepText(""),
+                    remStr
+                );
+                updateControlButtonDom(
+                    "Screen Dimming Toggle",
+                    "dim",
+                    dimActive,
+                    dimText(),
+                    dimText(),
+                    ""
+                );
+                var qCount = (window.birdyQueue && typeof window.birdyQueue.count === "function") ? window.birdyQueue.count() : 0;
+                updateControlButtonDom(
+                    "Video Queue",
+                    "queue",
+                    qCount > 0,
+                    queueText(qCount),
+                    queueText(0),
+                    qCount > 0 ? String(qCount) : ""
+                );
+                var chList = getActiveVideoChapters();
+                updateControlButtonDom(
+                    "Video Chapters",
+                    "chapters",
+                    chList.length > 0,
+                    chaptersText(),
+                    chaptersText(),
+                    ""
+                );
+            } finally { ctrlButtonBuckets = null; }
         }
         syncDimInsideSettingsMenu();
     }
@@ -4035,6 +4083,33 @@
         return cachedClockAlways;
     }
 
+    // What both clocks ask on a video page within one pass of syncBirdyClock (the page does not change between the two
+    // questions): whether search is on screen, and whether the player controls, the suggested videos or a native
+    // panel are. -1 = not asked yet in this pass. Each was worked out once per clock before.
+    var clockPassSearch = -1, clockPassSurface = -1;
+    function clockSearchVisible() {
+        if (clockPassSearch === -1) clockPassSearch = isSearchVisibleNow() ? 1 : 0;
+        return clockPassSearch === 1;
+    }
+    var TC_TAGS = ["ytlr-transport-controls", "ytlr-transport-controls-renderer"];
+    var PANEL_TAGS = ["ytlr-overlay-panel", "ytlr-dialog", "ytlr-dialog-renderer", "ytlr-engagement-panel-section-list-renderer", "ytlr-multi-page-menu-renderer"];
+    function videoSurfaceShown() {
+        if (clockPassSurface !== -1) return clockPassSurface === 1;
+        var shown = false;
+        var tc = anyTagOnPage(TC_TAGS) ? document.querySelector("ytlr-transport-controls, ytlr-transport-controls-renderer") : null;
+        if (tc && isElementTreeVisible(tc)) shown = true;
+        if (!shown) {
+            var pv = firstPivot();
+            if (pv && isElementTreeVisible(pv)) shown = true;
+        }
+        if (!shown) {
+            var panel = anyTagOnPage(PANEL_TAGS) ? document.querySelector("ytlr-overlay-panel, ytlr-dialog, ytlr-dialog-renderer, ytlr-engagement-panel-section-list-renderer, ytlr-multi-page-menu-renderer") : null;
+            if (panel && isElementTreeVisible(panel)) shown = true;
+        }
+        clockPassSurface = shown ? 1 : 0;
+        return shown;
+    }
+
     function shouldShowClock() {
         if (!isClockEnabled()) return false;
         if (isClockAlwaysOn()) return true;
@@ -4053,15 +4128,10 @@
             var h = String(location.hash || "").toLowerCase();
             var isVideoPage = h.indexOf("watch") !== -1 || h.indexOf("shorts") !== -1;
             if (!isVideoPage) return true; // Home, Subscriptions, Library, Search, Settings menus
-            if (isSearchVisibleNow()) return true;
+            if (clockSearchVisible()) return true;
             if (quickNavFocused) return true;
             // On video playback: show ONLY when player controls or suggested videos or native menu are visible
-            var tc = document.querySelector("ytlr-transport-controls, ytlr-transport-controls-renderer");
-            if (tc && isElementTreeVisible(tc)) return true;
-            var pv = firstPivot();
-            if (pv && isElementTreeVisible(pv)) return true;
-            var panel = document.querySelector("ytlr-overlay-panel, ytlr-dialog, ytlr-dialog-renderer, ytlr-engagement-panel-section-list-renderer, ytlr-multi-page-menu-renderer");
-            if (panel && isElementTreeVisible(panel)) return true;
+            if (videoSurfaceShown()) return true;
         } catch (e) {}
         return false;
     }
@@ -4094,13 +4164,8 @@
             var isVideoPage = h.indexOf("watch") !== -1 || h.indexOf("shorts") !== -1;
             if (!isVideoPage) return true;
             if (isEndClockAlwaysOn()) return true;
-            if (isSearchVisibleNow() || quickNavFocused) return true;
-            var tc = document.querySelector("ytlr-transport-controls, ytlr-transport-controls-renderer");
-            if (tc && isElementTreeVisible(tc)) return true;
-            var pv = firstPivot();
-            if (pv && isElementTreeVisible(pv)) return true;
-            var panel = document.querySelector("ytlr-overlay-panel, ytlr-dialog, ytlr-dialog-renderer, ytlr-engagement-panel-section-list-renderer, ytlr-multi-page-menu-renderer");
-            if (panel && isElementTreeVisible(panel)) return true;
+            if (clockSearchVisible() || quickNavFocused) return true;
+            if (videoSurfaceShown()) return true;
         } catch (e) {}
         return false;
     }
@@ -4153,6 +4218,11 @@
     }
 
     function syncBirdyClock(forceRefresh) {
+        clockPassSearch = -1; clockPassSurface = -1;
+        try { syncBirdyClockPass(forceRefresh); } finally { clockPassSearch = -1; clockPassSurface = -1; }
+    }
+
+    function syncBirdyClockPass(forceRefresh) {
         if (forceRefresh) clockSettingsDirty = true;
         if (typeof document !== "undefined" && document.hidden && !forceRefresh) return;
         // The hub covers both clocks; they catch up on the first tick after it is closed.
@@ -4884,12 +4954,40 @@
     // This runs every 350 ms and on every key press, so the cheap tests come first: fewer than 5 buttons in the
     // page (live collections, no walk of the document) ends it at once, and the position test comes before the
     // selector match and the style walk.
+    // The elements of the lists by tag name, in the order of the page: the answer of querySelectorAll(the tags), from the
+    // lists the browser keeps (a few dozen elements to put in order) instead of a walk of the whole document.
+    // null when the page cannot order them (then the selector is used).
+    function buttonsInDocumentOrder(lists) {
+        var all = null;
+        for (var i = 0; i < lists.length; i++) {
+            var cur = Array.prototype.slice.call(lists[i]);
+            if (!all) { all = cur; continue; }
+            if (!cur[0] || typeof cur[0].compareDocumentPosition !== "function") return null;
+            var merged = [];
+            var a = 0, b = 0;
+            while (a < all.length && b < cur.length) {
+                // 4 = DOCUMENT_POSITION_FOLLOWING: cur[b] comes after all[a]
+                if (all[a].compareDocumentPosition(cur[b]) & 4) merged.push(all[a++]);
+                else merged.push(cur[b++]);
+            }
+            while (a < all.length) merged.push(all[a++]);
+            while (b < cur.length) merged.push(cur[b++]);
+            all = merged;
+        }
+        return all;
+    }
+
     function collectTransportCandidates(vh) {
         var total = 0;
-        for (var t = 0; t < TC_BUTTON_TAGS.length; t++) total += document.getElementsByTagName(TC_BUTTON_TAGS[t]).length;
+        var tagLists = [];
+        for (var t = 0; t < TC_BUTTON_TAGS.length; t++) {
+            var tagList = document.getElementsByTagName(TC_BUTTON_TAGS[t]);
+            total += tagList.length;
+            if (tagList.length) tagLists.push(tagList);
+        }
         if (total < 5) return null;
         tcVisGen++;
-        var rawBtns = document.querySelectorAll(TC_BUTTON_SELECTOR);
+        var rawBtns = buttonsInDocumentOrder(tagLists) || document.querySelectorAll(TC_BUTTON_SELECTOR);
         var candidates = [];
         for (var i = 0; i < rawBtns.length; i++) {
             var b = rawBtns[i];
