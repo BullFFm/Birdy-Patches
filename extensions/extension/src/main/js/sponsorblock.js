@@ -1270,11 +1270,8 @@
     }
 
     // ---- main playback tick -------------------------------------------------------------------
-    setInterval(function () {
-        if (typeof document !== "undefined" && document.hidden) return;
-        tickModes = null;
-        var sbOn = feature.enabled();
-        var barOn = !!(seekbarFeature && seekbarFeature.enabled());
+    // A video opened again: what belongs to the old one goes, the segments of the new one are asked for.
+    function followVideoId(sbOn, barOn) {
         var id = (sbOn || barOn) ? currentVideoId() : null;
         if (id !== videoId) {
             videoId = id;
@@ -1286,6 +1283,26 @@
             clearSeekbarMarkers();
             if (id) load(id);
         }
+    }
+
+    // The address changes when a video is picked; the request for its segments does not wait for the next tick
+    // (up to 400 ms), the video is often still loading by then and a segment at its very start is in time.
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+        window.addEventListener("hashchange", function () {
+            try {
+                if (typeof document !== "undefined" && document.hidden) return;
+                tickModes = null;
+                followVideoId(feature.enabled(), !!(seekbarFeature && seekbarFeature.enabled()));
+            } catch (e) {}
+        });
+    }
+
+    setInterval(function () {
+        if (typeof document !== "undefined" && document.hidden) return;
+        tickModes = null;
+        var sbOn = feature.enabled();
+        var barOn = !!(seekbarFeature && seekbarFeature.enabled());
+        followVideoId(sbOn, barOn);
 
         if (!videoId) return;
         if (undoState && Date.now() >= undoState.until) clearUndo();
