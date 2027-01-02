@@ -51,23 +51,34 @@ final class NetBridge {
     private static final int MAX_AISLIST_BODY = 4 * 1024 * 1024;
     private static final long AISLIST_CACHE_TTL_MS = 24L * 60L * 60L * 1000L;
 
-    // Four workers like a fixed pool, but they are daemon threads and leave after 30 idle seconds
-    // instead of sitting in memory for the rest of the session.
-    private static final ExecutorService executor = newExecutor();
+    // Daemon workers that leave after 30 idle seconds instead of sitting in memory for the rest of the session.
+    // Two pools: the tiles of a page ask DeArrow for a title and a picture each (dozens of requests at once, and
+    // the AiSList download), and a request of the video that has just been opened (SponsorBlock segments, the
+    // dislike count, a caption translation) used to stand in the same queue behind all of them. The background
+    // pool keeps the four workers that all of it had; the other pool answers the rest at once.
+    private static final ExecutorService executor = newExecutor(2, "NetBridge");
+    private static final ExecutorService backgroundExecutor = newExecutor(4, "NetBridge-bg");
     private static final Handler main = new Handler(Looper.getMainLooper());
 
     private NetBridge() {
     }
 
-    private static ExecutorService newExecutor() {
-        ThreadPoolExecutor pool = new ThreadPoolExecutor(4, 4, 30L, TimeUnit.SECONDS,
+    private static ExecutorService newExecutor(int threads, final String name) {
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(threads, threads, 30L, TimeUnit.SECONDS,
                 new LinkedBlockingQueue<Runnable>(), r -> {
-                    Thread t = new Thread(r, "NetBridge");
+                    Thread t = new Thread(r, name);
                     t.setDaemon(true);
                     return t;
                 });
         pool.allowCoreThreadTimeOut(true);
         return pool;
+    }
+
+    /** What is not needed for the video on screen: DeArrow titles and pictures, the AiSList download. */
+    static boolean isBackground(String url, String host) {
+        return "dearrow-thumb.ajay.app".equals(host)
+                || url.startsWith("https://sponsor.ajay.app/api/branding")
+                || url.startsWith(AISLIST_PREFIX);
     }
 
     static void handle(String message) {
@@ -84,7 +95,7 @@ final class NetBridge {
             return;
         }
         final long queuedAt = SystemClock.elapsedRealtime();
-        executor.execute(() -> {
+        (isBackground(url, host) ? backgroundExecutor : executor).execute(() -> {
             long startedAt = SystemClock.elapsedRealtime();
             int status = 0;
             String body = "";
